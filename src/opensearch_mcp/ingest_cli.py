@@ -3547,12 +3547,17 @@ def _install_terminal_status_guards() -> None:
             pass  # Absolutely must not raise from atexit/excepthook
 
     def _excepthook(exc_type, exc_value, exc_tb):
+        # The traceback reaches the log, flushed, before the status says
+        # failed: whoever sees "failed" finds the reason in the log tail
+        sys.__excepthook__(exc_type, exc_value, exc_tb)
+        try:
+            sys.stderr.flush()
+        except Exception:  # noqa: BLE001
+            pass
         _write_terminal_if_running(
             "process_died_unexpectedly",
             f"{exc_type.__name__}: {exc_value}",
         )
-        # Also log traceback to stderr (default behavior preserved).
-        sys.__excepthook__(exc_type, exc_value, exc_tb)
 
     def _atexit_guard():
         _write_terminal_if_running(
