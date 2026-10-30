@@ -10,6 +10,7 @@ import shutil
 import time
 from pathlib import Path
 
+import pydantic_core
 from mcp.server.fastmcp import FastMCP
 from opensearchpy.exceptions import (
     AuthorizationException,
@@ -18,7 +19,13 @@ from opensearchpy.exceptions import (
     TransportError,
 )
 from opensearchpy.exceptions import ConnectionError as OSConnectionError
-from sift_common import close_tool_arguments, show_tool_replies, visible_surrogates
+from sift_common import (
+    REPLY_BYTES,
+    close_tool_arguments,
+    fit_reply,
+    show_tool_replies,
+    visible_surrogates,
+)
 from sift_common.audit import AuditWriter, CaseResolution, is_case
 
 from opensearch_mcp.client import REQUEST_TIMEOUT, get_client
@@ -1617,14 +1624,113 @@ def _entry_case(res, queried: str, entry: dict) -> Path | None:
     return root
 
 
-def _logged_query(resp: dict, res: CaseResolution, queried: str = "", **entry) -> dict:
+def _reply_bytes(resp: dict) -> int:
+    """The reply's size as sent: FastMCP's own serialization of a tool's dict."""
+    return len(pydantic_core.to_json(resp, fallback=str, indent=2))
+
+
+_CUT_FLOOR = 100  # no string is cut shorter: a status or a name reads whole
+_WHOLE_KEYS = frozenset({"_id", "_index", "run_id", "audit_id"})  # what a fetch or page keys on
+
+
+def _cut_strings(v, n: int, cuts: dict, at: str = ""):
+    """v with each string over n cut to n and "...", its path and length in cuts."""
+    if isinstance(v, str) and len(v) > n:
+        cuts[at] = len(v)
+        return v[:n] + "..."
+    if isinstance(v, dict):
+        return {k: x if k in _WHOLE_KEYS and len(str(x)) <= 512
+                else _cut_strings(x, n, cuts, f"{at}.{k}" if at else str(k))
+                for k, x in v.items()}  # fmt: skip
+    if isinstance(v, list):
+        return [_cut_strings(x, n, cuts, f"{at}[{i}]") for i, x in enumerate(v)]
+    return v
+
+
+def _cut_to(reply: dict, n: int) -> dict:
+    """The reply with its strings over n characters cut, each named in _cut."""
+    cuts: dict = {}
+    own = {k: reply[k] for k in ("page_note", "too_large") if k in reply}  # the tool's: whole
+    out = _cut_strings({k: v for k, v in reply.items() if k not in own}, n, cuts)
+    if not cuts:
+        return reply
+    note = (
+        "Values in _cut (path: length) are cut to fit the reply, to their first characters "
+        "and '...': none to filter or count by; idx_get_event field=<name> returns one whole"
+    )
+    return {**out, **own, "_cut": cuts, "_note": note}
+
+
+def _scalars(v):
+    """v with its lists of values left out: what a reply says of itself."""
+    if isinstance(v, dict):
+        return {k: _scalars(x) for k, x in v.items()
+                if not isinstance(x, list) or any(isinstance(i, dict) for i in x)}  # fmt: skip
+    if isinstance(v, list):
+        return [_scalars(x) for x in v if isinstance(x, dict)]
+    return v
+
+
+def _fit_pages(build, most: int, offset, how="", size=_reply_bytes) -> tuple[dict, int | None]:
+    """build(n), the reply with n of its most entries, cut to REPLY_BYTES: its longest
+    strings, its entries, its strings to _CUT_FLOOR, its lists of values, each step only
+    if the last is over, by size. Returns the reply and the entries kept (None: not cut)."""
+    narrow = "narrow the request"
+
+    def page(n: int) -> dict:
+        if n == most or how is None:  # None: build(n) says itself what it cut
+            return build(n)
+        more = {"next_offset": offset + n} if offset is not None and n else {}
+        some = f"{n} of {most}" if n else "none of the"
+        cut = f"{some} {how or 'entries'} fit the {REPLY_BYTES:,}-byte reply limit"
+        again = "; call again with offset=next_offset for the rest" if more else ""
+        return {**build(n), "returned": n, **more,
+                "page_note": cut + (again or f": {narrow}")}  # fmt: skip
+
+    whole, cuts, top = page(most), {}, _MAX_FIELD_CHARS
+    if size(whole) <= REPLY_BYTES:
+        return whole, None
+    if how == "characters":  # its entries are one value's characters: none is cut
+        return fit_reply(page, most, size)
+    _cut_strings(whole, 0, cuts)
+    longest = max(cuts.values(), default=0)
+    if longest > top:  # every entry, its longest strings cut
+        out, _ = fit_reply(lambda k: _cut_to(whole, top + k), longest - top, size)
+        if size(out) <= REPLY_BYTES:
+            return out, most
+    out, kept = fit_reply(lambda n: _cut_to(page(n), top), most, size)
+    if size(out) <= REPLY_BYTES:
+        return out, kept
+    low = top - _CUT_FLOOR
+    out, _ = fit_reply(lambda k: _cut_to(page(0), _CUT_FLOOR + k), low, size)
+    if size(out) <= REPLY_BYTES:
+        return out, 0
+    why = f"the reply is {size(out):,} bytes, over the {REPLY_BYTES:,}"
+    too = {"too_large": f"{why} a client is sure to show whole: {narrow}"}
+    out = {**_cut_to(_scalars(page(0)), _CUT_FLOOR), **too}
+    if size(out) <= REPLY_BYTES:
+        return out, 0
+    keep = {k: whole[k] for k in ("total", "total_docs", "audit_id") if k in whole}
+    return {**_cut_to(keep, _CUT_FLOOR), **too}, 0  # what it says of itself
+
+
+def _logged_query(
+    resp: dict,
+    res: CaseResolution,
+    queried: str = "",
+    items: str = "",
+    offset=None,
+    hits=None,
+    pages=None,
+    **entry,
+) -> dict:
     """Write a query's audit entry, and save its response, as returned to the
     AI, beside it: `extractions/<audit id>/response.json`, its SHA-256 on the
     entry, so a quote of the response can be checked against what the AI was
     given. Both go to the call's case (`res`, taken as it started:
     `_call_case`). A query naming another case (`queried`, the tool's case_id)
     says which case it read. Returns the response with its audit id; without
-    an entry, the response saying why, and nothing saved."""
+    an entry, the response saying why, and nothing saved. Cut to REPLY_BYTES by `items` or `pages`."""
     import contextlib
     import hashlib
 
@@ -1633,7 +1739,26 @@ def _logged_query(resp: dict, res: CaseResolution, queried: str = "", **entry) -
     # The id is minted for the call's case, and the response and the entry go
     # to it only while it is still a case
     aid = audit._next_audit_id()
-    out = {**resp, "audit_id": aid}
+    rows = resp.get(items) if items else None
+    if not pages and isinstance(rows, list):
+        cap = {"truncated": True} if "truncated" in resp else {}  # only when rows are left out
+        pages = (lambda n: {**resp, items: rows[:n], **(cap if n < len(rows) else {})}, len(rows))
+    build, most, *how = pages or (lambda n: resp, 0, None)  # (build, most) or (.., how)
+
+    def fit(say) -> tuple[dict, int | None]:  # cut to fit with say's words, then those added whole
+        out, kept = _fit_pages(build, most, offset, *how, size=lambda r: _reply_bytes(say({**r})))
+        if kept == 0 and hits:  # each hit not returned, by what idx_get_event takes
+            ids = [{"_index": h.get("_index"), "_id": h.get("_id")} for h in hits]
+            said = "page_note" if "page_note" in out else "too_large"
+            told = say({**out, said: f"{out[said]}; idx_get_event takes each hit in not_returned"})
+            out, _ = fit_reply(lambda k: {**told, "not_returned": ids[:k]}, len(ids), _reply_bytes)
+        return say({**out}), kept
+
+    out, kept = fit(lambda r: {**r, "audit_id": aid})
+    if kept is not None:  # the entry says how much of the answer was returned
+        entry["result_summary"] = f"{entry.get('result_summary', '')}; {kept} returned to fit"
+    if hits is not None:  # the records the AI was given, one per result
+        entry["params"] = {**entry.get("params", {}), **_hit_params(hits[:kept])}
     saved = None
     # Beside VHIR_AUDIT_DIR (not a case: made as needed), or in the case
     if root := _entry_case(res, queried, entry):
@@ -1652,7 +1777,7 @@ def _logged_query(resp: dict, res: CaseResolution, queried: str = "", **entry) -
             logger.warning("query response not saved: %s", e)
             if res.audit_dir or is_case(root):  # not a case moved away
                 why = f"its response was not saved ({e})"
-                return AuditOutcome("write_failed", detail=why).note(dict(resp))
+                return fit(AuditOutcome("write_failed", detail=why).note)[0]
     extra = {"response": saved} if saved else None
     outcome = audit.record(audit_id=aid, extra=extra, case_dir=res, **entry)
     if outcome.audit_id is None:
@@ -1660,7 +1785,7 @@ def _logged_query(resp: dict, res: CaseResolution, queried: str = "", **entry) -
             Path(saved["path"]).unlink(missing_ok=True)
             with contextlib.suppress(OSError):  # gone with its case
                 Path(saved["path"]).parent.rmdir()
-        return outcome.note(dict(resp))
+        return fit(outcome.note)[0]
     return out
 
 
@@ -1998,7 +2123,10 @@ def idx_search(
         res,
         tool="idx_search",
         queried=case_id,
-        params={**params, **_hit_params(result["hits"]["hits"])},
+        items="results",
+        offset=offset,
+        hits=result["hits"]["hits"],
+        params=params,
         result_summary=f"{total} total, {len(docs)} returned",
     )
 
@@ -2129,6 +2257,7 @@ def idx_aggregate(
         res,
         tool="idx_aggregate",
         queried=case_id,
+        items="buckets",
         params={**params, **_ingest_params(result)},
         result_summary=f"{len(buckets)} buckets",
     )
@@ -2138,12 +2267,19 @@ def idx_aggregate(
 def idx_get_event(
     event_id: str,
     index: str,
+    field: str = "",
+    offset: int = 0,
 ) -> dict:
     """Retrieve a single document by its _id.
+
+    A document too long for one reply has its longest values cut, named in
+    _cut; field returns one value whole, a part at a time.
 
     Args:
         event_id: Document _id from search results.
         index: Exact index name (not a pattern).
+        field: Return only this field's value, from offset, a page at a time.
+        offset: The first character of field's value to return (default 0).
     """
     if not index or not index.strip():
         return {"error": "Index parameter must not be empty"}
@@ -2153,19 +2289,38 @@ def idx_get_event(
     if err:
         return {"error": err}
     result = _os_call(client.get, index=index, id=event_id)
+    src = result.get("_source", {})
     doc = {"_id": result["_id"], "_index": result["_index"]}
-    doc.update(result.get("_source", {}))
-    doc["_note"] = "Full document — all fields included, no truncation"
+
+    def text(v) -> str:  # an object or list as its JSON text
+        return v if isinstance(v, str) else json.dumps(v, ensure_ascii=False, default=str)
+
+    if field:
+        if field not in src:
+            return {"error": f"Document {event_id} has no field {field!r}"}
+        value, offset = text(src[field]), max(0, int(offset))
+        pages: tuple = (lambda n: {**doc, "field": field, "length": len(value), "offset": offset,
+                                   "value": value[offset : offset + n]},
+                        max(0, len(value) - offset), "characters")  # fmt: skip
+    else:
+        whole = {**doc, **src, "_note": "Full document — all fields included, no truncation"}
+        if _reply_bytes(whole) > REPLY_BYTES:  # long values as text: _cut names them
+            whole = {**doc, **{k: v if len(text(v)) <= _MAX_FIELD_CHARS else text(v)
+                               for k, v in src.items()}}  # fmt: skip
+        pages = (lambda n: whole, 0, None)
     return _logged_query(
-        doc,
+        {},
         res,
         tool="idx_get_event",
         params={
             "event_id": event_id,
             "index": index,
+            **({"field": field, "offset": offset} if field else {}),
             **_hit_params([result]),
         },  # fmt: skip
         result_summary=f"doc {event_id}",
+        offset=offset if field else None,
+        pages=pages,
     )
 
 
@@ -2280,6 +2435,7 @@ def idx_timeline(
         res,
         tool="idx_timeline",
         queried=case_id,
+        items="buckets",
         params={**params, **_ingest_params(result)},
         result_summary=f"{len(buckets)} buckets",
     )
@@ -2341,14 +2497,16 @@ def idx_field_values(
         res,
         tool="idx_field_values",
         queried=case_id,
+        items="values",
         params={**params, **_ingest_params(result)},
         result_summary=f"{len(values)} values",
     )
 
 
 @server.tool()
-def idx_status() -> dict:
-    """Show OpenSearch index status: names, doc counts, sizes."""
+def idx_status(offset: int = 0) -> dict:
+    """Show OpenSearch index status: names, doc counts, sizes, from offset (name order)."""
+    _, res = _call_case()  # the case its entry goes to, taken as the call starts
     client = _get_os()
 
     indices = _os_call(client.cat.indices, format="json", request_timeout=10)
@@ -2377,14 +2535,17 @@ def idx_status() -> dict:
         "total_indices": len(case_indices),
     }
     _name_unknown_counts(resp, [i["index"] for i in case_indices if i["docs"] is None])
-    aid = audit.log(
+    at = max(0, int(offset))
+    rows = case_indices[at:]
+    return _logged_query(
+        resp,
+        res,
         tool="idx_status",
-        params={},
+        params={"offset": at} if at else {},
         result_summary=f"{len(case_indices)} indices",
+        offset=at,
+        pages=(lambda n: {**resp, "indices": rows[:n]}, len(rows)),
     )
-    if aid:
-        resp["audit_id"] = aid
-    return resp
 
 
 @server.tool()
@@ -2706,7 +2867,7 @@ def _existing_host_docs(client, case_id: str, artifact_type: str, hostname: str,
 
 
 @server.tool()
-def idx_case_summary(case_id: str = "", include_fields: bool = False) -> dict:
+def idx_case_summary(case_id: str = "", include_fields: bool = False, offset: int = 0) -> dict:
     """Get a complete overview of indexed evidence for a case.
 
     Returns hosts, artifact types with doc counts, and enrichment status.
@@ -2715,6 +2876,7 @@ def idx_case_summary(case_id: str = "", include_fields: bool = False) -> dict:
         case_id: Case ID (default: active case).
         include_fields: Include field mappings per artifact type (large output).
             Default False to keep response compact.
+        offset: With include_fields, the first artifact type (name order) to return.
     """
     from opensearch_mcp.case_scope import (
         CaseScopeError,
@@ -3028,12 +3190,23 @@ def idx_case_summary(case_id: str = "", include_fields: bool = False) -> dict:
     if partial:
         resp.setdefault("warnings", []).extend(partial)
     _add_investigation_hints(resp, artifacts, scope.c12)
+    offset = max(0, int(offset))
+    types = sorted(fields_per_type)[offset:]
+
+    def fields_page(n: int) -> dict:  # whole types only, in name order
+        if n == len(types) and not offset:
+            return resp
+        return {**resp, "fields_per_type": {t: fields_per_type[t] for t in types[:n]}}
+
+    pages = (fields_page, len(types), "artifact types' fields") if include_fields else None
     return _logged_query(
         resp,
         res,
         tool="idx_case_summary",
         params={"case_id": cid, **_ingest_params(ingested)},
         result_summary=f"{len(hosts)} hosts, {len(artifacts)} artifact types, {total_docs} docs",
+        offset=offset if include_fields else None,
+        pages=pages,
     )
 
 
@@ -3499,7 +3672,7 @@ _DROPPED_EVTX = {
 
 
 @server.tool()
-def idx_ingest_status(case_id: str = "") -> dict:
+def idx_ingest_status(case_id: str = "", offset: int = 0) -> dict:
     """Check status of running or recent ingest operations.
 
     Defaults to active case. Pass case_id="*" to see all cases.
@@ -3514,6 +3687,7 @@ def idx_ingest_status(case_id: str = "") -> dict:
 
     Args:
         case_id: Filter to this case (default: active case). "*" for all.
+        offset: The first checklist row of each ingest to return.
     """
     from opensearch_mcp.ingest_status import AWAITING, read_active_ingests
 
@@ -3756,7 +3930,17 @@ def idx_ingest_status(case_id: str = "") -> dict:
 
         summaries.append(s)
 
-    return {"ingests": summaries}
+    offset = max(0, int(offset))
+    most = max(0, max(len(s["checklist"]) for s in summaries) - offset)
+
+    def rows(n: int) -> dict:  # each ingest's checklist from offset, n rows
+        if n == most and not offset:
+            return {"ingests": summaries}
+        return {"ingests": [{**s, "checklist": s["checklist"][offset : offset + n],
+                             "checklist_total": len(s["checklist"])}
+                            for s in summaries]}  # fmt: skip
+
+    return _fit_pages(rows, most, offset, "checklist rows")[0]
 
 
 @server.tool()
@@ -4919,6 +5103,8 @@ def idx_list_detections(
         resp,
         res,
         tool="idx_list_detections",
+        items="findings",
+        offset=None if severity else offset,  # filtered here: no next offset in the API's terms
         params={
             "severity": severity,
             "detector_type": detector_type,
@@ -4987,55 +5173,64 @@ def idx_host_inventory(case_id: str = "", offset: int = 0, limit: int = 50) -> d
         docs, docs_note = None, f"document counts unavailable: the case's identity: {e}"
     else:
         docs, docs_note = _docs_per_key(c12, [k for m in page for k in m.keys], ingested)
-    units = sorted({p[0] for m in page for p in m.pairs})
     unbound = [p for p in state.names if p not in state.bindings]
-    pending = []
+    waits = []
     for run, run_units in sorted(state.waits.items()):
         if run in state.cancelled:
             continue
         held = host_gate.unresolved(state, run_units)
         if held:
-            pending.append(_held_page(run, list(run_units), held, offset, limit))
+            waits.append((run, list(run_units), held))
     states: dict[str, int] = {}
     for m in machines:
         states[m.state] = states.get(m.state, 0) + 1
-    resp = {
-        "case_id": _case_id_of(case_dir),
-        "machines_total": len(machines),
-        "machines_by_state": states,
-        "offset": offset,
-        "limit": limit,
-        "machines": [
-            {
-                "host.id": m.canonical,
-                "id": m.id,
-                "state": m.state,
-                "flags": list(m.flags),
-                "former_names": list(m.former),
-                "names": [name(p) for p in m.pairs],
-                "units": sorted({p[0] for p in m.pairs}),
-                "docs": None if docs is None else sum(docs.get(k, 0) for k in m.keys),
-            }
-            for m in page
-        ],  # fmt: skip
-        "units": {u: state.units.get(u) or {} for u in units},
-        "names_without_machine_total": len(unbound),
-        "names_without_machine": [name(p) for p in unbound[offset : offset + limit]],
-        "suggestions_total": len(state.suggestions),
-        "suggestions": list(state.suggestions)[offset : offset + limit],
-        "awaiting_host_confirmation": pending,
-        **(
-            {"host_note": f"host operation {op.get('id', '?')} is {op.get('state')}"} if op else {}
-        ),
-        **({"docs_note": docs_note} if docs_note else {}),
-    }
+    cid = _case_id_of(case_dir)
+
+    def inventory(n: int) -> dict:  # each list's page n items long
+        shown = page[:n]
+        units = sorted({p[0] for m in shown for p in m.pairs})
+        return {
+            "case_id": cid,
+            "machines_total": len(machines),
+            "machines_by_state": states,
+            "offset": offset,
+            "limit": limit,
+            "machines": [
+                {
+                    "host.id": m.canonical,
+                    "id": m.id,
+                    "state": m.state,
+                    "flags": list(m.flags),
+                    "former_names": list(m.former),
+                    "names": [name(p) for p in m.pairs],
+                    "units": sorted({p[0] for p in m.pairs}),
+                    "docs": None if docs is None else sum(docs.get(k, 0) for k in m.keys),
+                }
+                for m in shown
+            ],  # fmt: skip
+            "units": {u: state.units.get(u) or {} for u in units},
+            "names_without_machine_total": len(unbound),
+            "names_without_machine": [name(p) for p in unbound[offset : offset + n]],
+            "suggestions_total": len(state.suggestions),
+            "suggestions": list(state.suggestions)[offset : offset + n],
+            "awaiting_host_confirmation": [_held_page(*w, offset, n) for w in waits],
+            **(
+                {"host_note": f"host operation {op.get('id', '?')} is {op.get('state')}"}
+                if op
+                else {}
+            ),
+            **({"docs_note": docs_note} if docs_note else {}),
+        }
+
     return _logged_query(
-        resp,
+        {},
         res,
         tool="idx_host_inventory",
-        params={"case_id": resp["case_id"], "offset": offset, "limit": limit,
+        params={"case_id": cid, "offset": offset, "limit": limit,
                 **_ingest_params(ingested)},
         result_summary=f"{len(machines)} machines, {len(page)} listed",
+        offset=offset,
+        pages=(inventory, limit, "entries of each list"),
     )  # fmt: skip
 
 
