@@ -7,8 +7,9 @@ machines, the names without a machine, the suggestions and each waiting run's
 lists are paged by offset and limit and carry their total; each machine's own
 names list is returned whole; each waiting run counts its held names by reason
 and gives a row per unit; a name shows its first 5 evidence items and their
-total. The host logs are real;
-the cluster is a stand-in. Values are synthetic.
+total. A page over the reply limit is cut to fewer entries of each list, with
+returned and next_offset (test_reply_fits). The host logs are real; the cluster
+is a stand-in. Values are synthetic.
 """
 
 from __future__ import annotations
@@ -16,6 +17,7 @@ from __future__ import annotations
 import json
 import uuid
 
+import pydantic_core
 import pytest
 from sift_common import host_gate
 from sift_common import host_identity as hi
@@ -123,13 +125,17 @@ def test_a_name_shows_its_first_five_evidence_items_and_their_total(case):
 def test_offset_paging_walks_every_held_name_once(case, limit):
     units = kansa(case)
     held = host_gate.unresolved(hi.load(case), units)
-    seen, rows, walked_units = [], [], []
-    for offset in range(0, 800, limit):
-        (run,) = srv.idx_host_inventory(offset=offset, limit=limit)["awaiting_host_confirmation"]
+    seen, rows, walked_units, offset = [], [], [], 0
+    while offset < 800:  # a page cut to the reply limit gives the next offset
+        inv = srv.idx_host_inventory(offset=offset, limit=limit)
+        (run,) = inv["awaiting_host_confirmation"]
+        assert len(pydantic_core.to_json(inv, fallback=str, indent=2)) <= 32_000
         assert run["unresolved_total"] == 783 and run["units_total"] == 29
         seen += run["unresolved"]
         rows += run["unresolved_by_unit"]
         walked_units += run["units"]
+        offset, last = inv.get("next_offset", offset + limit), offset
+        assert offset > last
     assert seen == held and len(seen) == 783
     assert len({json.dumps(e, sort_keys=True) for e in seen}) == 783
     assert [r["unit"] for r in rows] == units and walked_units == units
@@ -149,9 +155,10 @@ def test_the_limit_is_clamped_to_one_through_200_for_every_list(case, asked, got
     kansa(case, hosts=10)  # 270 held names, 270 names without a machine
     inv = srv.idx_host_inventory(limit=asked)
     (run,) = inv["awaiting_host_confirmation"]
-    assert inv["limit"] == got
-    assert len(run["unresolved"]) == got and len(inv["names_without_machine"]) == got
-    assert len(run["unresolved_by_unit"]) == len(run["units"]) == min(got, 10)
+    n = inv.get("returned", got)  # fewer only when the page is over the reply limit
+    assert inv["limit"] == got and n <= got
+    assert len(run["unresolved"]) == n and len(inv["names_without_machine"]) == n
+    assert len(run["unresolved_by_unit"]) == len(run["units"]) == min(n, 10)
 
 
 def test_a_negative_offset_reads_from_the_start(case):
@@ -214,6 +221,20 @@ def test_seed_shaped_names_page_and_count_as_they_are(case):
              for o in (0, 3, 6)]  # fmt: skip
     assert [e["raw"] for p in pages for e in p["unresolved"]] == SEED_RAWS
     assert pages[0]["unresolved_by_reason"] == {NOT_CONFIRMED: len(SEED_RAWS)}
+
+
+def test_a_70000_character_name_is_cut_and_the_runs_totals_stay(case):
+    u, raw = hi.unit_key("evidence/long"), "y" * 70_000  # host names come from the evidence
+    hi.append_observations(case, [{"kind": "unit", "unit": u, "locator": "evidence/long"},
+        {"kind": "name", "unit": u, "raw": raw, "evidence": "e",
+         "origin": "artifact"}])  # fmt: skip
+    host_gate.record_wait(case, "run-long", [u])
+    inv = srv.idx_host_inventory()
+    (run,) = inv["awaiting_host_confirmation"]
+    assert _size(inv) <= 32_000 and "too_large" not in inv
+    assert run["run_id"] == "run-long" and run["unresolved_total"] == 1
+    assert run["unresolved"][0]["raw"].endswith("...")
+    assert 70_000 in inv["_cut"].values()
 
 
 # --- suggestions --------------------------------------------------------------

@@ -1058,5 +1058,14 @@ def test_ingest_status_gives_one_line_per_raw_name(gate, monkeypatch, raws):
     data = _awaiting(gate, monkeypatch, pending)
     p = ingest_status._status_path_safe(gate.case_id, os.getpid(), RUN)
     p.write_text(json.dumps(data))
-    (status,) = srv.idx_ingest_status(case_id=gate.case_id)["ingests"]
-    assert status["warnings"] == _lines(pending)  # one locator, one raw name, per line
+    resp = srv.idx_ingest_status(case_id=gate.case_id)
+    (status,) = resp["ingests"]
+    assert status["status"] == host_gate.AWAITING and status["run_id"] == RUN
+    assert len(status["warnings"]) == len(raws) and "too_large" not in resp
+    cut = {i: n for i, line in enumerate(_lines(pending))
+           if (n := resp.get("_cut", {}).get(f"ingests[0].warnings[{i}]"))}  # fmt: skip
+    assert cut == ({8: len(_lines(pending)[8])} if raws is SEED_RAWS else {})  # the 70,000 'y'
+    for i, line in enumerate(_lines(pending)):  # one locator, one raw name, per line
+        shown = status["warnings"][i]
+        whole = shown == line
+        assert whole if i not in cut else line.startswith(shown[:-3]) and shown[-3:] == "..."

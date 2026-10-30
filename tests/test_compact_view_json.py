@@ -18,6 +18,7 @@ import json
 from unittest.mock import MagicMock
 
 import pytest
+import sift_common
 
 import opensearch_mcp.server as srv
 
@@ -139,10 +140,21 @@ def test_a_list_keeps_its_first_hundred_elements(search, n, cut):
     assert doc.get("_truncated") == (["items[100:]"] if cut else None)
 
 
-def test_cuts_are_listed_in_walk_order_one_entry_each(search):
+def test_cuts_are_listed_in_walk_order_one_entry_each(search, monkeypatch):
+    for mod in (srv, sift_common):  # a document over the reply limit: this row is its walk
+        monkeypatch.setattr(mod, "REPLY_BYTES", 10**6)
     doc = search({"a": {"b": "x" * 600}, "a.b": "y" * 600, "c": [["z" * 600] * 2] * 101})
     assert doc["_truncated"] == ["a.b", "a.b"] + ["c[%d][%d]" % (i, j) for i in range(ITEMS)
                                                    for j in range(2)] + ["c[100:]"]  # fmt: skip
+
+
+def test_that_hit_at_the_default_limit_is_named_in_not_returned(search):
+    with pytest.raises(ValueError):  # no entry: the hit alone is over the reply limit
+        search({"a": {"b": "x" * 600}, "a.b": "y" * 600, "c": [["z" * 600] * 2] * 101})
+    resp = srv.idx_search(query="*", index=INDEX, compact=True)
+    assert resp["results"] == [] and resp["not_returned"] == [{"_index": INDEX, "_id": "d1"}]
+    assert "narrow the request" in resp["page_note"]
+    assert srv._reply_bytes(resp) <= srv.REPLY_BYTES
 
 
 # --- twins: what was right stays as it was ---------------------------------
