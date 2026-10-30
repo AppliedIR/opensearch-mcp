@@ -229,10 +229,13 @@ def test_a_reply_whose_own_fields_are_over_is_a_note():
     assert "bytes, over the 32,000" in resp["too_large"] and len(_sent(resp)) <= LIMIT
 
 
+def _docs(c, related):  # the documents the recorded findings name
+    return {"docs": [d for r in related for d in r["related_doc_ids"]]}
+
+
 def test_detections_cut_to_fit_record_only_the_findings_returned(os_, monkeypatch):
     c, logged = os_
-    docs = lambda c, related: {"docs": [d for r in related for d in r["related_doc_ids"]]}  # noqa: E731
-    monkeypatch.setattr(srv, "_related_doc_params", docs)
+    monkeypatch.setattr(srv, "_related_doc_params", _docs)
     _detections(c, 200, "x" * 400)
     for i, f in enumerate(c.transport.perform_request.return_value["findings"]):
         f["related_doc_ids"] = [f"d{i}"]
@@ -244,15 +247,31 @@ def test_detections_cut_to_fit_record_only_the_findings_returned(os_, monkeypatc
     assert params["docs"] == [f"d{i[1:]}" for i in ids]
 
 
+def test_detections_none_of_which_fits_record_no_finding(os_, monkeypatch):
+    c, logged = os_
+    monkeypatch.setattr(srv, "_related_doc_params", _docs)
+    rules = [{"name": f"r{j}" + "n" * 600, "tags": ["high", "t" * 600]} for j in range(60)]
+    found = [{"id": f"f{i}", "timestamp": 1, "index": INDEX, "related_doc_ids": [f"d{i}"],
+              "queries": rules} for i in range(5)]  # fmt: skip
+    c.transport.perform_request.return_value = {"total_findings": 5, "findings": found}
+    resp = srv.idx_list_detections(limit=5)
+    assert resp["returned"] == 0 and not resp.get("findings") and len(_sent(resp)) <= LIMIT
+    assert logged[-1]["params"]["result_findings"] == [] and logged[-1]["params"]["docs"] == []
+    assert logged[-1]["result_summary"] == "5 findings; 0 returned to fit"
+
+
+def _failed_shards(c, pad, hit):  # 140 failed indices: the reply alone near the limit
+    failed = [f"{INDEX}-{i:03d}-" + "q" * 190 for i in range(140)] + ["p" * pad]
+    shards = {"total": 141, "successful": 0, "failed": 141,
+              "failures": [e for i in failed for e in psa.failures(i, "boom")]}  # fmt: skip
+    c.search.return_value = {"_shards": shards, "hits": {"total": {"value": 1}, "hits": [hit]}}
+
+
 def test_a_hit_none_of_which_fits_is_named_within_the_limit_or_the_note_says_narrow(os_):
     c, _ = os_
     named = 0
     for pad in range(0, 250, 10):  # the reply alone from far under to over the limit
-        failed = [f"{INDEX}-{i:03d}-" + "q" * 190 for i in range(140)] + ["p" * pad]
-        shards = {"total": 141, "successful": 0, "failed": 141,
-                  "failures": [e for i in failed for e in psa.failures(i, "boom")]}  # fmt: skip
-        c.search.return_value = {"_shards": shards, "hits": {"total": {"value": 1},
-                                                             "hits": [_hit(0)]}}  # fmt: skip
+        _failed_shards(c, pad, _hit(0))
         resp = srv.idx_search(query="*", index=INDEX)
         assert len(_sent(resp)) <= LIMIT, pad
         if resp.get("returned") == 0:
@@ -261,6 +280,14 @@ def test_a_hit_none_of_which_fits_is_named_within_the_limit_or_the_note_says_nar
             assert got == [{"_index": INDEX, "_id": "d0"}] or got is None and "narrow" in note
             named += bool(got)
     assert named
+
+
+def test_a_hit_whose_id_alone_is_over_the_limit_is_not_named_and_the_note_says_narrow(os_):
+    c, _ = os_
+    _failed_shards(c, 0, {**_hit(0), "_id": "i" * 40_000})  # no id fits: none listed, not []
+    resp = srv.idx_search(query="*", index=INDEX)
+    assert "not_returned" not in resp and len(_sent(resp)) <= LIMIT
+    assert "narrow" in resp.get("page_note", resp.get("too_large", ""))
 
 
 def test_a_list_that_fits_only_cut_below_500_characters_keeps_every_entry():
