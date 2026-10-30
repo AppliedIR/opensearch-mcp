@@ -229,6 +229,40 @@ def test_a_reply_whose_own_fields_are_over_is_a_note():
     assert "bytes, over the 32,000" in resp["too_large"] and len(_sent(resp)) <= LIMIT
 
 
+def test_detections_cut_to_fit_record_only_the_findings_returned(os_, monkeypatch):
+    c, logged = os_
+    docs = lambda c, related: {"docs": [d for r in related for d in r["related_doc_ids"]]}  # noqa: E731
+    monkeypatch.setattr(srv, "_related_doc_params", docs)
+    _detections(c, 200, "x" * 400)
+    for i, f in enumerate(c.transport.perform_request.return_value["findings"]):
+        f["related_doc_ids"] = [f"d{i}"]
+    resp = srv.idx_list_detections(limit=500)
+    ids = [f["id"] for f in resp["findings"]]
+    assert 0 < len(ids) < 200 and len(_sent(resp)) <= LIMIT
+    params = logged[-1]["params"]
+    assert [r["id"] for r in params["result_findings"]] == ids
+    assert params["docs"] == [f"d{i[1:]}" for i in ids]
+
+
+def test_a_hit_none_of_which_fits_is_named_within_the_limit_or_the_note_says_narrow(os_):
+    c, _ = os_
+    named = 0
+    for pad in range(0, 250, 10):  # the reply alone from far under to over the limit
+        failed = [f"{INDEX}-{i:03d}-" + "q" * 190 for i in range(140)] + ["p" * pad]
+        shards = {"total": 141, "successful": 0, "failed": 141,
+                  "failures": [e for i in failed for e in psa.failures(i, "boom")]}  # fmt: skip
+        c.search.return_value = {"_shards": shards, "hits": {"total": {"value": 1},
+                                                             "hits": [_hit(0)]}}  # fmt: skip
+        resp = srv.idx_search(query="*", index=INDEX)
+        assert len(_sent(resp)) <= LIMIT, pad
+        if resp.get("returned") == 0:
+            note = resp.get("page_note", resp.get("too_large", ""))
+            got = resp.get("not_returned")
+            assert got == [{"_index": INDEX, "_id": "d0"}] or got is None and "narrow" in note
+            named += bool(got)
+    assert named
+
+
 def test_a_list_that_fits_only_cut_below_500_characters_keeps_every_entry():
     lines = [f"{i:03d}" + "w" * 600 for i in range(100)]  # over at 500 each, under at 100
     resp, kept = srv._fit_pages(lambda n: {"audit_id": "aid-9", "warnings": lines}, 0, 0)
@@ -525,8 +559,8 @@ def test_a_note_over_the_limit_alone_comes_back_whole_with_the_total(os_, monkey
     monkeypatch.setattr(srv.audit, "record", lambda **kw: gone)
     _hits(c, 200, "x" * 400)
     resp = srv.idx_search("*", index=INDEX)
-    assert set(resp) == {"total", "too_large", "not_returned", "warning"}
-    assert resp["warning"] == _note(gone) and resp["not_returned"] == []
+    assert set(resp) == {"total", "too_large", "warning"}  # no id fits: no empty list, it says
+    assert resp["warning"] == _note(gone) and "narrow" in resp["too_large"]
     assert LIMIT < len(_sent(resp)) < len(_note(gone)) + 1_000  # over by the note alone
 
 

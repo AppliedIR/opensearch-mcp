@@ -1654,11 +1654,9 @@ def _cut_to(reply: dict, n: int) -> dict:
     out = _cut_strings({k: v for k, v in reply.items() if k not in own}, n, cuts)
     if not cuts:
         return reply
-    note = (
-        "Values in _cut (path: length) are cut to fit the reply, to their first characters "
-        "and '...': none to filter or count by; idx_get_event field=<name> returns one whole"
-    )
-    return {**out, **own, "_cut": cuts, "_note": note}
+    return {**out, **own, "_cut": cuts, "_note": "Values in _cut (path: length) are cut to fit "
+            "the reply, to their first characters and '...': none to filter or count by; "
+            "idx_get_event field=<name> returns one whole"}  # fmt: skip
 
 
 def _scalars(v):
@@ -1701,8 +1699,7 @@ def _fit_pages(build, most: int, offset, how="", size=_reply_bytes) -> tuple[dic
     out, kept = fit_reply(lambda n: _cut_to(page(n), top), most, size)
     if size(out) <= REPLY_BYTES:
         return out, kept
-    low = top - _CUT_FLOOR
-    out, _ = fit_reply(lambda k: _cut_to(page(0), _CUT_FLOOR + k), low, size)
+    out, _ = fit_reply(lambda k: _cut_to(page(0), _CUT_FLOOR + k), top - _CUT_FLOOR, size)
     if size(out) <= REPLY_BYTES:
         return out, 0
     why = f"the reply is {size(out):,} bytes, over the {REPLY_BYTES:,}"
@@ -1722,6 +1719,7 @@ def _logged_query(
     offset=None,
     hits=None,
     pages=None,
+    records=None,
     **entry,
 ) -> dict:
     """Write a query's audit entry, and save its response, as returned to the
@@ -1749,9 +1747,15 @@ def _logged_query(
         out, kept = _fit_pages(build, most, offset, *how, size=lambda r: _reply_bytes(say({**r})))
         if kept == 0 and hits:  # each hit not returned, by what idx_get_event takes
             ids = [{"_index": h.get("_index"), "_id": h.get("_id")} for h in hits]
-            said = "page_note" if "page_note" in out else "too_large"
-            told = say({**out, said: f"{out[said]}; idx_get_event takes each hit in not_returned"})
-            out, _ = fit_reply(lambda k: {**told, "not_returned": ids[:k]}, len(ids), _reply_bytes)
+
+            def told(r, k=1):  # r with k ids and the words naming them, all counted
+                said = "page_note" if "page_note" in r else "too_large"
+                tell = f"{r.get(said, 'none')}; idx_get_event takes each hit in not_returned"
+                return say({**r, said: tell, "not_returned": ids[:k]})
+
+            got, _ = _fit_pages(build, most, offset, *how, size=lambda r: _reply_bytes(told(r)))
+            if _reply_bytes(told(got)) <= REPLY_BYTES:  # else as it was: its note says narrow
+                return fit_reply(lambda k: told(got, k), len(ids), _reply_bytes)[0], kept
         return say({**out}), kept
 
     out, kept = fit(lambda r: {**r, "audit_id": aid})
@@ -1759,6 +1763,8 @@ def _logged_query(
         entry["result_summary"] = f"{entry.get('result_summary', '')}; {kept} returned to fit"
     if hits is not None:  # the records the AI was given, one per result
         entry["params"] = {**entry.get("params", {}), **_hit_params(hits[:kept])}
+    if records:  # the same, for entries other than hits
+        entry["params"] = {**entry.get("params", {}), **records(kept)}
     saved = None
     # Beside VHIR_AUDIT_DIR (not a case: made as needed), or in the case
     if root := _entry_case(res, queried, entry):
@@ -5110,11 +5116,11 @@ def idx_list_detections(
             "detector_type": detector_type,
             "limit": limit,
             "offset": offset,
-            "result_findings": related,
-            **_related_doc_params(client, related),
         },
+        records=lambda kept: {"result_findings": related[:kept],  # the findings returned
+                              **_related_doc_params(client, related[:kept])},
         result_summary=f"{len(findings)} findings",
-    )
+    )  # fmt: skip
 
 
 @server.tool()
@@ -5185,6 +5191,7 @@ def idx_host_inventory(case_id: str = "", offset: int = 0, limit: int = 50) -> d
     for m in machines:
         states[m.state] = states.get(m.state, 0) + 1
     cid = _case_id_of(case_dir)
+    host = {"host_note": f"host operation {op.get('id', '?')} is {op.get('state')}"} if op else {}
 
     def inventory(n: int) -> dict:  # each list's page n items long
         shown = page[:n]
@@ -5214,11 +5221,7 @@ def idx_host_inventory(case_id: str = "", offset: int = 0, limit: int = 50) -> d
             "suggestions_total": len(state.suggestions),
             "suggestions": list(state.suggestions)[offset : offset + n],
             "awaiting_host_confirmation": [_held_page(*w, offset, n) for w in waits],
-            **(
-                {"host_note": f"host operation {op.get('id', '?')} is {op.get('state')}"}
-                if op
-                else {}
-            ),
+            **host,
             **({"docs_note": docs_note} if docs_note else {}),
         }
 
