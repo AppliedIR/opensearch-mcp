@@ -1270,3 +1270,41 @@ def test_a_case_summary_whose_types_fit_with_no_hosts_either_is_cut_once_without
     out = run(_HostsCluster(_many_hosts(monkeypatch, 2), TYPES), "idx_case_summary", case="acme")
     assert len(seen) == 2 and "hosts_note" in out and not out["artifacts"]  # the ladder says so
     assert out["too_large"].endswith("narrow the request") and len(_sent(out)) <= LIMIT
+
+
+def test_run_id_keeps_only_a_run_of_the_active_case(monkeypatch):
+    done = [{"name": "evtx", "status": "complete", "indexed": 100}]
+    _ingests(monkeypatch, [_ingest("runA", done), {**_ingest("runX", done), "case_id": "c2"}])
+    monkeypatch.setattr(srv, "_get_active_case", lambda: "c1")
+    assert [s["run_id"] for s in srv.idx_ingest_status(run_id="runA")["ingests"]] == ["runA"]
+    assert srv.idx_ingest_status(run_id="runX")["ingests"] == []  # another case's run
+    every = srv.idx_ingest_status(case_id="*", run_id="runX")["ingests"]
+    assert [s["run_id"] for s in every] == ["runX"]
+
+
+def test_a_dotted_path_falls_back_to_a_shorter_key_when_the_longer_lacks_the_rest(os_):
+    c, _ = os_
+    _doc(c, {"a.b": {"z": 1}, "a": {"b": {"c": "deep"}}})
+    assert srv.idx_get_event(event_id="d1", index=INDEX, field="a.b.c")["value"] == "deep"
+
+
+def test_a_dotted_key_inside_an_object_is_matched_whole(os_):
+    c, _ = os_
+    _doc(c, {"w": {"e.d": {"S": "s1"}}})
+    assert srv.idx_get_event(event_id="d1", index=INDEX, field="w.e.d.S")["value"] == "s1"
+    _doc(c, {"w": {"e.d": "s2"}})
+    assert srv.idx_get_event(event_id="d1", index=INDEX, field="w.e.d")["value"] == "s2"
+
+
+def test_a_case_listing_its_indices_out_of_name_order_pages_its_types_in_name_order(
+    run,  # noqa: F811
+    monkeypatch,
+):
+    from opensearch_mcp import case_scope
+
+    monkeypatch.setattr(case_scope, "case_read_scope", lambda *a, **k: "case-acac00000001-*")
+    hosts = [f"{i:04d}-{'h' * 28}" for i in range(80)]
+    big = _HostsCluster(hosts, TYPES[::-1])  # the cluster lists type11's index first
+    pages = _walk(lambda at: run(big, "idx_case_summary", case="acme", offset=at))
+    assert len(pages) > 1
+    assert [t for p in pages for t in p["artifacts"]] == TYPES  # each type once, in name order
