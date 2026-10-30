@@ -249,7 +249,13 @@ def test_detections_cut_to_fit_record_only_the_findings_returned(os_, monkeypatc
 
 def test_detections_none_of_which_fits_record_no_finding(os_, monkeypatch):
     c, logged = os_
-    monkeypatch.setattr(srv, "_related_doc_params", _docs)
+    asked = []  # the findings whose documents are looked up, per lookup
+
+    def docs(c, related):
+        asked.append([r["id"] for r in related])
+        return _docs(c, related)
+
+    monkeypatch.setattr(srv, "_related_doc_params", docs)
     rules = [{"name": f"r{j}" + "n" * 600, "tags": ["high", "t" * 600]} for j in range(60)]
     found = [{"id": f"f{i}", "timestamp": 1, "index": INDEX, "related_doc_ids": [f"d{i}"],
               "queries": rules} for i in range(5)]  # fmt: skip
@@ -257,7 +263,7 @@ def test_detections_none_of_which_fits_record_no_finding(os_, monkeypatch):
     resp = srv.idx_list_detections(limit=5)
     assert resp["returned"] == 0 and not resp.get("findings") and len(_sent(resp)) <= LIMIT
     assert logged[-1]["params"]["result_findings"] == [] and logged[-1]["params"]["docs"] == []
-    assert logged[-1]["result_summary"] == "5 findings; 0 returned to fit"
+    assert logged[-1]["result_summary"] == "5 findings; 0 returned to fit" and asked == [[]]
 
 
 def _failed_shards(c, pad, hit):  # 140 failed indices: the reply alone near the limit
