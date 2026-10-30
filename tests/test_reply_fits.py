@@ -229,6 +229,17 @@ def test_a_reply_whose_own_fields_are_over_is_a_note():
     assert "bytes, over the 32,000" in resp["too_large"] and len(_sent(resp)) <= LIMIT
 
 
+def test_a_list_that_fits_only_cut_below_500_characters_keeps_every_entry():
+    lines = [f"{i:03d}" + "w" * 600 for i in range(100)]  # over at 500 each, under at 100
+    resp, kept = srv._fit_pages(lambda n: {"audit_id": "aid-9", "warnings": lines}, 0, 0)
+    assert kept == 0 and "too_large" not in resp and len(_sent(resp)) <= LIMIT
+    assert len(resp["warnings"]) == len(lines)
+    assert resp["_cut"] == {f"warnings[{i}]": 603 for i in range(len(lines))}
+    for shown, line in zip(resp["warnings"], lines):
+        assert shown.endswith("...") and line.startswith(shown[:-3])
+        assert 100 <= len(shown) - 3 < 500
+
+
 # --- replies with no list of entries: each has a way to the rest ---------------
 
 
