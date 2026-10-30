@@ -1631,6 +1631,8 @@ def _reply_bytes(resp: dict) -> int:
 
 _CUT_FLOOR = 100  # no string is cut shorter: a status or a name reads whole
 _WHOLE_KEYS = frozenset({"_id", "_index", "run_id", "audit_id"})  # what a fetch or page keys on
+_BY_TYPE = "a type's hosts: idx_aggregate(field='host.id', index=its indices, limit=500)"
+_OWN_KEYS = "next_offset returned page_note too_large audit_id _cut _note _as_json_text".split()
 
 
 def _cut_strings(v, n: int, cuts: dict, at: str = ""):
@@ -1669,11 +1671,14 @@ def _scalars(v):
     return v
 
 
-def _fit_pages(build, most: int, offset, how="", size=_reply_bytes) -> tuple[dict, int | None]:
+def _fit_pages(
+    build, most: int, offset, how="", size=_reply_bytes, narrow=""
+) -> tuple[dict, int | None]:
     """build(n), the reply with n of its most entries, cut to REPLY_BYTES: its longest
     strings, its entries, its strings to _CUT_FLOOR, its lists of values, each step only
-    if the last is over, by size. Returns the reply and the entries kept (None: not cut)."""
-    narrow = "narrow the request"
+    if the last is over, by size. Returns the reply and the entries kept (None: not cut);
+    `narrow` says how to ask for less."""
+    narrow = narrow or "narrow the request"
 
     def page(n: int) -> dict:
         if n == most or how is None:  # None: build(n) says itself what it cut
@@ -1682,8 +1687,9 @@ def _fit_pages(build, most: int, offset, how="", size=_reply_bytes) -> tuple[dic
         some = f"{n} of {most}" if n else "none of the"
         cut = f"{some} {how or 'entries'} fit the {REPLY_BYTES:,}-byte reply limit"
         again = "; call again with offset=next_offset for the rest" if more else ""
-        return {**build(n), "returned": n, **more,
-                "page_note": cut + (again or f": {narrow}")}  # fmt: skip
+        own = f"; {b['page_note']}" if "page_note" in (b := build(n)) else ""  # its own, after
+        return {**b, "returned": n, **more,
+                "page_note": cut + (again or f": {narrow}") + own}  # fmt: skip
 
     whole, cuts, top = page(most), {}, _MAX_FIELD_CHARS
     if size(whole) <= REPLY_BYTES:
@@ -1703,10 +1709,11 @@ def _fit_pages(build, most: int, offset, how="", size=_reply_bytes) -> tuple[dic
     if size(out) <= REPLY_BYTES:
         return out, 0
     why = f"the reply is {size(out):,} bytes, over the {REPLY_BYTES:,}"
-    too = {"too_large": f"{why} a client is sure to show whole: {narrow}"}
+    too = {"too_large": f"{why} a client is sure to show whole: {narrow}"}  # its entries listed
     out = {**_cut_to(_scalars(page(0)), _CUT_FLOOR), **too}
     if size(out) <= REPLY_BYTES:
         return out, 0
+    too = {"too_large": f"{why} a client is sure to show whole: narrow the request"}  # none listed
     keep = {k: whole[k] for k in ("total", "total_docs", "audit_id") if k in whole}
     return {**_cut_to(keep, _CUT_FLOOR), **too}, 0  # what it says of itself
 
@@ -1741,10 +1748,13 @@ def _logged_query(
     if not pages and isinstance(rows, list):
         cap = {"truncated": True} if "truncated" in resp else {}  # only when rows are left out
         pages = (lambda n: {**resp, items: rows[:n], **(cap if n < len(rows) else {})}, len(rows))
-    build, most, *how = pages or (lambda n: resp, 0, None)  # (build, most) or (.., how)
+    build, most, *how = pages or (lambda n: resp, 0, None)  # (build, most), then how, then bare
+    bare = how.pop() if len(how) == 2 else None  # its page with every host list left out
 
-    def fit(say) -> tuple[dict, int | None]:  # cut to fit with say's words, then those added whole
+    def fit(say, build=build) -> tuple[dict, int | None]:  # cut with say's words, then those whole
         out, kept = _fit_pages(build, most, offset, *how, size=lambda r: _reply_bytes(say({**r})))
+        if kept == 0 and most and bare not in (None, build):  # no entry fits with the hosts
+            return fit(say, bare)
         if kept == 0 and hits:  # each hit not returned, by what idx_get_event takes
             ids = [{"_index": h.get("_index"), "_id": h.get("_id")} for h in hits]
 
@@ -2279,13 +2289,16 @@ def idx_get_event(
     """Retrieve a single document by its _id.
 
     A document too long for one reply has its longest values cut, named in
-    _cut; field returns one value whole, a part at a time.
+    _cut; field returns one value whole, a part at a time. One with too many
+    fields for one reply comes a part at a time, with next_offset.
 
     Args:
         event_id: Document _id from search results.
         index: Exact index name (not a pattern).
-        field: Return only this field's value, from offset, a page at a time.
-        offset: The first character of field's value to return (default 0).
+        field: Return only this field's value, from offset, a page at a time. A
+            dotted path (winlog.event_data.ScriptBlockText) reaches inside an object.
+        offset: The first character of field's value to return or, without
+            field, the first field, in the document's order (default 0).
     """
     if not index or not index.strip():
         return {"error": "Index parameter must not be empty"}
@@ -2301,19 +2314,46 @@ def idx_get_event(
     def text(v) -> str:  # an object or list as its JSON text
         return v if isinstance(v, str) else json.dumps(v, ensure_ascii=False, default=str)
 
+    def at(node, path: str):  # (found, value): keys dotted, nested or both, as _cut names them
+        if isinstance(node, dict) and path in node:
+            return True, node[path]
+        parts = path.split(".")
+        for i in range(len(parts) - 1, 0, -1):
+            head = ".".join(parts[:i])
+            if isinstance(node, dict) and head in node:
+                found = at(node[head], ".".join(parts[i:]))
+                if found[0]:
+                    return found
+        return False, None
+
+    def part(ks: list) -> dict:  # those fields: an object or list given as text is named
+        made = [k for k in ks if src[k] is not raw[k]]
+        return {**doc, **{k: src[k] for k in ks}, **({"_as_json_text": made} if made else {})}
+
+    offset = max(0, int(offset))
     if field:
-        if field not in src:
-            return {"error": f"Document {event_id} has no field {field!r}"}
-        value, offset = text(src[field]), max(0, int(offset))
-        pages: tuple = (lambda n: {**doc, "field": field, "length": len(value), "offset": offset,
+        echo = _cut_to({"field": field}, _MAX_FIELD_CHARS)  # a long name cut, as _cut says
+        found, value = at(src, field)
+        if not found:
+            holder = next((k for k in src if field.startswith(f"{k}.")), "")
+            held = _cut_to({"k": holder}, _MAX_FIELD_CHARS)["k"]  # a long name cut, as above
+            near = f"; {held!r} holds what is under it" if holder else ""
+            return {"error": f"Document {event_id} has no field {echo['field']!r}{near}"}
+        value = text(value)
+        pages: tuple = (lambda n: {**doc, **echo, "length": len(value), "offset": offset,
                                    "value": value[offset : offset + n]},
                         max(0, len(value) - offset), "characters")  # fmt: skip
     else:
+        if mine := [k for k in src if k in _OWN_KEYS]:  # the reply's own keys win: named here
+            src = {k: v for k, v in src.items() if k not in mine}
+            doc["page_note"] = f"fields {mine} are this reply's own keys: field=<name> gets each"
         whole = {**doc, **src, "_note": "Full document — all fields included, no truncation"}
-        if _reply_bytes(whole) > REPLY_BYTES:  # long values as text: _cut names them
-            whole = {**doc, **{k: v if len(text(v)) <= _MAX_FIELD_CHARS else text(v)
-                               for k, v in src.items()}}  # fmt: skip
-        pages = (lambda n: whole, 0, None)
+        keys, raw = list(src)[offset:], src
+        if offset or _reply_bytes(whole) > REPLY_BYTES:  # long values as text: _cut names them
+            src = {k: v if len(text(v)) <= _MAX_FIELD_CHARS else text(v)
+                   for k, v in src.items()}  # fmt: skip
+            whole = part(keys)
+        pages = (lambda n: whole if n == len(keys) else part(keys[:n]), len(keys), "fields")
     return _logged_query(
         {},
         res,
@@ -2321,11 +2361,12 @@ def idx_get_event(
         params={
             "event_id": event_id,
             "index": index,
-            **({"field": field, "offset": offset} if field else {}),
+            **({"field": field} if field else {}),
+            **({"offset": offset} if field or offset else {}),
             **_hit_params([result]),
         },  # fmt: skip
         result_summary=f"doc {event_id}",
-        offset=offset if field else None,
+        offset=offset,
         pages=pages,
     )
 
@@ -2881,7 +2922,8 @@ def idx_case_summary(case_id: str = "", include_fields: bool = False, offset: in
         case_id: Case ID (default: active case).
         include_fields: Include field mappings per artifact type (large output).
             Default False to keep response compact.
-        offset: With include_fields, the first artifact type (name order) to return.
+        offset: The first artifact type (name order) to return, or with
+            include_fields whose fields to return.
     """
     from opensearch_mcp.case_scope import (
         CaseScopeError,
@@ -3196,22 +3238,30 @@ def idx_case_summary(case_id: str = "", include_fields: bool = False, offset: in
         resp.setdefault("warnings", []).extend(partial)
     _add_investigation_hints(resp, artifacts, scope.c12)
     offset = max(0, int(offset))
-    types = sorted(fields_per_type)[offset:]
+    key = "fields_per_type" if include_fields else "artifacts"
+    part = fields_per_type if include_fields else artifacts
+    types = sorted(part)[offset:]
 
-    def fields_page(n: int) -> dict:  # whole types only, in name order
+    def types_page(n: int) -> dict:  # whole types only, in name order
         if n == len(types) and not offset:
             return resp
-        return {**resp, "fields_per_type": {t: fields_per_type[t] for t in types[:n]}}
+        return {**resp, key: {t: part[t] for t in types[:n]}}
 
-    pages = (fields_page, len(types), "artifact types' fields") if include_fields else None
+    def bare(n: int) -> dict:  # no type fits with the hosts, as sent: every host list is left out
+        r = {k: v for k, v in types_page(n).items() if k not in ("hosts", "host_names")}
+        a = {t: {k: v for k, v in i.items() if k != "hosts"} for t, i in r["artifacts"].items()}
+        note = f"{len(hosts)} hosts, left out to fit: idx_host_inventory; {_BY_TYPE}"
+        return {**r, "artifacts": a, "hosts_note": note}
+
+    how = "artifact types' fields" if include_fields else "artifact types"
     return _logged_query(
         resp,
         res,
         tool="idx_case_summary",
         params={"case_id": cid, **_ingest_params(ingested)},
         result_summary=f"{len(hosts)} hosts, {len(artifacts)} artifact types, {total_docs} docs",
-        offset=offset if include_fields else None,
-        pages=pages,
+        offset=offset,
+        pages=(types_page, len(types), how, bare),
     )
 
 
@@ -3677,7 +3727,7 @@ _DROPPED_EVTX = {
 
 
 @server.tool()
-def idx_ingest_status(case_id: str = "", offset: int = 0) -> dict:
+def idx_ingest_status(case_id: str = "", offset: int = 0, run_id: str = "") -> dict:
     """Check status of running or recent ingest operations.
 
     Defaults to active case. Pass case_id="*" to see all cases.
@@ -3693,6 +3743,8 @@ def idx_ingest_status(case_id: str = "", offset: int = 0) -> dict:
     Args:
         case_id: Filter to this case (default: active case). "*" for all.
         offset: The first checklist row of each ingest to return.
+        run_id: Only this run (its run_id), when too many runs leave no room
+            for their checklists.
     """
     from opensearch_mcp.ingest_status import AWAITING, read_active_ingests
 
@@ -3702,6 +3754,8 @@ def idx_ingest_status(case_id: str = "", offset: int = 0) -> dict:
     filter_case = case_id or _get_active_case() or ""
     if filter_case and filter_case != "*":
         ingests = [i for i in ingests if i.get("case_id") == filter_case]
+    if run_id:
+        ingests = [i for i in ingests if i.get("run_id") == run_id]
 
     if not ingests:
         return {"ingests": [], "message": "No active or recent ingests."}
@@ -3938,14 +3992,24 @@ def idx_ingest_status(case_id: str = "", offset: int = 0) -> dict:
     offset = max(0, int(offset))
     most = max(0, max(len(s["checklist"]) for s in summaries) - offset)
 
-    def rows(n: int) -> dict:  # each ingest's checklist from offset, n rows
+    def rows(n: int) -> dict:  # each ingest's checklist (and errors) from offset, n rows
         if n == most and not offset:
             return {"ingests": summaries}
-        return {"ingests": [{**s, "checklist": s["checklist"][offset : offset + n],
-                             "checklist_total": len(s["checklist"])}
-                            for s in summaries]}  # fmt: skip
+        return {"ingests": [page(s, n) for s in summaries]}
 
-    return _fit_pages(rows, most, offset, "checklist rows")[0]
+    def page(s: dict, n: int) -> dict:  # errors follow the failed rows: a page has its own
+        out = {**s, "checklist": s["checklist"][offset : offset + n],
+               "checklist_total": len(s["checklist"])}  # fmt: skip
+        if "errors" in s:
+            failed = [r["status"] == "failed" for r in s["checklist"]]
+            f0 = sum(failed[:offset])
+            out["errors"] = s["errors"][f0 : f0 + sum(failed[offset : offset + n])]
+        return out
+
+    one = "call again with run_id=<a run's run_id> for its checklist"
+    return _fit_pages(
+        rows, most, offset, "checklist rows", narrow=one if len(summaries) > 1 else ""
+    )[0]
 
 
 @server.tool()

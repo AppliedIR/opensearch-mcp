@@ -601,13 +601,12 @@ def test_a_note_over_the_limit_alone_comes_back_whole_with_the_total(os_, monkey
     assert LIMIT < len(_sent(resp)) < len(_note(gone)) + 1_000  # over by the note alone
 
 
-def test_a_documents_70000_character_total_is_cut_when_only_the_totals_fit(os_):
-    c, _ = os_
-    src = {**{f"k{i:05d}": i for i in range(4_000)}, "total": "t" * 70_000}
-    c.get.return_value = {"_id": "d1", "_index": INDEX, "_source": src}
-    resp = srv.idx_get_event(event_id="d1", index=INDEX)
-    assert len(_sent(resp)) <= LIMIT and resp["total"] == "t" * 100 + "..."
-    assert set(resp) == {"total", "_cut", "_note", "too_large", "audit_id"}
+def test_a_70000_character_total_is_cut_when_only_the_totals_fit():
+    # Direct: with fields paged, no tool reply reaches this step with a long total.
+    own = {"audit_id": "aid-9", "total": "t" * 70_000, **{f"k{i:05d}": i for i in range(4_000)}}
+    resp, kept = srv._fit_pages(lambda n: {**own, "rows": [1] * n}, 3, 0)
+    assert kept == 0 and len(_sent(resp)) <= LIMIT and resp["total"] == "t" * 100 + "..."
+    assert set(resp) == {"audit_id", "total", "_cut", "_note", "too_large"}
 
 
 def test_an_object_value_that_is_cut_is_named_by_its_field(os_):
@@ -621,13 +620,13 @@ def test_an_object_value_that_is_cut_is_named_by_its_field(os_):
     assert resp["winlog.event_data"].startswith('{"ScriptBlockText": "sss')  # its JSON text
 
 
-def test_a_document_of_many_short_fields_is_the_note_and_its_audit_id(os_):
+def test_a_document_of_many_short_fields_pages_them_each_page_with_its_audit_id(os_):
     c, _ = os_
-    src = {f"k{i:05d}": i for i in range(4_000)}  # no long value to cut: the fields alone are over
+    src = {f"k{i:05d}": i for i in range(4_000)}  # no long value to cut: the fields are paged
     c.get.return_value = {"_id": "d1", "_index": INDEX, "_source": src}
-    resp = srv.idx_get_event(event_id="d1", index=INDEX)
-    assert set(resp) == {"audit_id", "too_large"} and len(_sent(resp)) <= LIMIT
-    assert "bytes, over the 32,000" in resp["too_large"]
+    pages = _walk(lambda at: srv.idx_get_event(event_id="d1", index=INDEX, offset=at))
+    assert len(pages) > 1 and all(p["audit_id"] for p in pages)
+    assert [k for p in pages for k in p if k.startswith("k")] == list(src)
 
 
 def test_ingest_status_walks_the_checklist_of_every_ingest(tmp_path, monkeypatch):
@@ -716,3 +715,558 @@ def test_the_manifest_pins_a_sift_common_with_fit_reply():
     pyproject = (Path(__file__).parents[1] / "pyproject.toml").read_text()
     pin = re.search(r'"sift-common>=([\d.]+)",', pyproject)
     assert pin and tuple(map(int, pin[1].split("."))) >= (0, 6, 6, 3)
+
+
+# --- paging what the limit cut: a case summary's types, a document's fields, a run's errors ---
+
+
+@TEXTS
+def test_a_document_of_600_fields_pages_its_fields_by_offset(os_, text):
+    c, _ = os_
+    c.get.return_value = _hit(1, text[:60], fields=6)  # control: a small document is whole
+    small = srv.idx_get_event(event_id="d1", index=INDEX)
+    assert small["f5"] == text[:60] and "next_offset" not in small
+    c.get.return_value = _hit(1, text[:60], fields=600)
+    pages = _walk(lambda at: srv.idx_get_event(event_id="d1", index=INDEX, offset=at))
+    keys = [k for p in pages for k in p if k[:1] == "f" and k[1:].isdigit()]
+    assert len(pages) > 1 and keys == [f"f{i}" for i in range(600)]  # each field once, in order
+    assert {p[k] for p in pages for k in p if k in keys} == {text[:60]}  # whole values
+    assert pages[0]["host.name"] == "RD01" and {p["_id"] for p in pages} == {"d1"}
+
+
+def test_field_takes_the_dotted_path_that_cut_names_a_nested_value_by(os_):
+    c, _ = os_
+    data = {"ScriptBlockText": "s" * 40_000, "Path": "C:\\x.ps1"}
+    src = {"event.code": "4104", "winlog.event_data": data, "winlog": {"channel": "PS"}}
+    c.get.return_value = {"_id": "d1", "_index": INDEX, "_source": src}
+    path = "winlog.event_data.ScriptBlockText"
+    resp = srv.idx_get_event(event_id="d1", index=INDEX, field=path)
+    assert resp["length"] == 40_000 and set(resp["value"]) == {"s"} and resp["next_offset"]
+    assert srv.idx_get_event(event_id="d1", index=INDEX, field="winlog.channel")["value"] == "PS"
+    flat = srv.idx_get_event(event_id="d1", index=INDEX, field="event.code")  # control: a flat key
+    assert flat["value"] == "4104"
+    gone = srv.idx_get_event(event_id="d1", index=INDEX, field="winlog.event_data.Nope")
+    assert "no field" in gone["error"]
+
+
+class _HostsCluster(psa.Cluster):
+    """psa's cluster, with every host on every index (by_index), as a many-host case's."""
+
+    def __init__(self, hosts, types):
+        super().__init__(psa.WHOLE, buckets=[(h, 1) for h in hosts],
+                         indices=[f"case-acac00000001-{t}-0" for t in types])  # fmt: skip
+        self.hosts = hosts
+
+    def search(self, index=None, body=None, **kw):
+        reply = super().search(index, body, **kw)
+        if "by_index" in reply["aggregations"]:
+            reply["aggregations"]["by_index"]["buckets"] = [
+                {"key": r["index"], "hosts": {"buckets": [{"key": h} for h in self.hosts]}}
+                for r in self.rows]  # fmt: skip
+        return reply
+
+
+def test_the_case_summary_pages_its_artifact_types_for_a_case_of_many_hosts(run, monkeypatch):  # noqa: F811
+    from opensearch_mcp import case_scope
+
+    monkeypatch.setattr(case_scope, "case_read_scope", lambda *a, **k: "case-acac00000001-*")
+    hosts = [f"{i:04d}-{'h' * 28}" for i in range(80)]  # host ids, as long as a machine's
+    small = run(_HostsCluster(hosts[:2], TYPES), "idx_case_summary", case="acme")  # control
+    assert sorted(small["artifacts"]) == TYPES and "page_note" not in small
+    big = _HostsCluster(hosts, TYPES)
+    pages = _walk(lambda at: run(big, "idx_case_summary", case="acme", offset=at))
+    assert len(pages) > 1 and all(len(p["hosts"]) == 80 and p["total_docs"] == 12 for p in pages)
+    assert [t for p in pages for t in p["artifacts"]] == TYPES  # each type once, in name order
+    assert {len(a["hosts"]) for p in pages for a in p["artifacts"].values()} == {80}
+
+
+@pytest.mark.parametrize("n", [40, 45])
+def test_ingest_status_with_many_runs_keeps_each_run_and_names_run_id(monkeypatch, n):
+    done = [{"name": "evtx", "status": "complete", "indexed": 100}]
+    every = [_ingest(f"run{i:02d}", done) for i in range(n)]
+    _ingests(monkeypatch, every[:2])  # control: two runs, whole
+    small = srv.idx_ingest_status()
+    assert [s["run_id"] for s in small["ingests"]] == ["run00", "run01"]
+    assert "page_note" not in small and "too_large" not in small
+    _ingests(monkeypatch, every)
+    resp = srv.idx_ingest_status()
+    assert len(_sent(resp)) <= LIMIT
+    runs = [(s["run_id"], s["status"]) for s in resp["ingests"]]
+    assert runs == [(f"run{i:02d}", "complete") for i in range(n)]  # each run's state
+    assert "run_id=<a run's run_id>" in resp.get("page_note", "") + resp.get("too_large", "")
+    (one,) = srv.idx_ingest_status(run_id="run07")["ingests"]
+    assert one["run_id"] == "run07" and [r["host"] for r in one["checklist"]] == ["run07-HOST"]
+
+
+@TEXTS
+def test_ingest_status_pages_the_errors_of_a_run_with_many_failed_artifacts(monkeypatch, text):
+    failed = [
+        {"name": f"evtx-{a:03d}", "status": "failed", "error": text[:300]} for a in range(120)
+    ]
+    _ingests(monkeypatch, [_ingest("runE", failed[:2])])  # control
+    (small,) = srv.idx_ingest_status()["ingests"]
+    assert len(small["errors"]) == 2 and "checklist_total" not in small
+    _ingests(monkeypatch, [_ingest("runE", failed)])
+    pages = _walk(lambda at: srv.idx_ingest_status(offset=at))
+    walked = [r["artifact"] for p in pages for r in p["ingests"][0]["checklist"]]
+    assert len(pages) > 1 and walked == [f"evtx-{a:03d}" for a in range(120)]
+    errors = [e for p in pages for e in p["ingests"][0]["errors"]]
+    assert errors == [f"runE-HOST/evtx-{a:03d}: {text[:300]}" for a in range(120)]
+
+
+@TEXTS
+def test_each_page_of_ingest_status_has_the_errors_of_its_own_failed_rows(monkeypatch, text):
+    done = [{"name": f"done-{a:03d}", "status": "complete", "indexed": 9} for a in range(60)]
+    failed = [
+        {"name": f"evtx-{a:03d}", "status": "failed", "error": text[:300]} for a in range(60)
+    ]
+    _ingests(monkeypatch, [_ingest("runM", done + failed)])  # completed rows first
+    pages = _walk(lambda at: srv.idx_ingest_status(offset=at))
+    assert len(pages) > 1
+    for p in pages:
+        (s,) = p["ingests"]
+        own = [r for r in s["checklist"] if r["status"] == "failed"]
+        assert s.get("errors", []) == [f"runM-HOST/{r['artifact']}: {text[:300]}" for r in own]
+
+
+def test_a_list_that_fits_only_as_its_json_text_is_named_so(os_):
+    c, _ = os_
+    src = {"event.code": "4688", "a": [{"k": 1}] * 2_500}  # it fits only as text
+    c.get.return_value = {"_id": "d1", "_index": INDEX, "_source": src}
+    resp = srv.idx_get_event(event_id="d1", index=INDEX)
+    assert len(_sent(resp)) <= LIMIT and json.loads(resp["a"]) == src["a"]
+    assert resp.get("_as_json_text") == ["a"] and "_cut" not in resp
+
+
+def test_field_naming_a_40000_character_key_fits_with_the_name_cut(os_):
+    c, _ = os_
+    key = "k" * 40_000  # echoed whole, the name alone was over the limit
+    c.get.return_value = {"_id": "d1", "_index": INDEX, "_source": {"event.code": "1", key: "v"}}
+    resp = srv.idx_get_event(event_id="d1", index=INDEX, field=key)
+    assert len(_sent(resp)) <= LIMIT and resp["value"] == "v"
+    assert resp.get("_cut") == {"field": 40_000} and resp["field"] == "k" * 500 + "..."
+
+
+def test_a_cut_document_records_how_many_of_its_fields_it_returned(os_):
+    c, logged = os_
+    src = {"event.code": "4688", "f0": "x" * 60_000, "f1": "y" * 60_000}
+    c.get.return_value = {"_id": "d1", "_index": INDEX, "_source": src}
+    resp = srv.idx_get_event(event_id="d1", index=INDEX)
+    assert len(_sent(resp)) <= LIMIT and set(resp["_cut"]) == {"f0", "f1"}
+    assert logged[-1]["result_summary"] == "doc d1; 3 returned to fit"  # all 3, two cut
+
+
+def test_a_cut_case_summary_records_how_many_artifact_types_it_returned(run, monkeypatch):  # noqa: F811
+    from opensearch_mcp import case_scope
+
+    monkeypatch.setattr(case_scope, "case_read_scope", lambda *a, **k: "case-acac00000001-*")
+    logged = []
+    monkeypatch.setattr(
+        srv.audit, "record", lambda **kw: logged.append(kw) or AuditOutcome(audit_id="aid-9")
+    )
+    hosts = [f"{i:04d}-{'h' * 28}" for i in range(80)]
+    resp = run(_HostsCluster(hosts, TYPES), "idx_case_summary", case="acme")
+    n = resp.get("returned", 0)
+    assert 0 < n < len(TYPES) and logged[-1]["result_summary"].startswith("80 hosts, 12 artifact")
+    assert logged[-1]["result_summary"].endswith(f"12 docs; {n} returned to fit")
+
+
+def test_the_no_field_error_for_a_40000_character_name_fits(os_):
+    c, _ = os_
+    c.get.return_value = {"_id": "d1", "_index": INDEX, "_source": {"event.code": "1"}}
+    resp = srv.idx_get_event(event_id="d1", index=INDEX, field="k" * 40_000)
+    assert len(_sent(resp)) <= LIMIT and "no field 'kkk" in resp["error"]
+
+
+# --- edge-case rows ---
+
+
+def _doc(c, src):
+    c.get.return_value = {"_id": "d1", "_index": INDEX, "_source": src}
+
+
+@pytest.mark.parametrize("big", ["k" * 40_000, "見" * 12_000], ids=["ascii", "multibyte"])
+def test_the_no_field_error_cuts_a_long_holders_name_as_it_cuts_the_field(os_, big):
+    c, _ = os_
+    _doc(c, {"event.code": "1", big: {"a": 1}})
+    resp = srv.idx_get_event(event_id="d1", index=INDEX, field=big + ".x")
+    cut = big[:500] + "..."
+    assert len(_sent(resp)) <= LIMIT and f"no field {cut!r}; {cut!r} holds" in resp["error"]
+
+
+def test_the_no_field_error_names_the_key_that_holds_the_path(os_):
+    c, _ = os_
+    src = {"event.code": "4104", "win": 1, "winlog.event_data": {"Path": "x"}, "winlog": {"a": 1}}
+    _doc(c, src)
+    gone = srv.idx_get_event(event_id="d1", index=INDEX, field="winlog.event_data.Nope")
+    other = srv.idx_get_event(event_id="d1", index=INDEX, field="winlog.nope")
+    flat = srv.idx_get_event(event_id="d1", index=INDEX, field="nope")
+    assert "'winlog.event_data' holds what is under it" in gone["error"]
+    assert other["error"].endswith("no field 'winlog.nope'; 'winlog' holds what is under it")
+    assert "holds" not in flat["error"]
+
+
+def test_a_dotted_path_takes_the_longest_key_first(os_):
+    c, _ = os_
+    _doc(c, {"a.b": {"c": "LONG"}, "a": {"b": {"c": "SHORT"}}})
+    assert srv.idx_get_event(event_id="d1", index=INDEX, field="a.b.c")["value"] == "LONG"
+
+
+def test_values_on_a_page_keep_their_type_and_each_page_names_only_its_own_text(os_):
+    c, _ = os_
+    src = {f"f{i}": "x" * 60 for i in range(600)}
+    src.update({"f5": {"a": 1}, "f6": [1, 2], "f7": None, "f8": 7, "f9": True, "f10": 1.5})
+    _doc(c, src)
+    pages = _walk(lambda at: srv.idx_get_event(event_id="d1", index=INDEX, offset=at))
+    assert {k: v for p in pages for k, v in p.items() if k in src} == src  # as they are
+    assert not any("_as_json_text" in p for p in pages)
+    src.update({"f10": [{"k": i} for i in range(80)], "f550": {f"k{i}": i for i in range(80)}})
+    pages = _walk(lambda at: srv.idx_get_event(event_id="d1", index=INDEX, offset=at))
+    named = [(p.get("_as_json_text", []), [k for k in ("f10", "f550") if k in p]) for p in pages]
+    assert all(n == own for n, own in named) and sum(len(own) for _, own in named) == 2
+
+
+def test_offset_on_a_small_document_starts_there(os_):
+    c, _ = os_
+    _doc(c, {f"f{i}": "x" * 60 for i in range(6)})
+    resp = srv.idx_get_event(event_id="d1", index=INDEX, offset=3)
+    assert [k for k in resp if k[:1] == "f"] == ["f3", "f4", "f5"] and "next_offset" not in resp
+
+
+def test_each_page_of_a_document_records_its_offset_in_the_audit(os_):
+    c, logged = os_
+    _doc(c, {f"f{i}": "x" * 60 for i in range(600)})
+    pages = _walk(lambda at: srv.idx_get_event(event_id="d1", index=INDEX, offset=at))
+    offsets = [p.get("next_offset") for p in pages[:-1]]
+    assert len(pages) > 1
+    assert [e["params"].get("offset") for e in logged[-len(pages) :]] == [None, *offsets]
+
+
+def test_one_run_that_fills_the_reply_is_not_told_run_id(monkeypatch):
+    rows = [{"name": f"evtx-{i:03d}", "status": "complete", "indexed": 1,
+             "no_rows": [f"file-{j:04d}-{'n' * 40}.evtx" for j in range(10)]}
+            for i in range(400)]  # fmt: skip
+    _ingests(monkeypatch, [_ingest("runOne", rows)])
+    resp = srv.idx_ingest_status()
+    assert "run_id=" not in resp.get("page_note", "") + resp.get("too_large", "")
+
+
+def test_each_tool_names_its_entries_and_the_default_narrow(run, monkeypatch, os_):  # noqa: F811
+    from opensearch_mcp import case_scope
+
+    c, _ = os_
+    _doc(c, {f"f{i}": "x" * 60 for i in range(600)})
+    page = srv.idx_get_event(event_id="d1", index=INDEX)
+    assert page["page_note"].startswith(f"{page['returned']} of 600 fields fit the 32,000-byte")
+    monkeypatch.setattr(case_scope, "case_read_scope", lambda *a, **k: "case-acac00000001-*")
+    hosts = [f"{i:04d}-{'h' * 28}" for i in range(80)]
+    first = run(_HostsCluster(hosts, TYPES), "idx_case_summary", case="acme")
+    assert first["page_note"].startswith(f"{first['returned']} of 12 artifact types fit the")
+    out, kept = srv._fit_pages(lambda n: {"pad": list(range(9000)), "e": [1] * n}, 3, 0)
+    assert kept == 0 and out["too_large"].endswith(": narrow the request")
+    out, kept = srv._fit_pages(lambda n: {"e": ["y" * 400] * n}, 200, None)  # no next_offset
+    assert 0 < kept < 200 and out["page_note"].endswith(" reply limit: narrow the request")
+
+
+@pytest.mark.parametrize("big", [{"pad": list(range(9000))}, {f"k{i}": i for i in range(5000)}])
+def test_the_too_line_of_a_tool_without_narrow_is_the_same_at_both_last_steps(big):
+    out, kept = srv._fit_pages(lambda n: {**big, "e": [1] * n}, 3, 0)  # its values; its totals
+    line = r"the reply is [\d,]+ bytes, over the 32,000 a client is sure to show whole: "
+    assert kept == 0 and re.fullmatch(line + "narrow the request", out["too_large"])
+    assert ("returned" in out) == ("pad" in big)  # the scalars step says it; the last, its totals
+
+
+def _many_hosts(monkeypatch, n):
+    from opensearch_mcp import case_scope
+
+    monkeypatch.setattr(case_scope, "case_read_scope", lambda *a, **k: "case-acac00000001-*")
+    monkeypatch.setenv("VHIR_EXAMINER", "exam")  # an audit_id of one length: the edge rows' edge
+    return [f"{i:04d}-{'h' * 28}" for i in range(n)]  # host ids, as long as a machine's
+
+
+@pytest.mark.parametrize("n", [180, 240, 1000])
+def test_a_case_summary_of_too_many_hosts_leaves_every_host_list_out_and_keeps_all_types(
+    run,  # noqa: F811
+    monkeypatch,
+    n,
+):
+    big = _HostsCluster(_many_hosts(monkeypatch, n), TYPES)
+    pages = _walk(lambda at: run(big, "idx_case_summary", case="acme", offset=at))
+    assert [t for p in pages for t in p["artifacts"]] == TYPES  # all 12 types, as core
+    assert not any("hosts" in p or "host_names" in p for p in pages)
+    assert not any("hosts" in a for p in pages for a in p["artifacts"].values())
+    note = pages[0]["hosts_note"]
+    assert note.startswith(f"{n} hosts, left out") and "idx_host_inventory" in note
+
+
+@pytest.mark.parametrize("n", [80, 160])
+def test_a_case_summary_whose_hosts_fit_keeps_every_host_list(run, monkeypatch, n):  # noqa: F811
+    big = _HostsCluster(_many_hosts(monkeypatch, n), TYPES)  # guard: hosts stay where they fit
+    pages = _walk(lambda at: run(big, "idx_case_summary", case="acme", offset=at))
+    assert [t for p in pages for t in p["artifacts"]] == TYPES
+    assert all(len(p["hosts"]) == len(p["host_names"]) == n for p in pages)
+    assert {len(a["hosts"]) for p in pages for a in p["artifacts"].values()} == {n}
+    assert not any("hosts_note" in p for p in pages)
+
+
+def test_the_call_the_hosts_note_names_lists_a_types_hosts(run, monkeypatch):  # noqa: F811
+    hosts, asked = _many_hosts(monkeypatch, 240), []
+
+    class Asked(_HostsCluster):
+        def search(self, index=None, body=None, **kw):
+            asked.append((index, body))
+            return super().search(index, body, **kw)
+
+    big = Asked(hosts, TYPES)
+    note = run(big, "idx_case_summary", case="acme")["hosts_note"]
+    call = "idx_aggregate(field='host.id', index=its indices, limit=500)"
+    assert call in note
+    its = ",".join(
+        run(big, "idx_case_summary", case="acme", offset=3)["artifacts"]["type03"]["indices"]
+    )
+    asked.clear()
+    out = run(big, "idx_aggregate", case="acme", field="host.id", index=its, limit=500)
+    assert [b["key"] for b in out["buckets"]] == hosts
+    index, body = asked[-1]
+    assert index == its and body["aggs"]["agg"]["terms"] == {"field": "host.id", "size": 500}
+
+
+def _bounded(call, most=40):
+    """Pages of call(offset) by next_offset, at most `most` calls: (pages, the next offset)."""
+    pages, at = [], 0
+    while at is not None and len(pages) < most:
+        pages.append(call(at))
+        at = pages[-1].get("next_offset")
+    return pages, at
+
+
+def test_a_documents_next_offset_0_as_its_last_field_does_not_restart_the_walk(os_):
+    c, _ = os_
+    own = {"returned": 7, "page_note": "planted", "next_offset": 0}  # its last fields
+    _doc(c, {**{f"f{i:03d}": "x" * 60 for i in range(600)}, **own})
+    pages, at = _bounded(lambda at: srv.idx_get_event(event_id="d1", index=INDEX, offset=at))
+    assert at is None and 1 < len(pages) < 40  # the walk ends: a bounded number of calls
+    keys = [k for p in pages for k in p if k[:1] == "f" and k[1:].isdigit()]
+    assert keys == [f"f{i:03d}" for i in range(600)]
+    assert all(p.get("returned", 0) == len([k for k in p if k in keys]) for p in pages[:-1])
+    assert "returned" not in pages[-1]  # the last page is whole from its offset, as in core
+    named = "fields ['returned', 'page_note', 'next_offset'] are this reply's own keys"
+    assert all(named in p["page_note"] and "planted" not in p["page_note"] for p in pages)
+    assert srv.idx_get_event(event_id="d1", index=INDEX, field="next_offset")["value"] == "0"
+
+
+@pytest.mark.parametrize(
+    "key", ["_note", "_cut", "_as_json_text", "too_large", "audit_id", "returned", "page_note"]
+)
+def test_a_documents_field_named_as_a_reply_key_on_an_uncut_page_gives_way_and_is_named(os_, key):
+    c, _ = os_
+    _doc(c, {"a": 1, key: "planted"})
+    resp = srv.idx_get_event(event_id="d1", index=INDEX)
+    assert resp["a"] == 1 and resp.get(key) != "planted"  # the tool's own value, or none
+    assert resp["audit_id"].startswith("opensearch-") and "returned" not in resp
+    assert resp["_note"].startswith("Full document") and f"['{key}']" in resp["page_note"]
+    assert srv.idx_get_event(event_id="d1", index=INDEX, field=key)["value"] == "planted"
+
+
+@pytest.mark.parametrize("n", [80, 1000, 5000])
+def test_ingest_status_names_run_id_only_with_a_run_listed(monkeypatch, n):
+    done = [{"name": "evtx", "status": "complete", "indexed": 100}]
+    _ingests(monkeypatch, [_ingest(f"run{i:04d}", done) for i in range(n)])
+    resp = srv.idx_ingest_status()  # too many runs to list one: run_id= would name none
+    said = resp.get("page_note", "") + resp.get("too_large", "")
+    assert len(_sent(resp)) <= LIMIT
+    assert ("run_id=" in said) == bool(resp.get("ingests")), said[-200:]
+    assert "ingests" not in resp and said.endswith(": narrow the request")
+
+
+def test_a_key_that_only_starts_with_a_reply_key_is_the_documents_own(os_):
+    c, _ = os_
+    _doc(c, {"a": 1, "page_note.x": "v", "next_offsets": 2})
+    resp = srv.idx_get_event(event_id="d1", index=INDEX)
+    assert resp["page_note.x"] == "v" and resp["next_offsets"] == 2 and "page_note" not in resp
+
+
+def test_a_paged_documents_own_key_is_named_after_the_pagers_note(os_):
+    c, _ = os_
+    _doc(c, {**{f"f{i:03d}": "x" * 60 for i in range(600)}, "returned": "planted"})
+    page = srv.idx_get_event(event_id="d1", index=INDEX)
+    own = "fields ['returned'] are this reply's own keys: field=<name> gets each"
+    note = page["page_note"]
+    assert note.startswith(f"{page['returned']} of ") and "fit the" in note
+    assert note.endswith(own)  # the pager's note first, then the document's
+
+
+@pytest.mark.parametrize(
+    ("n", "pad"), [(177, p) for p in range(9)] + [(174, 111), (174, 112)]
+)  # 174: a type fits only as the page is sent, with its audit_id, next_offset and note
+def test_a_case_summary_at_the_edge_of_its_hosts_returns_a_type_at_every_offset(
+    run,  # noqa: F811
+    monkeypatch,
+    n,
+    pad,
+):
+    hosts = _many_hosts(monkeypatch, n)  # hosts just short of crowding out every type
+    hosts[-1] += "x" * pad
+    big = _HostsCluster(hosts, TYPES)
+    for at in range(12):
+        out = run(big, "idx_case_summary", case="acme", offset=at)
+        assert len(_sent(out)) <= LIMIT and TYPES[at] in out["artifacts"], at
+
+
+def _long_warning(monkeypatch):
+    real = srv._add_investigation_hints
+
+    def hints(resp, *a, **k):
+        real(resp, *a, **k)
+        resp.setdefault("warnings", []).append("w" * 70_000)  # cut to fit: the hosts stay
+
+    monkeypatch.setattr(srv, "_add_investigation_hints", hints)
+
+
+@pytest.mark.parametrize("at", [0, 12])  # 12: past the last type
+def test_two_hosts_and_one_long_warning_keep_their_hosts(run, monkeypatch, at):  # noqa: F811
+    hosts = _many_hosts(monkeypatch, 2)
+    _long_warning(monkeypatch)
+    pages = _walk(lambda o: run(_HostsCluster(hosts, TYPES), "idx_case_summary", case="acme",
+                                offset=o + at))  # fmt: skip
+    assert [t for p in pages for t in p["artifacts"]] == (TYPES if at == 0 else [])
+    assert all(p["hosts"] == hosts and "hosts_note" not in p for p in pages)
+
+
+@pytest.mark.parametrize("at", [0, 3])
+def test_two_hosts_and_one_long_field_name_keep_their_hosts(run, monkeypatch, at):  # noqa: F811
+    from _mapping_shapes import get_mapping
+
+    hosts = _many_hosts(monkeypatch, 2)
+    big = _HostsCluster(hosts, TYPES)
+    idx = [r["index"] for r in big.rows]
+    mapped = get_mapping({i: {("f" * 70_000 if i == idx[at] else "f1"): "keyword"} for i in idx})
+    big.indices.get_mapping = lambda index, **k: mapped("*", **k)
+    pages = _walk(lambda o: run(big, "idx_case_summary", case="acme", include_fields=True,
+                                offset=o))  # fmt: skip
+    assert [t for p in pages for t in p["fields_per_type"]] == TYPES
+    assert all(p["hosts"] == hosts and "hosts_note" not in p for p in pages)
+
+
+def test_a_case_summary_of_too_many_hosts_pages_its_fields_with_no_hosts(run, monkeypatch):  # noqa: F811
+    from _mapping_shapes import get_mapping
+
+    big = _HostsCluster(_many_hosts(monkeypatch, 1000), TYPES)
+    fields = {f"{'f' * 70}{j:03d}": "keyword" for j in range(150)}  # each type's 150, long names
+    mapped = get_mapping({r["index"]: fields for r in big.rows})
+    big.indices.get_mapping = lambda index, **k: mapped("*", **k)
+    pages = _walk(lambda o: run(big, "idx_case_summary", case="acme", include_fields=True,
+                                offset=o))  # fmt: skip
+    assert len(pages) > 1 and [t for p in pages for t in p["fields_per_type"]] == TYPES
+    assert all(p["hosts_note"].startswith("1000 hosts, left out") for p in pages)
+    assert not any("hosts" in p or "host_names" in p for p in pages)
+
+
+@pytest.mark.parametrize(
+    ("n", "how"), [(50, "past-the-end"), (70, "past-the-end"), (70, "empty-checklists")]
+)
+def test_runs_listed_with_no_checklist_rows_to_page_name_run_id(monkeypatch, n, how):
+    done = [{"name": "evtx", "status": "complete", "indexed": 100}]
+    _ingests(monkeypatch, [_ingest(f"run{i:04d}", done if how == "past-the-end" else [])
+                           for i in range(n)])  # fmt: skip
+    resp = srv.idx_ingest_status(offset=5 if how == "past-the-end" else 0)
+    assert len(_sent(resp)) <= LIMIT and resp["ingests"]  # runs listed: run_id= names one
+    assert resp["too_large"].endswith(
+        ": call again with run_id=<a run's run_id> for its checklist"
+    )
+
+
+def _edge(run, monkeypatch, at=0):  # noqa: F811
+    """A case summary two hosts short of crowding out its types at offset `at`, the last host id
+    padded: the pad where its hosts are first left out, and call(pad, at). Found, not fixed, so
+    the edge rows hold as the reply's words change."""
+    base = _many_hosts(monkeypatch, 300)
+
+    def call(n, pad, at=at):
+        hosts = base[: n - 1] + [base[n - 1] + "x" * pad]
+        return run(_HostsCluster(hosts, TYPES), "idx_case_summary", case="acme", offset=at)
+
+    n = next(n for n in range(100, 300) if "hosts_note" in call(n, 0)) - 2
+    pad = next(p for p in range(2, 400) if "hosts_note" in call(n, p))
+    return pad, lambda p, at=at: call(n, p, at)
+
+
+@pytest.mark.parametrize("at", [0, 10])
+def test_a_case_summary_keeps_its_hosts_to_the_last_byte_a_type_fits_with_them(
+    run,  # noqa: F811
+    monkeypatch,
+    at,
+):
+    pad, call = _edge(run, monkeypatch, at)
+    kept, before, left = call(pad - 1), call(pad - 2), call(pad)
+    assert kept["hosts"] and "hosts_note" not in kept and [*kept["artifacts"]] == [TYPES[at]]
+    step = len(_sent(kept)) - len(_sent(before))  # one character of the pad, as sent
+    assert 0 < step and 0 <= LIMIT - len(_sent(kept)) < step  # one more would not fit
+    assert "hosts" not in left and "hosts_note" in left and TYPES[at] in left["artifacts"]
+    assert len(_sent(left)) <= LIMIT
+
+
+_GONE = AuditOutcome("case_gone", detail="/home/examiner/cases/case-2026-10-30")
+
+
+@pytest.mark.parametrize(
+    "state", [_GONE, AuditOutcome("write_failed", detail="disk full")], ids=["gone", "failed"]
+)
+def test_a_call_not_recorded_leaves_out_the_hosts_its_warning_crowds_out(
+    run,  # noqa: F811
+    monkeypatch,
+    state,
+):
+    pad, call = _edge(run, monkeypatch)  # the hosts fit by a few bytes, with an audit_id
+    monkeypatch.setattr(srv.audit, "record", lambda **kw: state)  # a longer warning instead
+    for at in range(12):
+        out = call(pad - 1, at)
+        assert len(_sent(out)) <= LIMIT and TYPES[at] in out["artifacts"], at
+        assert "not recorded" in out["warning"] and ("hosts_note" in out or at), at
+
+
+def test_a_call_with_no_case_keeps_the_hosts_its_shorter_note_leaves_room_for(
+    run,  # noqa: F811
+    monkeypatch,
+):
+    pad, call = _edge(run, monkeypatch)  # an audit_id would crowd the hosts out here
+    monkeypatch.setattr(srv.audit, "record", lambda **kw: AuditOutcome("no_case"))
+    out = call(pad)
+    assert out["audit"].startswith("not recorded") and "audit_id" not in out
+    assert out["hosts"] and "hosts_note" not in out and TYPES[0] in out["artifacts"]
+    assert len(_sent(out)) <= LIMIT
+
+
+def _ladders(monkeypatch):
+    real, seen = srv._fit_pages, []
+    monkeypatch.setattr(srv, "_fit_pages", lambda *a, **k: seen.append(1) or real(*a, **k))
+    return seen
+
+
+@pytest.mark.parametrize(("n", "runs"), [(2, 1), (80, 1), (1000, 2)])
+def test_a_case_summary_runs_the_pager_again_only_to_leave_its_hosts_out(
+    run,  # noqa: F811
+    monkeypatch,
+    n,
+    runs,
+):
+    seen = _ladders(monkeypatch)
+    out = run(_HostsCluster(_many_hosts(monkeypatch, n), TYPES), "idx_case_summary", case="acme")
+    assert len(seen) == runs and ("hosts_note" in out) == (runs == 2)
+
+
+def test_a_case_summary_whose_types_fit_with_no_hosts_either_is_cut_once_without_them(
+    run,  # noqa: F811
+    monkeypatch,
+):
+    real = srv._add_investigation_hints
+
+    def hints(resp, *a, **k):
+        real(resp, *a, **k)
+        resp.setdefault("warnings", []).extend(f"{i} " + "w" * 600 for i in range(400))
+
+    monkeypatch.setattr(srv, "_add_investigation_hints", hints)
+    seen = _ladders(monkeypatch)
+    out = run(_HostsCluster(_many_hosts(monkeypatch, 2), TYPES), "idx_case_summary", case="acme")
+    assert len(seen) == 2 and "hosts_note" in out and not out["artifacts"]  # the ladder says so
+    assert out["too_large"].endswith("narrow the request") and len(_sent(out)) <= LIMIT
