@@ -184,6 +184,111 @@ def _add_investigation_hints(resp: dict, artifacts: dict, case: str) -> None:
     _hints_delivered.update((case, h) for h in kept)
 
 
+_LEADS_ADVICE = {
+    "suspicious": (
+        "Values triage judged SUSPICIOUS on this host: the artifacts holding each, its records "
+        "and why. SUSPICIOUS says a value is not the Windows default at that place, not that it "
+        "is malicious: check each one before it becomes a finding. list_playbooks on "
+        "forensic-mcp names the playbook that fits it."
+    ),
+    "rules": (
+        "The Hayabusa rules high and above that fired most on this host, by count. A rule match "
+        "is a lead to check, not a finding: idx_list_detections lists the alerts by severity."
+    ),
+}
+_UNREAD_ADVICE = (
+    "The leads in these artifacts' indices could not be counted, so they are missing from the "
+    "hosts above, not absent: look in each with idx_search for the records triage judged "
+    "SUSPICIOUS."
+)
+_UNVALUED_ADVICE = (
+    "Triage judged values SUSPICIOUS in these artifacts before it recorded which value it judged, "
+    "so those values are missing from the hosts above, not absent: running idx_enrich_triage "
+    "again records them."
+)
+_DETECTIONS_ADVICE = (
+    "The Hayabusa alerts in these indices could not be counted, so their rules are missing from "
+    "the hosts above, not absent: idx_list_detections lists the alerts by severity."
+)
+
+
+def _case_leads(client, cid: str, scope) -> dict:
+    """Per host, the top 3 values triage judged SUSPICIOUS (the value each stamp records) and
+    the top 3 Hayabusa rules high and above, fitted to a quarter of the reply: each list
+    shortens before any host is left out. An artifact stamped before triage recorded the value it
+    judged, or that a count could not read, is named with what to do for what it holds: never
+    left out silently."""
+    from opensearch_mcp.case_scope import artifact_type
+    from opensearch_mcp.triage_remote import _index
+
+    unread: set = set()
+    dark: set = set()  # the Hayabusa indices the rules count could not read
+
+    def ask(index, query, aggs, into=unread) -> dict:
+        if not index:  # no scope: never the whole cluster
+            return {}
+        try:
+            got = client.search(index=index, body={"size": 0, "query": query, "aggs": aggs})
+        except Exception as e:  # every shard failed: the error names them
+            info = getattr(e, "info", None)
+            info = info.get("error", {}) if isinstance(info, dict) else {}
+            failed = info.get("failed_shards", []) if isinstance(info, dict) else []
+            into.update(f.get("index") for f in failed if isinstance(f, dict))
+            return {}
+        into.update(f.get("index") for f in got.get("_shards", {}).get("failures", []))
+        return got.get("aggregations", {})
+
+    def per_host(index, query, field, inner=None, into=unread):
+        top = {"terms": {"field": field, "size": 3}, **({"aggs": inner} if inner else {})}
+        aggs = {"h": {"terms": {"field": "host.id", "size": 1000}, "aggs": {"v": top}}}
+        found = ask(index, query, aggs, into).get("h", {}).get("buckets", [])
+        return [(h["key"], h.get("v", {}).get("buckets", [])) for h in found]
+
+    hosts: dict = {}
+    why = {"r": {"top_hits": {"size": 1, "_source": ["triage.reason"]}},
+           "a": {"terms": {"field": "_index", "size": 3}}}  # fmt: skip
+    judged = {"term": {"triage.verdict": "SUSPICIOUS"}}
+    for host, values in per_host(_index(cid), judged, "triage.value", why):
+        for v in values:
+            hit = (v["r"]["hits"]["hits"] or [{}])[0].get("_source", {})
+            where = sorted({artifact_type(a["key"], scope) for a in v["a"]["buckets"]})
+            row = [v["key"], where, v["doc_count"], hit.get("triage.reason", "")]
+            hosts.setdefault(host, {}).setdefault("suspicious", []).append(row)
+    top = {"query_string": {"query": _HAYABUSA_TOP_QUERY}}
+    rules_ix = _hayabusa_index(case_id=cid, client=client)
+    for host, rules in per_host(rules_ix, top, "RuleTitle", into=dark):
+        if rules:
+            hosts.setdefault(host, {})["rules"] = [[b["key"], b["doc_count"]] for b in rules]
+    unvalued = {"bool": {"filter": [judged], "must_not": [{"exists": {"field": "triage.value"}}]}}
+    stamped = ask(_index(cid), unvalued, {"a": {"terms": {"field": "_index", "size": 1000}}})
+    old = {b["key"] for b in stamped.get("a", {}).get("buckets", [])} - unread - dark
+    named = [(sorted({artifact_type(i, scope) for i in ixs if i}), advice)
+             for ixs, advice in ((unread - dark, _UNREAD_ADVICE), (dark, _DETECTIONS_ADVICE),
+                                 (old, _UNVALUED_ADVICE))]  # fmt: skip
+    named = [(a, advice) for a, advice in named if a]
+    if not hosts and not named:
+        return {}
+    order = sorted(hosts, key=lambda h: (-sum(n for _, n in hosts[h].get("rules", [])), h))
+    size = lambda r: len(json.dumps(r)) * 4  # noqa: E731 (fit_reply holds the whole reply's limit)
+
+    def note(m: int) -> dict:  # the first m artifacts of each
+        more = lambda a: {"artifacts_left_out": len(a) - m} if len(a) > m else {}  # noqa: E731
+        return {"n": [{"artifacts": a[:m], "advice": t, **more(a)} for a, t in named]}
+
+    longest = max((len(a) for a, _ in named), default=0)
+    told = fit_reply(note, longest, lambda r: size(r) * 2)[0]["n"]  # half the room at most
+
+    def cut(k: int, n: int = len(order)) -> dict:
+        kept = {h: {key: v[:k] for key, v in hosts[h].items()} for h in order[:n]}
+        out = {"advice": _LEADS_ADVICE, "hosts": kept, **({"not_counted": told} if told else {})}
+        return {**out, "hosts_left_out": len(order) - n} if n < len(order) else out
+
+    out, k = fit_reply(cut, 3, size)
+    if k == 0:  # one each does not fit: the hosts with the most alerts first
+        out, _ = fit_reply(lambda n: cut(1, n), len(order), size)
+    return out
+
+
 # --- Field name mismatch detection (cached per case) ---
 _case_index_cache: dict[str, set[str]] = {}
 
@@ -3389,6 +3494,8 @@ def idx_case_summary(case_id: str = "", include_fields: bool = False, offset: in
         resp.setdefault("warnings", []).extend(partial)
     _add_investigation_hints(resp, artifacts, scope.c12)
     offset = max(0, int(offset))
+    if not offset and (leads := _case_leads(client, cid, scope)):
+        resp["leads"] = leads
     key = "fields_per_type" if include_fields else "artifacts"
     part = fields_per_type if include_fields else artifacts
     types = sorted(part)[offset:]

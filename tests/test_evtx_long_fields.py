@@ -104,10 +104,11 @@ def test_the_other_limits_are_unchanged():
     assert p["process.command_line"]["fields"]["keyword"] == kw(2048)
 
 
-def test_only_the_event_data_limits_unfielded_set_header_sid_and_table_fields_changed():
+def test_only_event_data_limits_unfielded_set_header_sid_table_fields_and_triage_value_changed():
     t = json.loads(TEMPLATE.read_text())
     m = t["template"]["mappings"]
     assert m["properties"].pop("winlog.user.identifier") == {"type": "keyword"}
+    assert m["properties"].pop("triage.value") == {"type": "keyword", "ignore_above": 8191}
     # the ECS fields and the user-data rule added with the table's ECS rows
     for field in ECS_NEW:
         m["properties"].pop(field)

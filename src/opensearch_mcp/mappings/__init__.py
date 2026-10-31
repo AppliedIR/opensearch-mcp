@@ -257,15 +257,15 @@ def install_component_templates(client) -> dict[str, Any]:
 STAMP_FIELDS = ("vhir.original.path", "vhir.original.sha256", "vhir.content_hash")
 
 
-def put_stamp_fields(client, audit=None, indices: str = "") -> dict[str, Any]:
+def put_stamp_fields(client, audit=None, indices: str = "", props=None) -> dict[str, Any]:
     """Map the stamp's fields `keyword` on the open indices of one case,
     `indices` (`case-<c12>-*`, the run's; none when ""), one put_mapping each
     (one index's conflict doesn't stop the others), recorded as one step when
-    `audit` is given."""
+    `audit` is given. `props` maps other fields instead."""
     results: dict[str, Any] = {"patched": [], "failed": []}
     if not indices:
         return results
-    props = {f: HOST_KEY_FIELDS[f] for f in STAMP_FIELDS}
+    props = props or {f: HOST_KEY_FIELDS[f] for f in STAMP_FIELDS}
     try:
         rows = client.cat.indices(index=indices, h="index", format="json",
                                   expand_wildcards="open")  # fmt: skip

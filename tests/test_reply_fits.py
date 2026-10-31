@@ -915,6 +915,8 @@ class _HostsCluster(psa.Cluster):
             reply["aggregations"]["by_index"]["buckets"] = [
                 {"key": r["index"], "hosts": {"buckets": [{"key": h} for h in self.hosts]}}
                 for r in self.rows]  # fmt: skip
+        if "a" in reply["aggregations"]:  # the leads' stamps with no value: none in this case
+            reply["aggregations"]["a"]["buckets"] = []
         return reply
 
 

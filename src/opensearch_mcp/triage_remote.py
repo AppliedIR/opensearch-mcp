@@ -193,6 +193,11 @@ def enrich_remote(
         pass
 
     results: dict = {"_reference_op": ref}
+    # an index made before triage recorded the value it judged would map it as text
+    from opensearch_mcp.mappings import put_stamp_fields
+
+    value = {"triage.value": {"type": "keyword", "ignore_above": 8191}}
+    results["_mapped"] = put_stamp_fields(client, None, _index(case_ix), value)["failed"]
 
     # Stamps this version no longer writes are removed (events other than process
     # creation and 7045, and values of a service key other than ImagePath);
@@ -567,8 +572,10 @@ def _batch_stamp_verdicts(
             "ctx._source['triage.verdict'] = params.verdict",
             "ctx._source['triage.checked'] = true",
             "ctx._source['triage.confidence'] = params.confidence",
+            "ctx._source['triage.value'] = ctx._source[params.vf]",
         ]
         params: dict = {"verdict": verdict_str, "confidence": confidence}
+        params["vf"] = path_field.removesuffix(".keyword")  # the value judged
         if is_lolbin:
             script_lines.append("ctx._source['triage.lolbin'] = true")
         else:  # an earlier run's flag, from an answer that no longer gives it
@@ -654,6 +661,7 @@ _TRIAGE_FIELDS = [
     "triage.lolbin",
     "triage.expected_paths",
     "triage.op_id",  # the enrichment step that wrote them
+    "triage.value",  # the value judged
 ]
 _AMCACHE_HASH_LIMIT = 31457280  # Amcache's SHA1 covers only the first 30 MiB of a file
 
@@ -894,6 +902,7 @@ def _stamp_by_hash(
         "def r = m == null ? null : m.get(h == null ? '' : h.toString()); "
         "if (r == null) { ctx.op = 'noop' } else { "
         "ctx._source['triage.verdict'] = r.v; ctx._source['triage.checked'] = true; "
+        "ctx._source['triage.value'] = ctx._source[params.pf]; "
         "ctx._source['triage.confidence'] = r.c; ctx._source['triage.reason'] = r.r; "
         "if (r.l) { ctx._source['triage.lolbin'] = true } "
         "else { ctx._source.remove('triage.lolbin') } }"
@@ -1026,6 +1035,7 @@ def _enrich_services(client, index, query, extract, artifact_name, on_progress=N
                 "verdict": verdict["verdict"],
                 "confidence": verdict.get("confidence", "low"),
                 "reason": "; ".join(verdict.get("reasons", [])),
+                "value": image_path or name,
             }
             resp = _ubq(
                 client,
@@ -1036,6 +1046,7 @@ def _enrich_services(client, index, query, extract, artifact_name, on_progress=N
                         "source": "ctx._source['triage.verdict'] = params.verdict; "
                         "ctx._source['triage.checked'] = true; "
                         "ctx._source['triage.confidence'] = params.confidence; "
+                        "ctx._source['triage.value'] = params.value; "
                         "ctx._source['triage.reason'] = params.reason",
                         "lang": "painless",
                         "params": params,
@@ -1117,10 +1128,12 @@ def _enrich_registry_run_keys(
                 "ctx._source['triage.verdict'] = params.verdict",
                 "ctx._source['triage.checked'] = true",
                 "ctx._source['triage.confidence'] = params.confidence",
+                "ctx._source['triage.value'] = params.value",
             ]
             params: dict = {
                 "verdict": verdict["verdict"],
                 "confidence": verdict.get("confidence", "low"),
+                "value": value_data,
             }
             if reasons:
                 script_lines.append("ctx._source['triage.reason'] = params.reason")
@@ -1247,10 +1260,12 @@ def _enrich_registry_check_file(
                 "ctx._source['triage.verdict'] = params.verdict",
                 "ctx._source['triage.checked'] = true",
                 "ctx._source['triage.confidence'] = params.confidence",
+                "ctx._source['triage.value'] = params.value",
             ]
             params: dict = {
                 "verdict": verdict["verdict"],
                 "confidence": verdict.get("confidence", "low"),
+                "value": value,
             }
             if reasons:
                 script_lines.append("ctx._source['triage.reason'] = params.reason")
@@ -1314,7 +1329,7 @@ def _enrich_registry_check_file(
 # ---------------------------------------------------------------------------
 
 # The fields a persistence rule stamps
-_RULE_STAMP_FIELDS = ["triage.verdict", "triage.reason", "triage.checked"]
+_RULE_STAMP_FIELDS = ["triage.verdict", "triage.reason", "triage.checked", "triage.value"]
 # else-branch of a rule script: remove the rule's own earlier stamp, leave any other alone
 _UNSTAMP_OWN = """{
     if (ctx._source['triage.reason'] instanceof String
@@ -1492,6 +1507,7 @@ def _enrich_registry_persistence(client, case_ix, on_progress=None, deadline=Non
                             String v = ctx._source['ValueData'].toString().trim();
                             if (v.length() > 0 && !params.known.contains(v.toLowerCase())) {
                                 ctx._source['triage.verdict'] = 'SUSPICIOUS';
+                                ctx._source['triage.value'] = ctx._source['ValueData'];
                                 ctx._source['triage.reason'] =
                                     params.prefix + ctx._source['ValueData'];
                                 ctx._source['triage.checked'] = true;
@@ -1549,6 +1565,7 @@ def _enrich_registry_persistence(client, case_ix, on_progress=None, deadline=Non
                             }
                             if (unknown.size() > 0) {
                                 ctx._source['triage.verdict'] = 'SUSPICIOUS';
+                                ctx._source['triage.value'] = ctx._source['ValueData'];
                                 String r = params.label + ': ' + String.join(', ', unknown);
                                 ctx._source['triage.reason'] = r;
                                 ctx._source['triage.checked'] = true;
@@ -1594,6 +1611,7 @@ def _enrich_registry_persistence(client, case_ix, on_progress=None, deadline=Non
                         String filename = idx >= 0 ? val.substring(idx + 1) : val;
                         if (!filename.equals('explorer.exe')) {
                             ctx._source['triage.verdict'] = 'SUSPICIOUS';
+                            ctx._source['triage.value'] = ctx._source['ValueData'];
                             String vd = ctx._source.getOrDefault('ValueData', '');
                             ctx._source['triage.reason'] = params.prefix + vd;
                             ctx._source['triage.checked'] = true;
@@ -1635,6 +1653,7 @@ def _enrich_registry_persistence(client, case_ix, on_progress=None, deadline=Non
                         if (val.endsWith(',')) { val = val.substring(0, val.length() - 1).trim(); }
                         if (!val.endsWith('userinit.exe')) {
                             ctx._source['triage.verdict'] = 'SUSPICIOUS';
+                            ctx._source['triage.value'] = ctx._source['ValueData'];
                             String vd = ctx._source.getOrDefault('ValueData', '');
                             ctx._source['triage.reason'] = params.prefix + vd;
                             ctx._source['triage.checked'] = true;
@@ -1690,6 +1709,7 @@ def _enrich_registry_persistence(client, case_ix, on_progress=None, deadline=Non
                         }
                         if (!dflt) {
                             ctx._source['triage.verdict'] = 'SUSPICIOUS';
+                            ctx._source['triage.value'] = ctx._source['ValueData'];
                             ctx._source['triage.reason'] = params.prefix + val;
                             ctx._source['triage.checked'] = true;
                         } else """
@@ -1737,6 +1757,7 @@ def _enrich_registry_persistence(client, case_ix, on_progress=None, deadline=Non
                         }
                         if (suspicious) {
                             ctx._source['triage.verdict'] = 'SUSPICIOUS';
+                            ctx._source['triage.value'] = ctx._source['ValueData'];
                             ctx._source['triage.reason'] = reason;
                             ctx._source['triage.checked'] = true;
                         } else {
