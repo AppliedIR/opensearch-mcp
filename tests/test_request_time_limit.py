@@ -109,7 +109,8 @@ def test_a_timeout_outside_a_search_names_no_search(monkeypatch):
     monkeypatch.setattr(srv, "get_client", lambda: client)
     text = _reply(srv.idx_status)
     assert srv._client is client
-    assert f"this request ran past the client's {client_mod.REQUEST_TIMEOUT} s limit" in text
+    assert f"this request ran past its own {PROBE_LIMIT} s limit" in text  # the one in force
+    assert f"{client_mod.REQUEST_TIMEOUT} s" not in text
     assert "If it was a search" in text
     assert "If not, the cluster is answering slowly: tell the examiner" in text
     assert "this search" not in text and "idx_case_summary" not in text

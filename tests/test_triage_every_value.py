@@ -289,6 +289,20 @@ def test_a_clear_still_running_at_the_time_limit_ends_the_tool_call(gateway, mon
     assert "idx_" not in reason and "--" not in reason  # no location, no syntax
 
 
+def test_a_clear_that_ends_at_the_time_limit_keeps_its_count(gateway, monkeypatch):
+    cluster = _slow_clear(gateway, monkeypatch, clear_for=120)  # two tasks: done at 240 s
+    details = _tool(cluster)
+    assert gateway["clock"].t - 1000.0 == 240
+    assert details["_cleared"] == {"status": "complete", "cleared": 4}  # it finished
+    assert set(details) == {"_reference_op", "_cleared", "_stopped"}  # nothing else starts
+    reason = details["_stopped"]["reason"]
+    assert details["_stopped"]["status"] == "failed"
+    assert "stopped at the tool call's time limit after clearing retired stamps" in reason
+    assert "may still be running" not in reason
+    assert "Tell the examiner" in reason and "post-ingest background enrichment" in reason
+    assert "idx_" not in reason and "--" not in reason
+
+
 def test_a_clear_inside_the_time_limit_goes_on_to_the_checks(gateway, monkeypatch):
     cluster = _slow_clear(gateway, monkeypatch, clear_for=5)
     details = _tool(cluster)
