@@ -361,7 +361,7 @@ def test_a_failed_read_with_a_window_notes_it_once(client):
 
 def test_a_failed_read_of_a_named_field_is_an_error(client):
     client.indices.get_mapping.side_effect = ConnectionTimeout("TIMEOUT", "read timed out", None)
-    with pytest.raises(RuntimeError, match="this request ran past the client.s 120 s limit"):
+    with pytest.raises(RuntimeError, match=r"this request ran past its \d+ s limit"):
         srv.idx_search(query="*", sort="Created0x10:asc")
     client.search.assert_not_called()
 

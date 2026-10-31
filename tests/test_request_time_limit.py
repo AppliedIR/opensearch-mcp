@@ -1,7 +1,8 @@
 """One owned request time limit, and what passing it means.
 
-The client's limit is one constant, and the reply that reports a timeout reads
-the same one. A search that runs past it keeps the client (the cluster
+The long limit is one constant, for the requests that do the work; every other
+request keeps opensearch-py's 10 s, and the reply that reports a timeout names
+the limit in force. A search that runs past it keeps the client (the cluster
 answered) and says so in its own words; a lost connection still resets it.
 Neither text carries command syntax. Short probes keep their own short
 limit, so a cluster that accepts the connection and never answers fails every
@@ -14,6 +15,7 @@ import time
 from unittest.mock import MagicMock
 
 import pytest
+from opensearchpy import Transport
 from opensearchpy.exceptions import ConnectionError as OSConnectionError
 from opensearchpy.exceptions import ConnectionTimeout
 
@@ -64,15 +66,6 @@ def _reply(route) -> str:
     return str(out.get("error", out)) if isinstance(out, dict) else str(out)
 
 
-def test_the_client_takes_its_limit_from_the_one_owner(tmp_path):
-    cfg = tmp_path / "opensearch.yaml"
-    cfg.write_text("host: https://127.0.0.1:1\nuser: u\npassword: p\n")
-    os_client = client_mod.get_client(cfg)
-    assert client_mod.REQUEST_TIMEOUT == 120
-    timeouts = {c.timeout for c in os_client.transport.connection_pool.connections}
-    assert timeouts == {client_mod.REQUEST_TIMEOUT}
-
-
 @pytest.mark.parametrize("failure", FAILURES)
 @pytest.mark.parametrize("route", ROUTES)
 def test_a_timeout_and_a_lost_connection_say_different_things(monkeypatch, route, failure):
@@ -80,7 +73,7 @@ def test_a_timeout_and_a_lost_connection_say_different_things(monkeypatch, route
     text = _reply(ROUTES[route])
     if failure == "timeout":
         assert srv._client is client  # the cluster answered: the client is kept
-        assert f"this request ran past the client's {client_mod.REQUEST_TIMEOUT} s limit" in text
+        assert f"this request ran past its {client_mod.REQUEST_TIMEOUT} s limit" in text
         assert "may run on the cluster for a few seconds more" in text
         assert "If it was a search, narrow the query or the time range" in text
         assert "idx_case_summary" not in text  # the caller may be idx_case_summary
@@ -110,7 +103,7 @@ def test_a_timeout_outside_a_search_names_no_search(monkeypatch):
     monkeypatch.setattr(srv, "get_client", lambda: client)
     text = _reply(srv.idx_status)
     assert srv._client is client
-    assert f"this request ran past its own {PROBE_LIMIT} s limit" in text  # the one in force
+    assert f"this request ran past its {PROBE_LIMIT} s limit" in text  # the one in force
     assert f"{client_mod.REQUEST_TIMEOUT} s" not in text
     assert "If it was a search" in text
     assert "If not, the cluster is answering slowly: tell the examiner" in text
@@ -236,3 +229,56 @@ def test_a_silent_cluster_ends_persistence_at_the_tool_limit(silent_cluster, mon
     assert res["status"] == "failed", res
     assert "time limit" in res["reason"] and "Tell the examiner" in res["reason"], res
     assert "idx_" not in res["reason"]  # what to do, no tool names or syntax
+
+
+WORK = {  # the requests that do the work, by the client call that sends each
+    "search": lambda c: c.search(index="i", body={}),
+    "count": lambda c: c.count(index="i"),
+    "get": lambda c: c.get(index="i", id="1"),
+    "mget": lambda c: c.mget(index="i", body={"ids": ["1"]}),
+    "bulk": lambda c: c.bulk(body=[{"index": {"_index": "i"}}, {}]),
+    "update_by_query": lambda c: c.update_by_query(index="i", body={}),
+    "task poll": lambda c: c.tasks.get(task_id="n:1"),
+    "field_caps": lambda c: c.field_caps(index="i", fields="*"),
+    "scroll": lambda c: c.scroll(scroll_id="s", scroll="1m"),
+}
+METADATA = {
+    "mapping": lambda c: c.indices.get_mapping(index="i"),
+    "listing": lambda c: c.cat.indices(format="json"),
+    "indices": lambda c: c.indices.get(index="i"),
+    "stats": lambda c: c.indices.stats(index="i"),
+    "health": lambda c: c.cluster.health(),
+}
+
+
+@pytest.mark.parametrize("call", {**WORK, **METADATA})
+def test_only_the_requests_that_do_the_work_take_the_long_limit(tmp_path, monkeypatch, call):
+    sent = []
+    monkeypatch.setattr(Transport, "perform_request", lambda *a, **kw: sent.append(a[3]) or {})
+    cfg = tmp_path / "opensearch.yaml"
+    cfg.write_text("host: https://127.0.0.1:1\nuser: u\npassword: p\n")
+    {**WORK, **METADATA}[call](client_mod.get_client(cfg))
+    want = client_mod.REQUEST_TIMEOUT if call in WORK else DEFAULT_LIMIT
+    assert sent[-1]["request_timeout"] == want
+
+
+def test_a_call_naming_its_own_limit_keeps_it(tmp_path, monkeypatch):
+    sent = []
+    monkeypatch.setattr(Transport, "perform_request", lambda *a, **kw: sent.append(a[3]) or {})
+    cfg = tmp_path / "opensearch.yaml"
+    cfg.write_text("host: https://127.0.0.1:1\nuser: u\npassword: p\n")
+    os_client = client_mod.get_client(cfg)
+    os_client.search(index="i", body={}, request_timeout=7)
+    os_client.cluster.health(request_timeout=60)
+    assert [p["request_timeout"] for p in sent] == [7, 60]
+
+
+@pytest.mark.timeout(DEFAULT_LIMIT + STEP + 10)
+def test_the_timeout_reply_names_the_limit_in_force(silent_cluster):
+    """A mapping read names no limit: it stops at the 10 s default, and says so."""
+    client = srv.get_client()
+    start = time.monotonic()
+    with pytest.raises(RuntimeError) as e:
+        srv._os_call(client.indices.get_mapping, index="case-c1-registry")
+    assert DEFAULT_LIMIT - STEP <= time.monotonic() - start <= DEFAULT_LIMIT + STEP
+    assert f"this request ran past its {DEFAULT_LIMIT} s limit" in str(e.value)

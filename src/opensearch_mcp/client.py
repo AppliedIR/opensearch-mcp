@@ -4,7 +4,7 @@ import http.client
 from pathlib import Path
 
 import yaml
-from opensearchpy import OpenSearch
+from opensearchpy import ConnectionTimeout, OpenSearch, Transport
 
 from opensearch_mcp.paths import vhir_dir
 
@@ -15,9 +15,24 @@ from opensearch_mcp.paths import vhir_dir
 # every process that talks to OpenSearch, since they all get their client here.
 http.client._MAXHEADERS = max(http.client._MAXHEADERS, 100_000)
 
-# Seconds any one request may run before the client gives up on it: the only
-# owner, read by the timeout reply too. Below the gateway's 300 s tool limit.
+# Seconds a request that does the work (a search, count, get, write, by-query
+# request or task poll) may run; below the gateway's 300 s tool limit. Every
+# other request keeps opensearch-py's 10 s, as a call naming its own keeps that.
 REQUEST_TIMEOUT = 120
+_WORK = "/_search /_count /_doc/ /_mget /_bulk _by_query /_tasks/ /_field_caps".split()
+
+
+class _Transport(Transport):
+    def perform_request(self, method, url, params=None, body=None, timeout=None, **kw):
+        params = dict(params or {})
+        if not (timeout or params.get("request_timeout")):
+            params["request_timeout"] = REQUEST_TIMEOUT if any(w in url for w in _WORK) else 10
+        limit = timeout or params["request_timeout"]
+        try:
+            return super().perform_request(method, url, params, body, timeout, **kw)
+        except ConnectionTimeout as e:
+            e.limit = limit  # the one in force, for the timeout reply
+            raise
 
 
 def get_client(config_path: Path | None = None) -> OpenSearch:
@@ -44,5 +59,5 @@ def get_client(config_path: Path | None = None) -> OpenSearch:
         verify_certs=config.get("verify_certs", False),
         ssl_assert_hostname=False,
         ssl_show_warn=False,
-        timeout=REQUEST_TIMEOUT,
+        transport_class=_Transport,
     )
