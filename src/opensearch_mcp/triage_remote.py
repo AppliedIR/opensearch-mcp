@@ -1249,7 +1249,9 @@ def _enrich_registry_persistence(client, case_ix, on_progress=None):
             no_data.append(name)
 
     try:  # no registry index: say so, not "complete, 0"
-        client.search(index=index, body={"size": 0}, allow_no_indices=False)
+        client.search(  # a probe: its own short limit
+            index=index, body={"size": 0}, allow_no_indices=False, request_timeout=10
+        )
     except Exception as e:
         return _search_outcome(e)
 
