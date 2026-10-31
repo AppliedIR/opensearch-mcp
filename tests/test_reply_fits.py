@@ -20,6 +20,7 @@ from __future__ import annotations
 import asyncio
 import json
 import re
+import tracemalloc
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import MagicMock
@@ -338,6 +339,23 @@ def test_a_field_the_document_lacks_is_an_error(os_):
     c.get.return_value = _hit(1)
     resp = srv.idx_get_event(event_id="d1", index=INDEX, field="nope")
     assert "no field 'nope'" in resp["error"]
+
+
+@pytest.mark.parametrize(
+    ("field", "depth"), [("." * 40_000, 0), ("a." * 10_000 + "x", 0), ("a." * 10_000 + "x", 20)]
+)
+def test_a_long_dotted_field_is_looked_up_in_little_memory(os_, field, depth):
+    c, _ = os_
+    c.get.return_value = hit = _hit(1)
+    for _ in range(depth):  # the document under "a", depth objects deep
+        hit["_source"] = {"a": hit["_source"]}
+    tracemalloc.start()
+    try:
+        resp = srv.idx_get_event(event_id="d1", index=INDEX, field=field)
+        peak = tracemalloc.get_traced_memory()[1]
+    finally:
+        tracemalloc.stop()
+    assert "error" in resp and peak < 20_000_000, peak  # each dotted prefix kept at once: GBs
 
 
 TYPES = [f"type{i:02d}" for i in range(12)]
