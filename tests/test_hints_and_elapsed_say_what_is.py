@@ -14,7 +14,7 @@ from sift_common import host_identity
 from opensearch_mcp import ingest_status, server
 from opensearch_mcp import write_context as wc
 
-TAIL = " indexed — call suggest_tools for investigation patterns"
+TAIL = " indexed: suggest_tools for each gives its investigation patterns"
 INDICES: dict[str, list[tuple[str, int]]] = {}
 
 

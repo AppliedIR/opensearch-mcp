@@ -126,39 +126,29 @@ def _add_investigation_hints(resp: dict, artifacts: dict, case: str) -> None:
     has_prefetch = any("prefetch" in k or "pecmd" in k for k in art_keys)
     if has_mft:
         hints.append(
-            "MFT indexed. Timestomping: SI<FN:True OR "
-            "uSecZeros:True (exclude WinSxS). "
-            "Deleted: InUse:False. ADS: HasAds:True. "
-            "Zone.Identifier: FileName\\*:(*.exe\\:Zone.Identifier OR "
-            "*.dll\\:Zone.Identifier OR *.ps1\\:Zone.Identifier)"
+            "MFT indexed: timestomped, deleted and alternate-stream files. suggest_tools for "
+            "mft gives its patterns; idx_case_summary with include_fields, its fields."
         )
     if has_usn:
         hints.append(
-            "USN Journal indexed. "
+            "USN journal indexed: file creates, renames and deletes. "
             + (  # only the EZ usn index has no event time; delim-/json- copies map one
-                "It has no event time, so time_from/time_to skip it: filter on its own "
-                "field, UpdateTimestamp:[<from> TO <to>], with index=. "
+                "It has no event time, so time windows skip it: filter on its own update "
+                "time with index=. "
                 if "usn" in art_keys
-                else "Use time_from/time_to. "
+                else ""
             )
-            + "Deleted Prefetch: UpdateReasons:*Delete* AND ParentPath:*Prefetch*. "
-            "Code deployment: Name:(*.exe OR *.dll OR *.ps1) AND UpdateReasons:*FileCreate*. "
-            "SDelete: Name:AAAAAAA* AND UpdateReasons:*Rename* "
-            "(verify with surrounding entries). "
-            "Cross-host: idx_aggregate(field='host.id', "
-            "query='(Name:<file>) AND _exists_:UpdateReasons'); omit index, and pass "
-            "case_id unless this case is active"
+            + "suggest_tools for usn gives its patterns."
         )
     if has_evtx:
         hints.append(
-            "EVTX indexed. Key queries: event.code:4624 (logons), "
-            "event.code:4688 (process creation), event.code:7045 (service install). "
-            "Use idx_aggregate on event.code for frequency overview."
+            "EVTX indexed: logons, process creation, service installs. suggest_tools for evtx "
+            "gives its patterns; idx_aggregate on event.code, the overview."
         )
     if has_prefetch and has_mft:
         hints.append(
-            "Cross-ref Prefetch+MFT: prefetched exe with InUse=False in MFT = "
-            "executed then deleted (anti-forensics)."
+            "Prefetch and MFT indexed: a prefetched program whose MFT entry is no longer in use "
+            "ran and was then deleted. suggest_tools for prefetch gives its cross-checks."
         )
 
     if not hints:
@@ -167,7 +157,7 @@ def _add_investigation_hints(resp: dict, artifacts: dict, case: str) -> None:
     if not hints:  # the pointer names only the types this case has
         held = [n for n, has in (("MFT", has_mft), ("USN", has_usn), ("evtx", has_evtx)) if has]
         resp["investigation_hints"] = [
-            f"{'/'.join(held)} indexed — call suggest_tools for investigation patterns"
+            f"{'/'.join(held)} indexed: suggest_tools for each gives its investigation patterns"
         ]
         return
 

@@ -299,9 +299,7 @@ def test_a_complete_search_with_no_match_still_says_no_results(run):
 
 # --- the hints read only this case --------------------------------------------
 
-USN = ("Cross-host: idx_aggregate(field='host.id', query='(Name:<file>) AND "
-       "_exists_:UpdateReasons'); omit index, and pass case_id unless this case is "
-       "active")  # fmt: skip
+USN = "suggest_tools for usn gives its patterns."
 EVTXECMD = ("Prefer native evtx when available — proper ECS fields. For native evtx records "
             "only, query (<your query>) AND _exists_:winlog.channel; omit index, and pass "
             "case_id unless this case is active.")  # fmt: skip
@@ -313,7 +311,7 @@ POINTER = ("Mixed evtx/EvtxECmd indices — query (<your query>) AND _exists_:wi
 def test_the_hints_name_no_index_pattern(monkeypatch):
     resp: dict = {}
     srv._add_investigation_hints(resp, {"usn": {}}, "acme")
-    usn = [h for h in resp.get("investigation_hints", []) if "Cross-host" in h]
+    usn = [h for h in resp.get("investigation_hints", []) if h.startswith("USN journal")]
     assert len(usn) == 1 and usn[0].endswith(USN)
     names = {"case-acac00000001-evtx-0", "case-acac00000001-delim-evtxecmd_x-0"}
     monkeypatch.setattr(srv, "_get_case_indices", lambda pattern, client: names)

@@ -13,7 +13,7 @@ from sift_common import host_identity
 from opensearch_mcp import server
 from opensearch_mcp import write_context as wc
 
-POINTER = ["MFT/USN/evtx indexed — call suggest_tools for investigation patterns"]
+POINTER = ["MFT/USN/evtx indexed: suggest_tools for each gives its investigation patterns"]
 INDICES: dict[str, list[tuple[str, int]]] = {}  # case -> [(index, docs)]
 
 
@@ -54,7 +54,7 @@ def hints(case):
 
 
 def heads(case):
-    return [h.split(".")[0] for h in hints(case)]
+    return [h.split(":")[0] for h in hints(case)]
 
 
 def test_a_type_indexed_after_the_first_summary_gets_its_hint():
@@ -74,7 +74,7 @@ def test_a_second_case_in_the_same_process_gets_its_hints():
 def test_anchor_nothing_new_gets_the_pointer_only():
     INDICES["a"] = [(idx("a", "evtx"), 5000)]
     assert heads("a") == ["EVTX indexed"]
-    assert hints("a") == ["evtx indexed — call suggest_tools for investigation patterns"]
+    assert hints("a") == ["evtx indexed: suggest_tools for each gives its investigation patterns"]
 
 
 def test_anchor_after_a_reset_hints_come_as_on_a_first_call():
@@ -91,7 +91,8 @@ def test_a_hint_the_budget_dropped_comes_on_the_next_summary():
         (idx("a", "mft"), 300000),
         (idx("a", "usn"), 900000),
         (idx("a", "evtx"), 50000),
+        (idx("a", "prefetch"), 900),
     ]
-    assert heads("a") == ["USN Journal indexed"]  # the 500-character cap drops two
-    assert heads("a") == ["MFT indexed", "EVTX indexed"]
+    assert heads("a") == ["USN journal indexed", "MFT indexed", "Prefetch and MFT indexed"]
+    assert heads("a") == ["EVTX indexed"]  # three at most, by doc count
     assert hints("a") == POINTER

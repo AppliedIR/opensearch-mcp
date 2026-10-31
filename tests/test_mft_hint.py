@@ -1,9 +1,8 @@
-"""The MFT hint's queries use field forms that exist on both MFT ingest paths.
+"""The MFT hint says where its patterns are and carries no query clause.
 
-`"SI<FN".keyword:True` parsed as a phrase plus an unmapped field and matched
-nothing anywhere; the other `.keyword` clauses matched nothing on the delimited
-path, where MFTECmd's columns are keyword. A text guard; the cluster leg in
-test_ingest_integration.py runs the clauses.
+Its clauses once used field forms one MFT ingest path lacked, so they matched
+nothing there; the patterns now come from suggest_tools, which the hint names.
+A text guard.
 """
 
 import re
@@ -22,29 +21,13 @@ def flag_clauses(hint: str) -> list[str]:
     return re.findall(r"\S+:(?:True|False)", hint)
 
 
-def test_the_mft_hint_uses_the_bare_field_names(monkeypatch):
+def test_the_mft_hint_carries_no_query_clause(monkeypatch):
     hint = mft_hint(monkeypatch)
-    assert ".keyword" not in hint and '"SI<FN"' not in hint
-    assert flag_clauses(hint) == ["SI<FN:True", "uSecZeros:True", "InUse:False", "HasAds:True"]
+    assert ".keyword" not in hint and flag_clauses(hint) == []
 
 
-ZONE = (
-    "FileName\\*:(*.exe\\:Zone.Identifier OR *.dll\\:Zone.Identifier OR *.ps1\\:Zone.Identifier)"
-)
-
-
-def zone_clause(hint: str) -> str:
-    return hint[hint.index("Zone.Identifier: ") + len("Zone.Identifier: ") :]
-
-
-def test_only_the_zone_clause_changed(monkeypatch):
-    """The rest of the hint is as it was; the clause reads FileName\\*:, which
-    searches the csv path's .keyword too."""
-    hint = mft_hint(monkeypatch)
-    assert hint == (
-        "MFT indexed. Timestomping: SI<FN:True OR "
-        "uSecZeros:True (exclude WinSxS). "
-        "Deleted: InUse:False. ADS: HasAds:True. "
-        "Zone.Identifier: " + ZONE
+def test_the_mft_hint_names_where_its_patterns_and_fields_are(monkeypatch):
+    assert mft_hint(monkeypatch) == (
+        "MFT indexed: timestomped, deleted and alternate-stream files. suggest_tools for "
+        "mft gives its patterns; idx_case_summary with include_fields, its fields."
     )
-    assert zone_clause(hint) == ZONE
