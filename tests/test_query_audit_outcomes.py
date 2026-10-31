@@ -20,15 +20,21 @@ import pytest
 from opensearch_mcp import ops
 from opensearch_mcp import server as srv
 
-NO_CASE = "not recorded: no case was active for this call"
+NO_CASE = (
+    "not recorded: no case was active for this call, which isn't a failure, but this "
+    "reply can't be cited until the examiner activates a case; case_status shows the "
+    "active one."
+)
 RESULT = {"total": 3, "hits": [{"_id": "a"}], "shards": {"failed": 0}}
 ENTRY = {"tool": "idx_search", "params": {"query": "x"}, "result_summary": {"total": 3}}
 
 
 def _gone(path) -> str:
     return (
-        f"not recorded: {path} is no longer a case (no CASE.yaml). "
-        "The call itself ran; calling it again repeats it."
+        f"not recorded: {path} is no longer a case (no CASE.yaml). The call itself ran, so "
+        "this reply is its only copy and has no audit_id. Stop and tell the examiner, as "
+        '"When a tool or the harness fails" in AGENTS.md says; calling it again repeats '
+        "the call and isn't recorded either."
     )
 
 
