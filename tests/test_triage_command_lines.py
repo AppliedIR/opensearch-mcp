@@ -94,15 +94,21 @@ class Cluster:
     def search(self, index=None, body=None, **kw):
         hits = [d for d in self._docs(index) if _match(body.get("query", {"match_all": {}}), d)]
         out = {"hits": {"total": {"value": len(hits)}, "hits": []}}
-        for name, agg in (body.get("aggs") or {}).items():
-            counts: dict = {}
+        for name, agg in (body.get("aggs") or {}).items():  # a composite page, by key
+            comp, counts = agg["composite"], {}
+            fields = [(n, t["terms"]) for s in comp["sources"] for n, t in s.items()]
             for d in hits:
-                if (v := _field(d, agg["terms"]["field"])) is not None:
-                    counts[v] = counts.get(v, 0) + 1
-            buckets = [{"key": k, "doc_count": n} for k, n in counts.items()]
+                key = tuple(_field(d, t["field"]) for _, t in fields)
+                if all(v is not None or t.get("missing_bucket") for v, (_, t) in zip(key, fields)):
+                    counts[key] = counts.get(key, 0) + 1
+            keys = sorted(counts, key=lambda k: [(v is not None, v or "") for v in k])
+            if comp.get("after"):
+                keys = keys[keys.index(tuple(comp["after"][n] for n, _ in fields)) + 1 :]
+            page = [{"key": dict(zip([n for n, _ in fields], k)), "doc_count": counts[k]}
+                    for k in keys[: comp["size"]]]  # fmt: skip
             out.setdefault("aggregations", {})[name] = {
-                "buckets": buckets,
-                "sum_other_doc_count": 0,
+                "buckets": page,
+                **({"after_key": page[-1]["key"]} if page else {}),
             }
         return out
 

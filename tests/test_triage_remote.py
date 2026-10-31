@@ -97,7 +97,7 @@ class TestCircuitBreaker:
         mock_client = MagicMock()
         mock_client.search.return_value = {
             "aggregations": {
-                "paths": {"buckets": [{"key": f"C:\\path{i}.exe"} for i in range(10)]}
+                "p": {"buckets": [{"key": {"v": f"C:\\path{i}.exe"}} for i in range(10)]}
             }
         }
 
@@ -107,7 +107,7 @@ class TestCircuitBreaker:
             )
         assert result["enriched"] == 0
         # Should stop after 3, not try all 10
-        assert result["checked"] == 10  # checked = total buckets
+        assert result["checked"] == 3  # checked = the values it reached
 
 
 # ---------------------------------------------------------------------------
@@ -203,10 +203,10 @@ class TestNonPathFilter:
         mock_client = MagicMock()
         mock_client.search.return_value = {
             "aggregations": {
-                "paths": {
+                "p": {
                     "buckets": [
-                        {"key": "00000009\t00010000a4d00000"},  # AppX metadata
-                        {"key": "C:\\Windows\\cmd.exe"},  # real path
+                        {"key": {"v": "00000009\t00010000a4d00000"}},  # AppX metadata
+                        {"key": {"v": "C:\\Windows\\cmd.exe"}},  # real path
                     ]
                 }
             }

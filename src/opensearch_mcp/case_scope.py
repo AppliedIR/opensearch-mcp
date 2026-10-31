@@ -16,6 +16,7 @@ its original, or given a new identity) reads none.
 from __future__ import annotations
 
 import re
+import time
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -277,6 +278,63 @@ class V1ReadIncomplete(RuntimeError):
     """A pre-0.6.4 index answered for only some of its shards, or timed out."""
 
 
+class PageIncomplete(RuntimeError):
+    """A page answered for only some of its index's shards, or timed out."""
+
+
+class Distinct:
+    """Every distinct value (or tuple) of `sources` in `index`, a composite page
+    at a time with no value count: the one reader of a field's distinct values.
+    Iterating yields each bucket. A search error, or a page of only some shards
+    (PageIncomplete), ends it with `error` set; `deadline` (a time.monotonic()
+    value) ends it before the next page, with `stopped` set. `total`: the docs
+    matched, when `track_total` asks."""
+
+    def __init__(
+        self, client, index, sources, query=None, sub=None, deadline=None, track_total=False,
+        **search_kw,
+    ):  # fmt: skip
+        self.client, self.index, self.sources = client, index, sources
+        self.query, self.sub, self.deadline = query, sub, deadline
+        self.track_total, self.search_kw = track_total, search_kw
+        self.error, self.stopped, self.total = None, False, 0
+
+    def __iter__(self):
+        after = None
+        while True:
+            if self.deadline is not None and time.monotonic() >= self.deadline:
+                self.stopped = True
+                return
+            agg: dict = {"composite": {"size": 1000, "sources": self.sources}}
+            if after:
+                agg["composite"]["after"] = after
+            if self.sub:
+                agg["aggs"] = self.sub
+            body: dict = {"size": 0, "aggs": {"p": agg}}
+            if self.query is not None:
+                body["query"] = self.query
+            if self.track_total:
+                body["track_total_hits"] = True
+            try:
+                resp = self.client.search(index=self.index, body=body, **self.search_kw)
+                failed = (resp.get("_shards") or {}).get("failed") or 0
+                if resp.get("timed_out") or failed:  # a page of only some shards' values
+                    raise PageIncomplete(
+                        "timed out" if resp.get("timed_out") else f"{failed} shard(s) failed"
+                    )
+            except Exception as e:
+                self.error = e
+                return
+            if after is None and self.track_total:
+                total = (resp.get("hits") or {}).get("total") or 0
+                self.total = total.get("value", 0) if isinstance(total, dict) else total
+            page = resp.get("aggregations", {}).get("p", {})
+            yield from page.get("buckets", [])
+            after = page.get("after_key")
+            if not after or not page.get("buckets"):
+                return
+
+
 def _v1_pairs(client, index: str) -> list[tuple[str, str, str]]:
     """(index, host.name, host.id) for every pair in one pre-0.6.4 index, read
     with that index's own field forms."""
@@ -287,25 +345,16 @@ def _v1_pairs(client, index: str) -> list[tuple[str, str, str]]:
     sources = [{"name": {"terms": {"field": name_f}}}]
     if id_f:
         sources.append({"id": {"terms": {"field": id_f, "missing_bucket": True}}})
-    pairs, after = [], None
-    while True:
-        comp = {"size": 1000, "sources": sources}
-        if after:
-            comp["after"] = after
-        resp = client.search(index=index, body={"size": 0, "aggs": {"p": {"composite": comp}}})
-        failed = (resp.get("_shards") or {}).get("failed") or 0
-        if resp.get("timed_out") or failed:  # a page of only some shards' pairs
-            why = "timed out" if resp.get("timed_out") else f"{failed} shard(s) failed"
-            raise V1ReadIncomplete(
-                f"pre-0.6.4 host names in {index} couldn't be read in full ({why}); "
-                "nothing was recorded, and the import runs again next time"
-            )
-        agg = resp.get("aggregations", {}).get("p", {})
-        for b in agg.get("buckets", []):
-            pairs.append((index, b["key"]["name"], b["key"].get("id") or b["key"]["name"]))
-        after = agg.get("after_key")
-        if not after or not agg.get("buckets"):
-            return pairs
+    pages = Distinct(client, index, sources)
+    pairs = [(index, b["key"]["name"], b["key"].get("id") or b["key"]["name"]) for b in pages]
+    if isinstance(pages.error, PageIncomplete):
+        raise V1ReadIncomplete(
+            f"pre-0.6.4 host names in {index} couldn't be read in full ({pages.error}); "
+            "nothing was recorded, and the import runs again next time"
+        )
+    if pages.error is not None:
+        raise pages.error
+    return pairs
 
 
 def ensure_v1_imported(client, case_dir) -> bool:

@@ -43,7 +43,9 @@ class StubOS:
         if aggs:
             name = next(iter(aggs))
             values = [f"C:\\Windows\\x{i}.dll" for i in range(self.n)]
-            buckets = [{"key": v} for v in values]
+            names = [next(iter(src)) for src in aggs[name]["composite"]["sources"]]
+            hashed = {"h": "a" * 40} if "h" in names else {}  # Amcache reads path and hash
+            buckets = [{"key": {"v": v, **hashed}} for v in values]
             return {"hits": {"hits": []}, "aggregations": {name: {"buckets": buckets}}}
         if "svcscan" in index:  # vol3 svcscan
             hits = [
@@ -103,7 +105,9 @@ def test_every_artifact_fails_with_the_reason_when_the_backend_is_down():
     for name in GW:
         assert res[name]["status"] == "failed", (name, res[name])
         assert "windows-triage backend or gateway unavailable" in res[name]["reason"]
-        assert res[name]["enriched"] == 0 and res[name]["checked"] == N
+        # checked = the values reached: the paged reads stop at the third failure in a row
+        reached = N if name in ("evtx_svc", "vol_svcs", "registry_svcs") else 3
+        assert res[name]["enriched"] == 0 and res[name]["checked"] == reached, (name, res[name])
 
 
 def test_idx_enrich_triage_says_incomplete_and_names_the_artifacts():

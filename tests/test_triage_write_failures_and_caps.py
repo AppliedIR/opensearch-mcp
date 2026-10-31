@@ -31,6 +31,12 @@ GW = [
 AGG = [k for k in GW if k not in ("evtx_svc", "vol_svcs", "registry_svcs")]
 
 
+def _key(spec, value):
+    """A composite bucket's key, named by the request's sources (Amcache adds its hash)."""
+    names = [next(iter(src)) for src in spec["composite"]["sources"]]
+    return {"v": value, **({"h": "a" * 40} if "h" in names else {})}
+
+
 class StubOS:
     def __init__(self, other=0, write_ok=True, fail_rule_writes=False):
         self.other = other
@@ -46,7 +52,7 @@ class StubOS:
             return {"hits": {"hits": [hit]}}
         if aggs:
             name = next(iter(aggs))
-            buckets = [{"key": "C:\\x\\a.dll", "doc_count": 1}]
+            buckets = [{"key": _key(aggs[name], "C:\\x\\a.dll"), "doc_count": 1}]
             agg = {"buckets": buckets, "sum_other_doc_count": self.other}
             return {"hits": {"hits": []}, "aggregations": {name: agg}}
         if "event.code" in str(body):
@@ -133,9 +139,9 @@ class ChunkedStub:
         self.calls = 0
 
     def search(self, index, body, **kw):
-        buckets = [{"key": f"C:\\x\\f{i}.dll", "doc_count": 1} for i in range(1200)]
+        buckets = [{"key": {"v": f"C:\\x\\f{i}.dll"}, "doc_count": 1} for i in range(1200)]
         agg = {"buckets": buckets, "sum_other_doc_count": self.other}
-        return {"hits": {"hits": []}, "aggregations": {"paths": agg}}
+        return {"hits": {"hits": []}, "aggregations": {"p": agg}}
 
     def update_by_query(self, index, body, **kw):
         self.calls += 1
@@ -201,8 +207,8 @@ class TaskStub:
         self.running = {}
 
     def search(self, index, body, **kw):
-        buckets = [{"key": f"C:\\x\\f{i}.dll", "doc_count": 1} for i in range(self.n_paths)]
-        return {"hits": {"hits": []}, "aggregations": {"paths": {"buckets": buckets}}}
+        buckets = [{"key": {"v": f"C:\\x\\f{i}.dll"}, "doc_count": 1} for i in range(self.n_paths)]
+        return {"hits": {"hits": []}, "aggregations": {"p": {"buckets": buckets}}}
 
     def update_by_query(self, index, body, **kw):
         self.submits.append(kw)
@@ -346,12 +352,11 @@ class HashStub(TaskStub):
     """Amcache: 600 paths, the odd ones with a second SHA1."""
 
     def search(self, index, body, **kw):
-        def bucket(i):
-            hashes = [{"key": "a" * 40}] + ([{"key": "b" * 40}] if i % 2 else [])
-            return {"key": f"C:\\x\\f{i}.dll", "hashes": {"buckets": hashes}}
+        def pairs(i):  # each path's hashes in turn, as a composite page holds them
+            return [{"key": {"v": f"C:\\x\\f{i}.dll", "h": h * 40}} for h in "ab"[: 1 + i % 2]]
 
-        buckets = [bucket(i) for i in range(600)]
-        return {"hits": {"hits": []}, "aggregations": {"paths": {"buckets": buckets}}}
+        buckets = [b for i in range(600) for b in pairs(i)]
+        return {"hits": {"hits": []}, "aggregations": {"p": {"buckets": buckets}}}
 
 
 def _by_sha1(name, args, timeout=60):

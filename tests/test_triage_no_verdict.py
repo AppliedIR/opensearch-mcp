@@ -81,18 +81,16 @@ def test_shimcache_paths_answered_with_a_database_error_fail_the_step(triage):  
 
 
 class _Amcache:
-    """Answers triage's path-and-hash aggregation; any write is a failure here."""
+    """Answers triage's path-and-hash pages; any write is a failure here."""
 
     def search(self, index=None, body=None, **kw):
-        assert "hashes" in body["aggs"]["paths"]["aggs"], body
+        assert len(body["aggs"]["p"]["composite"]["sources"]) == 2, body  # path and hash
         buckets = [
-            {"key": f"C:\\Users\\Public\\a{i}.exe", "doc_count": 1,
-             "hashes": {"buckets": [{"key": f"{i}" * 40, "doc_count": 1,
-                                     "sizes": {"buckets": [{"key": "1000"}]}}],
-                        "sum_other_doc_count": 0}}
+            {"key": {"v": f"C:\\Users\\Public\\a{i}.exe", "h": f"{i}" * 40}, "doc_count": 1,
+             "sizes": {"buckets": [{"key": "1000"}]}}
             for i in range(1, 4)
         ]  # fmt: skip
-        return {"aggregations": {"paths": {"buckets": buckets, "sum_other_doc_count": 0}}}
+        return {"aggregations": {"p": {"buckets": buckets}}}
 
     def update_by_query(self, **kw):
         raise AssertionError("nothing to write")

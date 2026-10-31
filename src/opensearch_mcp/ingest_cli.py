@@ -1958,7 +1958,7 @@ def cmd_scan(args: argparse.Namespace) -> None:
                 def _triage_progress(event, **kw):
                     if event == "triage_start":
                         print(
-                            f"  {kw['artifact']}: checking {kw['unique_values']} unique values...",
+                            f"  {kw['artifact']}: checking...",
                             end=" ",
                             flush=True,
                         )

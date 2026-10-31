@@ -3990,6 +3990,11 @@ def idx_enrich_intel(
     return _launch_enrich_background(cid, force=force, include_filesystem=include_filesystem)
 
 
+# Seconds idx_enrich_triage's paged value reads may run: below the gateway's
+# 300 s tool-call limit, leaving room for the service checks and the reply.
+_ENRICH_DEADLINE = 240
+
+
 @server.tool()
 def idx_enrich_triage(
     case_id: str = "",
@@ -4030,12 +4035,13 @@ def idx_enrich_triage(
 
     client = _get_os()
     case_dir = case_dir_for(cid)
+    deadline = time.monotonic() + _ENRICH_DEADLINE
     try:
         if case_dir is None:
-            results = enrich_remote(client, cid, audit=audit)
+            results = enrich_remote(client, cid, audit=audit, deadline=deadline)
         else:
             with case_writes(case_dir):
-                results = enrich_remote(client, cid, audit=audit)
+                results = enrich_remote(client, cid, audit=audit, deadline=deadline)
     except HostOpRefused as e:
         return {"error": f"Not enriched: {e}"}
 

@@ -103,12 +103,16 @@ def enrich_remote(
     case_id: str,
     on_progress=None,
     audit=None,
+    deadline: float | None = None,
 ) -> dict:
     """Run batch triage enrichment against indexed data.
 
     The run is a reference step, written before its first write: the rules
     and windows-triage, with their versions. Every triage field group it
     writes carries the step's id (`triage.op_id`).
+
+    deadline (a time.monotonic() value): the paged value reads stop before a
+    page that would start after it; none, and they read every page.
 
     Returns dict with counts per artifact type.
     """
@@ -188,6 +192,7 @@ def enrich_remote(
             flags_only=(name == "tasks"),
             hash_field="SHA1.keyword" if name == "amcache" else None,
             command_line=(name == "tasks"),
+            deadline=deadline,
         )
 
     # Service enrichment (check_service): name plus executable, each doc's own pair
@@ -224,7 +229,7 @@ def enrich_remote(
     )
 
     # Registry Run keys (check_file on ValueData)
-    results["registry_run"] = _enrich_registry_run_keys(client, case_ix, on_progress)
+    results["registry_run"] = _enrich_registry_run_keys(client, case_ix, on_progress, deadline)
 
     # R15: Active Setup StubPath (check_file)
     results["registry_activestub"] = _enrich_registry_check_file(
@@ -241,6 +246,7 @@ def enrich_remote(
         value_field="ValueData",
         artifact_name="registry_activestub",
         on_progress=on_progress,
+        deadline=deadline,
     )
 
     # R17: NetSh Helper DLLs (check_file)
@@ -260,6 +266,7 @@ def enrich_remote(
         artifact_name="registry_netsh",
         on_progress=on_progress,
         dll_filter=True,
+        deadline=deadline,
     )
 
     for name in ("registry_svcs", "registry_activestub", "registry_netsh"):
@@ -304,6 +311,7 @@ def _enrich_file_artifact(
     flags_only: bool = False,
     hash_field: str | None = None,
     command_line: bool = False,
+    deadline: float | None = None,
 ) -> dict:
     """Enrich file-based artifacts in batch via check_file.
 
@@ -312,53 +320,24 @@ def _enrich_file_artifact(
     command_line (a task's command): check_file gets the executable it starts
     and the command itself as before; `checked` counts the values sent and
     `not_checked` those that name no executable."""
-    paths_agg: dict = {"terms": {"field": path_field, "size": 5000}}
-    if hash_field:
-        paths_agg["aggs"] = {
-            "hashes": {
-                "terms": {"field": hash_field, "size": 100, "missing": ""},
-                "aggs": {"sizes": {"terms": {"field": "Size.keyword", "size": 1}}},
-            }
-        }
-    try:
-        agg_result = client.search(
-            index=index_pattern,
-            allow_no_indices=False,
-            body={
-                "query": {"query_string": {"query": query}},
-                "aggs": {"paths": paths_agg},
-                "size": 0,
-            },
-        )
-    except Exception as e:
-        from opensearchpy.exceptions import NotFoundError
+    from opensearch_mcp.case_scope import Distinct
 
-        if isinstance(e, NotFoundError):
-            return {"status": "skipped", "reason": "index not found"}
-        print(
-            f"  WARNING: {artifact_name} aggregation failed: {e}",
-            file=sys.stderr,
-        )
-        return _search_outcome(e)
-
-    paths_agg = agg_result.get("aggregations", {}).get("paths", {})
-    buckets = paths_agg.get("buckets", [])
-    unchecked = paths_agg.get("sum_other_doc_count", 0)
-    hashes_unread = 0
-    if not buckets:
-        return {"status": "empty", "checked": 0}
-
-    if on_progress:
-        on_progress("triage_start", artifact=artifact_name, unique_values=len(buckets))
+    sources = [{"v": {"terms": {"field": path_field}}}]
+    sub = None
+    if hash_field:  # one value per path and hash; a missing hash is one more
+        sources.append({"h": {"terms": {"field": hash_field, "missing_bucket": True}}})
+        sub = {"sizes": {"terms": {"field": "Size.keyword", "size": 1}}}
+    pages = Distinct(
+        client, index_pattern, sources, {"query_string": {"query": query}}, sub, deadline,
+        allow_no_indices=False,
+    )  # fmt: skip
 
     verdicts: dict = {}
     consecutive_failures = 0
     succeeded = False
-    counts = {"checked": len(buckets)}
-    if command_line:  # the values with something to send, and those with none
-        sendable = sum(1 for b in buckets if _sends(b["key"], raw=_heads_sent(b["key"])))
-        counts = {"checked": sendable, "not_checked": len(buckets) - sendable}
-    for bucket in buckets:
+    counts = {"checked": 0, **({"not_checked": 0} if command_line else {})}
+    last = None
+    for bucket in pages:
         if consecutive_failures >= _MAX_CONSECUTIVE_FAILURES:
             print(
                 f"  WARNING: {consecutive_failures} consecutive gateway failures "
@@ -366,7 +345,14 @@ def _enrich_file_artifact(
                 file=sys.stderr,
             )
             break
-        path = bucket["key"]
+        path = bucket["key"]["v"]
+        if path != last:  # a new value (Amcache's pages hold each path's hashes in turn)
+            if on_progress and last is None:
+                on_progress("triage_start", artifact=artifact_name)
+            last = path
+            # a command with nothing to send is counted, not checked
+            sendable = not command_line or _sends(path, raw=_heads_sent(path))
+            counts["checked" if sendable else "not_checked"] += 1
         if command_line:  # its executable, and the command as it was sent before
             sends = _sends(path, raw=_heads_sent(path))
             state = {"failures": consecutive_failures, "ok": succeeded}
@@ -378,29 +364,21 @@ def _enrich_file_artifact(
         # Skip non-path entries (AppX metadata, hex strings, empty)
         if not _heads_sent(path):
             continue
-        hashes = bucket.get("hashes", {}).get("buckets") if hash_field else None
-        if hash_field:  # a path's hashes past the first 100 aren't read
-            hashes_unread += bucket.get("hashes", {}).get("sum_other_doc_count", 0)
-        if hashes:  # one answer per hash: {hash: result}
-            answers = {}
-            for h in hashes:
-                if consecutive_failures >= _MAX_CONSECUTIVE_FAILURES:
-                    break
-                size = (h.get("sizes", {}).get("buckets") or [{}])[0].get("key", "")
-                args, note = _amcache_args(path, str(h["key"]), str(size))
-                try:
-                    result = call_tool("check_file", args, timeout=15)
-                except Exception:
-                    result = None
-                if not (isinstance(result, dict) and result.get("verdict")):
-                    consecutive_failures += 1  # no verdict: a failed call
-                    continue
-                consecutive_failures, succeeded = 0, True
-                if note:
-                    result = dict(result, reasons=[*result.get("reasons", []), note])
-                answers[str(h["key"])] = result
-            if answers:
-                verdicts[path] = answers
+        if hash_field:  # one answer per hash: {hash: result}
+            sha1 = str(bucket["key"]["h"] or "")
+            size = (bucket.get("sizes", {}).get("buckets") or [{}])[0].get("key", "")
+            args, note = _amcache_args(path, sha1, str(size))
+            try:
+                result = call_tool("check_file", args, timeout=15)
+            except Exception:
+                result = None
+            if not (isinstance(result, dict) and result.get("verdict")):
+                consecutive_failures += 1  # no verdict: a failed call
+                continue
+            consecutive_failures, succeeded = 0, True
+            if note:
+                result = dict(result, reasons=[*result.get("reasons", []), note])
+            verdicts.setdefault(path, {})[sha1] = result
             continue
         try:
             result = call_tool("check_file", {"path": path}, timeout=15)
@@ -414,11 +392,17 @@ def _enrich_file_artifact(
             continue
         consecutive_failures, succeeded = 0, True
 
+    if last is None and not pages.stopped:
+        from opensearchpy.exceptions import NotFoundError
+
+        if pages.error is None:
+            return {"status": "empty", "checked": 0}
+        if isinstance(pages.error, NotFoundError):
+            return {"status": "skipped", "reason": "index not found"}
+        print(f"  WARNING: {artifact_name} aggregation failed: {pages.error}", file=sys.stderr)
+        return _search_outcome(pages.error)
     if not verdicts:
-        return _hashes_unread(
-            _loop_result(consecutive_failures, succeeded, 0, unchecked, **counts, enriched=0),
-            hashes_unread,
-        )
+        return _unread(_loop_result(consecutive_failures, succeeded, **counts, enriched=0), pages)
 
     by_hash = {p: v for p, v in verdicts.items() if "verdict" not in v}
     plain = {p: v for p, v in verdicts.items() if "verdict" in v}
@@ -440,18 +424,31 @@ def _enrich_file_artifact(
             enriched=enriched,
         )
 
-    return _hashes_unread(
+    return _unread(
         _loop_result(
-            consecutive_failures,
-            succeeded,
-            write_failures,
-            unchecked,
-            unwritten,
-            **counts,
+            consecutive_failures, succeeded, write_failures, unwritten=unwritten, **counts,
             enriched=enriched,
         ),
-        hashes_unread,
-    )
+        pages,
+    )  # fmt: skip
+
+
+def _unread(result: dict, pages) -> dict:
+    """The result, failed when its pages weren't all read: a search error or a
+    page of only some shards, or the tool call's time limit."""
+    if pages.error is not None:
+        why = _search_outcome(pages.error)["reason"]
+    elif pages.stopped:
+        why = (
+            f"stopped at the tool call's time limit after checking {result.get('checked', 0)} "
+            "values; the rest get no stamp from this call, and a re-run stops at the same "
+            "point. Tell the examiner this case's values exceed one triage call; the stamps "
+            "for the rest come from the post-ingest background enrichment, if it ran"
+        )
+    else:
+        return result
+    reason = f"{result['reason']}; {why}" if result.get("reason") else why
+    return {**result, "status": "failed", "reason": reason}
 
 
 def _hashes_unread(result: dict, n: int) -> dict:
@@ -912,7 +909,7 @@ def _enrich_services(client, index, query, extract, artifact_name, on_progress=N
         if name:
             groups.setdefault((name, image_path or ""), []).append(h["_id"])
     if on_progress:
-        on_progress("triage_start", artifact=artifact_name, unique_values=len(groups))
+        on_progress("triage_start", artifact=artifact_name)
     enriched = write_failures = consecutive_failures = unanswered = 0
     succeeded = False
     for (name, image_path), ids in groups.items():
@@ -972,7 +969,7 @@ def _enrich_services(client, index, query, extract, artifact_name, on_progress=N
 # ---------------------------------------------------------------------------
 
 
-def _enrich_registry_run_keys(client, case_ix, on_progress=None):
+def _enrich_registry_run_keys(client, case_ix, on_progress=None, deadline=None):
     """Enrich registry Run key entries (Run, RunOnce, RunOnceEx, RunServices,
     RunServicesOnce) with check_file: each value, and the executable it starts.
     A value over 256 characters has no keyword term, so the aggregation can't
@@ -983,45 +980,32 @@ def _enrich_registry_run_keys(client, case_ix, on_progress=None):
         for key in ("Run\\\\*", "Run", "RunOnce", "RunOnce\\\\*", "RunOnceEx\\\\*",
                     "RunServices", "RunServicesOnce")
     ]  # fmt: skip
-    try:
-        result = client.search(
-            index=index,
-            allow_no_indices=False,
-            body={
-                "query": {
-                    "bool": {
-                        "should": run_keys,
-                        "minimum_should_match": 1,
-                        "filter": [{"exists": {"field": "ValueData"}}],
-                    }
-                },
-                "size": 0,
-                "track_total_hits": True,
-                "aggs": {"values": {"terms": {"field": "ValueData.keyword", "size": 5000}}},
-            },
-        )
-    except Exception as e:
-        return _search_outcome(e)
+    from opensearch_mcp.case_scope import Distinct
 
-    values_agg = result.get("aggregations", {}).get("values", {})
-    buckets = values_agg.get("buckets", [])
-    unchecked = values_agg.get("sum_other_doc_count", 0)
-    total = (result.get("hits") or {}).get("total") or 0
-    total = total.get("value", 0) if isinstance(total, dict) else total
-    too_long = max(0, total - sum(b.get("doc_count", 0) for b in buckets) - unchecked)
-    if not buckets:
-        return _too_long({"status": "empty", "checked": 0}, too_long)
-
-    if on_progress:
-        on_progress("triage_start", artifact="registry_run", unique_values=len(buckets))
+    query = {
+        "bool": {
+            "should": run_keys,
+            "minimum_should_match": 1,
+            "filter": [{"exists": {"field": "ValueData"}}],
+        }
+    }
+    sources = [{"v": {"terms": {"field": "ValueData.keyword"}}}]
+    pages = Distinct(
+        client, index, sources, query, deadline=deadline, track_total=True,
+        allow_no_indices=False,
+    )  # fmt: skip
 
     enriched = 0
     write_failures = 0
+    checked = docs = 0
     state = {"failures": 0, "ok": False}
-    for bucket in buckets:
+    for bucket in pages:
         if state["failures"] >= _MAX_CONSECUTIVE_FAILURES:
             break
-        value_data = bucket["key"]
+        if on_progress and not checked:
+            on_progress("triage_start", artifact="registry_run")
+        checked, docs = checked + 1, docs + bucket.get("doc_count", 0)
+        value_data = bucket["key"]["v"]
         if not value_data.strip():
             continue
         verdict = _ask_all(_sends(value_data), state)
@@ -1071,24 +1055,29 @@ def _enrich_registry_run_keys(client, case_ix, on_progress=None):
                     file=sys.stderr,
                 )
 
+    # values with no keyword term (over 256 characters) are in the total only
+    too_long = 0 if pages.error or pages.stopped else max(0, pages.total - docs)
+    if not checked and not pages.stopped:
+        if pages.error is not None:
+            return _search_outcome(pages.error)
+        return _too_long({"status": "empty", "checked": 0}, too_long)
     if on_progress:
         on_progress(
             "triage_done",
             artifact="registry_run",
-            checked=len(buckets),
+            checked=checked,
             enriched=enriched,
         )
     return _too_long(
-        _loop_result(
-            state["failures"],
-            state["ok"],
-            write_failures,
-            unchecked,
-            checked=len(buckets),
-            enriched=enriched,
+        _unread(
+            _loop_result(
+                state["failures"], state["ok"], write_failures, checked=checked,
+                enriched=enriched,
+            ),
+            pages,
         ),
         too_long,
-    )
+    )  # fmt: skip
 
 
 def _too_long(result: dict, n: int) -> dict:
@@ -1112,45 +1101,30 @@ def _enrich_registry_check_file(
     artifact_name,
     on_progress=None,
     dll_filter=False,
+    deadline=None,
 ):
     """Enrich registry entries by calling check_file on a value field.
 
     Used for R15 (Active Setup StubPath) and R17 (NetSh helper DLLs).
     """
+    from opensearch_mcp.case_scope import Distinct
+
     index = _index(case_ix, "registry")
-    try:
-        result = client.search(
-            index=index,
-            allow_no_indices=False,
-            body={
-                "query": {
-                    "bool": {
-                        "must": [query_body, {"exists": {"field": value_field}}],
-                    }
-                },
-                "size": 0,
-                "aggs": {"values": {"terms": {"field": f"{value_field}.keyword", "size": 5000}}},
-            },
-        )
-    except Exception as e:
-        return _search_outcome(e)
-
-    values_agg = result.get("aggregations", {}).get("values", {})
-    buckets = values_agg.get("buckets", [])
-    unchecked = values_agg.get("sum_other_doc_count", 0)
-    if not buckets:
-        return {"status": "empty", "checked": 0}
-
-    if on_progress:
-        on_progress("triage_start", artifact=artifact_name, unique_values=len(buckets))
+    query = {"bool": {"must": [query_body, {"exists": {"field": value_field}}]}}
+    sources = [{"v": {"terms": {"field": f"{value_field}.keyword"}}}]
+    pages = Distinct(client, index, sources, query, deadline=deadline, allow_no_indices=False)
 
     enriched = 0
     write_failures = 0
+    checked = 0
     state = {"failures": 0, "ok": False}
-    for bucket in buckets:
+    for bucket in pages:
         if state["failures"] >= _MAX_CONSECUTIVE_FAILURES:
             break
-        value = bucket["key"]
+        if on_progress and not checked:
+            on_progress("triage_start", artifact=artifact_name)
+        checked += 1
+        value = bucket["key"]["v"]
         if not value.strip():
             continue
         if dll_filter and not value.lower().endswith(".dll"):
@@ -1202,20 +1176,22 @@ def _enrich_registry_check_file(
         except _WriteFailed:
             write_failures += 1
 
+    if not checked and not pages.stopped:
+        if pages.error is not None:
+            return _search_outcome(pages.error)
+        return {"status": "empty", "checked": 0}
     if on_progress:
         on_progress(
             "triage_done",
             artifact=artifact_name,
-            checked=len(buckets),
+            checked=checked,
             enriched=enriched,
         )
-    return _loop_result(
-        state["failures"],
-        state["ok"],
-        write_failures,
-        unchecked,
-        checked=len(buckets),
-        enriched=enriched,
+    return _unread(
+        _loop_result(
+            state["failures"], state["ok"], write_failures, checked=checked, enriched=enriched
+        ),
+        pages,
     )
 
 
