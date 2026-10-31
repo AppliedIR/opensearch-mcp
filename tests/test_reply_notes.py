@@ -14,6 +14,7 @@ response is the page as sent, and no note names it as holding the rest.
 
 from __future__ import annotations
 
+import inspect
 import json
 import re
 import uuid
@@ -28,9 +29,13 @@ from test_reply_fits import (
     LIMIT,
     OUTCOMES,
     TYPES,
+    _detections,
     _doc,
     _hits,
     _HostsCluster,
+    _ingest,
+    _ingests,
+    _limit,
     _many_hosts,
     _sent,
     _walk,
@@ -316,8 +321,6 @@ def test_host_inventory_counts_the_cases_machines_not_the_limit(machines, n):
 
 
 def test_a_none_fit_ingest_with_runs_listed_names_run_id_in_words(monkeypatch):
-    from test_reply_fits import _ingest, _ingests
-
     done = [{"name": "evtx", "status": "complete", "indexed": 100}]
     _ingests(monkeypatch, [_ingest(f"run{i:04d}", done) for i in range(70)])
     resp = srv.idx_ingest_status(offset=5)  # past each run's one row: runs listed, no rows
@@ -370,18 +373,171 @@ def test_a_cut_value_names_a_place_only_when_it_is_a_documents(os_, shape):  # n
         pages = _walk(lambda at: srv.idx_get_event(event_id="d0", index=INDEX, field="f0",
                                                    offset=at))  # fmt: skip
         assert "".join(p["value"] for p in pages) == "v" * LONG
-    else:  # no place: what it is, and what to do next
-        assert not re.search(r"\bidx_|field parameter|this tool", note), note
-        assert "no place" in note and "narrow the query" in note, note
+    else:  # no place: what it is, and the next step this tool offers
+        assert "idx_get_event" not in note and "no place" in note, note
+        _next_step(note, {"an aggregate bucket": "idx_aggregate"}.get(shape, "idx_field_values"))
 
 
 def test_a_reply_with_both_kinds_cut_names_the_place_for_a_documents_alone():
     out = srv._cut_to({"results": [{"_id": "d0", "f0": "v" * 300}], "hint": "h" * 300}, 100,
-                      docs=("results",), tip=srv._APART)  # fmt: skip
+                      docs=("results",), tool="idx_search")  # fmt: skip
     note = out["_note"]
     assert out["_cut"] == {"results[0].f0": 300, "hint": 300} and not WRITTEN.findall(note)
     doc, rest = note.split("Those under results: ")[1].split(". This reply names no place")
     assert "idx_get_event" in doc and "the others whole" in rest and "idx_" not in rest, note
+    assert rest.endswith(srv._CUT_TIPS["idx_search"]), note
+
+
+# --- a cut value no place holds whole: the next step its own route offers -----
+
+STEP = re.compile(r"no place that holds (?:them|the others) whole: (.+)$")
+NAMED = re.compile(r"(?:this tool's|its) (\w+)(?: and (\w+))? parameters?")
+
+
+def _cut_status(request):  # a warning naming red indices: each is listed whole on a page
+    c, _ = request.getfixturevalue("os_")
+    c.cluster.health.return_value = {"status": "green", "number_of_nodes": 1}
+    rows = [{"index": f"case-0123abcdef01-evtx-{'w' * 90}-{i:04d}", "store.size": "1kb",
+             "docs.count": None if i < 8 else "1", "status": "open"}
+            for i in range(600)]  # fmt: skip
+    c.cat.indices.return_value = rows
+    red = [r["index"] for r in rows if r["docs.count"] is None]
+
+    def step():  # the red indices, each whole, from the pages its offset parameter returns
+        pages = _walk(lambda at: srv.idx_status(offset=at))
+        return [i["index"] for p in pages for i in p["indices"] if i["docs"] is None] == red
+
+    return srv.idx_status, "warnings[0]", lambda r: r["warnings"][0], step
+
+
+def _cut_case_summary(request):  # one host id of 3000 among 21: whole from a later type on
+    summary = request.getfixturevalue("run")
+    hosts = _many_hosts(request.getfixturevalue("monkeypatch"), 20) + ["z" * 3000]
+
+    def call(**k):
+        return summary(_HostsCluster(hosts, TYPES), "idx_case_summary", case="acme", **k)
+
+    return call, "hosts[20]", lambda r: r["hosts"][20], lambda: call(offset=11)
+
+
+def _cut_ingest_status(request):  # 8 runs each with a 5000-character error: one run alone
+    runs = [_ingest(f"run{i}", [{"name": "evtx", "status": "failed", "error": "e" * 5000}])
+            for i in range(8)]  # fmt: skip
+    _ingests(request.getfixturevalue("monkeypatch"), runs)
+    value = lambda r: r["ingests"][0]["checklist"][0]["detail"]  # noqa: E731
+    return (
+        srv.idx_ingest_status,
+        "ingests[0].checklist[0].detail",
+        value,
+        lambda: srv.idx_ingest_status(run_id="run0"),
+    )
+
+
+def _cut_detections(request):  # 200 findings with 2000-character rule names: 10 of them
+    c, _ = request.getfixturevalue("os_")
+    _detections(c, 200, "q" * 2000)
+
+    def step():  # the answer to a limit of 10
+        _detections(c, 10, "q" * 2000)
+        return srv.idx_list_detections(limit=10)
+
+    value = lambda r: r["findings"][0]["rules"][0]["name"]  # noqa: E731
+    return lambda: srv.idx_list_detections(limit=500), "findings[0].rules[0].name", value, step
+
+
+def _cut_timeline(request):  # 3000 buckets, its hint echoing a 2000-character query: 300
+    c, _ = request.getfixturevalue("os_")
+
+    def answer(n):
+        b = [{"key_as_string": f"2026-01-01T{i:06d}", "key": i, "doc_count": i} for i in range(n)]
+        c.search.return_value = {"hits": {"total": {"value": 9}}, "aggregations": {
+            "timeline": {"buckets": b}, "early": {"doc_count": 4}}}  # fmt: skip
+
+    def step():  # the answer to a day's interval: a tenth of the buckets
+        answer(300)
+        return srv.idx_timeline(query="a" * 2000, index=INDEX, interval="1d")
+
+    answer(3000)
+    call = lambda: srv.idx_timeline(query="a" * 2000, index=INDEX)  # noqa: E731
+    return call, "hint", lambda r: r["hint"], step
+
+
+def _cut_host_inventory(request):  # a 3000-character raw name on the first machine: 5 of 59
+    request.getfixturevalue("machines")(58)
+    d = wc.case_dir_for(srv._get_active_case())
+    hi.get_or_mint(d, "kansa", "a" * 3000, evidence="host.name in case-kansa-0")
+    value = lambda r: r["machines"][0]["names"][0]["raw"]  # noqa: E731
+    return (
+        srv.idx_host_inventory,
+        "machines[0].names[0].raw",
+        value,
+        lambda: srv.idx_host_inventory(limit=5),
+    )
+
+
+CUTS = {"idx_status": _cut_status, "idx_case_summary": _cut_case_summary,
+        "idx_ingest_status": _cut_ingest_status, "idx_list_detections": _cut_detections,
+        "idx_timeline": _cut_timeline, "idx_host_inventory": _cut_host_inventory}  # fmt: skip
+
+
+def _whole(monkeypatch, call):  # the reply under a limit nothing reaches: no value cut
+    _limit(monkeypatch, 10**9)
+    try:
+        return call()
+    finally:
+        _limit(monkeypatch, LIMIT)
+
+
+def _next_step(note, tool):  # the step after "no place", each parameter its own
+    step = STEP.search(note)
+    assert step, note  # a next step, not "no place" alone
+    named = {p for m in NAMED.finditer(step[1]) for p in m.groups() if p}
+    assert named and named <= set(inspect.signature(getattr(srv, tool)).parameters), step[1]
+    assert step[1] == srv._CUT_TIPS[tool].lstrip(": "), (step[1], tool)
+
+
+@pytest.mark.parametrize("tool", list(CUTS))
+def test_a_cut_value_no_place_holds_says_its_length_and_the_routes_next_step(
+    request, monkeypatch, tool
+):
+    call, path, value, step = CUTS[tool](request)
+    whole = value(_whole(monkeypatch, call))
+    resp = call()
+    note = resp["_note"]
+    assert len(_sent(resp)) <= LIMIT and resp["_cut"][path] == len(whole) > 500, resp["_cut"]
+    assert LEFT.search(note) and not WRITTEN.findall(note) and "idx_get_event" not in note
+    _next_step(note, tool)
+    again = step()  # the step it names: the value whole, or each name in it whole
+    assert again is True or ("_cut" not in again and value(again) == whole), again.get("_cut")
+
+
+def test_a_search_cuts_both_kinds_and_names_a_place_for_each(os_, monkeypatch):  # noqa: F811
+    c, _ = os_
+    c.indices.validate_query.return_value = {"valid": True, "explanations": [
+        {"index": INDEX, "valid": True, "explanation": "+event.code:4688 host.name:" + "r" * 600}
+    ]}  # fmt: skip
+    _hits(c, 200, "v" * 2000, fields=1)
+
+    def call(limit=200):
+        return srv.idx_search(query="*", index=INDEX, compact=False, limit=limit)
+
+    whole = _whole(monkeypatch, call)["query_note"]
+    resp = call()
+    note = resp["_note"]
+    assert resp["_cut"]["results[0].f0"] == 2000 and resp["_cut"]["query_note"] == len(whole)
+    doc, rest = note.split("Those under results: ")[1].split(". This reply names no place")
+    assert "idx_get_event" in doc and "idx_get_event" not in rest and not WRITTEN.findall(note)
+    _next_step(note, "idx_search")
+    _hits(c, 10, "v" * 2000, fields=1)  # the answer to a limit of 10
+    assert call(limit=10)["query_note"] == whole
+
+
+def test_each_routes_next_step_names_only_its_own_parameters_in_words():
+    assert set(CUTS) | {"idx_search"} <= set(srv._CUT_TIPS), sorted(srv._CUT_TIPS)
+    for tool, tip in srv._CUT_TIPS.items():
+        named = {p for m in NAMED.finditer(tip) for p in m.groups() if p}
+        assert named <= set(inspect.signature(getattr(srv, tool)).parameters), (tool, named)
+        assert named and not WRITTEN.findall(tip.lstrip(": ")), (tool, tip)
 
 
 @pytest.mark.parametrize("bad", ["call again with offset=next_offset",

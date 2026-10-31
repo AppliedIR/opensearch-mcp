@@ -1635,7 +1635,6 @@ _AGAIN = "this tool returns them from its offset parameter set to this reply's n
 _NARROW = (
     "ask this tool for fewer, by the parameters its description gives for how much it returns"
 )
-_APART = ": narrow the query, or count by another field, to tell them apart"  # a key cut
 _OWN_KEYS = "next_offset returned page_note too_large audit_id _cut _note _as_json_text".split()
 
 
@@ -1653,10 +1652,33 @@ def _cut_strings(v, n: int, cuts: dict, at: str = ""):
     return v
 
 
-def _cut_to(reply: dict, n: int, docs=(), tip="") -> dict:
+_ROOM = ", with more room for each value"
+_APART = (": narrow this tool's query parameter, or set its field parameter to another field, "
+          "to tell them apart")  # fmt: skip
+_CUT_TIPS = {  # each route's next step for a value no place holds whole: its own parameters
+    "idx_search": ": this tool's limit parameter set lower returns fewer results" + _ROOM,
+    "idx_aggregate": _APART,
+    "idx_field_values": _APART,
+    "idx_timeline": ": this tool's interval parameter set wider, or its time_from and time_to "
+                    "parameters set closer, returns fewer buckets" + _ROOM,
+    "idx_status": ": each index it names is listed whole in the indices of this reply and of "
+                  "the pages this tool's offset parameter returns",
+    "idx_case_summary": ": this tool's offset parameter set to a later artifact type returns "
+                        "fewer types" + _ROOM,
+    "idx_ingest_status": ": this tool's run_id parameter set to a run_id in this reply returns "
+                         "that run alone" + _ROOM,
+    "idx_list_detections": ": this tool's limit parameter set lower returns fewer findings"
+                           + _ROOM,
+    "idx_host_inventory": ": this tool's limit parameter set lower returns fewer entries of "
+                          "each list" + _ROOM,
+}  # fmt: skip
+
+
+def _cut_to(reply: dict, n: int, docs=(), tool="") -> dict:
     """The reply with its strings over n characters cut, each named in _cut. `docs`, the
     route's word: the keys whose values are a document's, which idx_get_event returns whole;
-    no other value is said to be held whole anywhere. `tip`: what to do next, for those."""
+    no other value is said to be held whole anywhere: for those, `tool`'s next step."""
+    tip = _CUT_TIPS.get(tool, "")
     cuts: dict = {}
     tops, others = [], False  # the docs keys with a value cut; any other value cut
     own = {k: reply[k] for k in ("page_note", "too_large") if k in reply}  # the tool's: whole
@@ -1751,7 +1773,6 @@ def _logged_query(
     pages=None,
     records=None,
     docs=(),
-    tip="",
     **entry,
 ) -> dict:
     """Write a query's audit entry, and save its response, as returned to the
@@ -1761,7 +1782,7 @@ def _logged_query(
     `_call_case`). A query naming another case (`queried`, the tool's case_id)
     says which case it read. Returns the response with its audit id; without
     an entry, the response saying why, and nothing saved. Cut to REPLY_BYTES by `items` or `pages`;
-    `docs` and `tip` say where a cut value is whole (_cut_to)."""
+    `docs` says where a cut value is whole (_cut_to)."""
     import contextlib
     import hashlib
 
@@ -1778,7 +1799,7 @@ def _logged_query(
     bare = how.pop() if len(how) == 2 else None  # its page with every host list left out
 
     def cut(r, n):
-        return _cut_to(r, n, docs, tip)
+        return _cut_to(r, n, docs, entry.get("tool", ""))
 
     def fit(say, build=build) -> tuple[dict, int | None]:  # cut with say's words, then those whole
         out, kept = _fit_pages(build, most, offset, *how, size=lambda r: _reply_bytes(say({**r})),
@@ -2307,7 +2328,6 @@ def idx_aggregate(
         tool="idx_aggregate",
         queried=case_id,
         items="buckets",
-        tip=_APART,
         params={**params, **_ingest_params(result)},
         result_summary=f"{len(buckets)} buckets",
     )
@@ -2582,7 +2602,6 @@ def idx_field_values(
         tool="idx_field_values",
         queried=case_id,
         items="values",
-        tip=_APART,
         params={**params, **_ingest_params(result)},
         result_summary=f"{len(values)} values",
     )
@@ -4055,7 +4074,9 @@ def idx_ingest_status(case_id: str = "", offset: int = 0, run_id: str = "") -> d
 
     whole = runs > 1 and max(_reply_bytes({"ingests": [s]}) for s in summaries) <= REPLY_BYTES
     one = "this tool returns one run whole from its run_id parameter set to a run_id in this reply"
-    return _fit_pages(rows, most, offset, counted, narrow=one if whole else "")[0]
+    tool = "idx_ingest_status" if whole else ""  # run_id gives more room only among runs
+    return _fit_pages(rows, most, offset, counted, narrow=one if whole else "",
+                      cut=lambda r, n: _cut_to(r, n, tool=tool))[0]  # fmt: skip
 
 
 @server.tool()
