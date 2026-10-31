@@ -135,7 +135,6 @@ def _live_over_store(client, actions: list[dict], errors) -> tuple[list | None, 
             [{**live[k], "_op_type": "index"} for k in sorted(held)],
             max_retries=2,
             raise_on_error=False,
-            request_timeout=60,
         )
     except Exception:  # noqa: BLE001 - not checked: the record stays as stored
         return errors, 0
@@ -436,7 +435,6 @@ def _flush_with_retry(client: OpenSearch, actions: list[dict], attempt: int) -> 
             actions,
             max_retries=2,
             raise_on_error=False,
-            request_timeout=60,
         )
         # A record already in the case is kept, never a failure; a live one
         # held only by a shadow copy is written over it.

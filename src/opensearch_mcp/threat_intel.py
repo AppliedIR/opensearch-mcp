@@ -460,7 +460,6 @@ def extract_unique_iocs(
         caps = client.field_caps(
             index=index_pattern,
             fields=",".join(field for _, fields in field_sets for field in fields),
-            request_timeout=60,
         )
     except Exception as e:
         raise IOCExtractionError(
@@ -479,7 +478,6 @@ def extract_unique_iocs(
                         "size": 0,
                         "aggs": {"values": {"terms": {"field": field, "size": _EXTRACTION_CAP}}},
                     },
-                    request_timeout=60,
                 )
             except Exception as e:
                 raise IOCExtractionError(
@@ -937,7 +935,6 @@ def stamp_documents(
                 index=index_pattern,
                 fields=",".join(domain_fields),
                 include_unmapped=True,
-                request_timeout=60,
             )
             for f in domain_fields:
                 entry = caps.get("fields", {}).get(f, {}).get("keyword")
@@ -1073,9 +1070,7 @@ def _removed_providers(
     couldn't be checked in full (a request failed, or answered for only part
     of the indices)."""
     try:
-        caps = client.field_caps(
-            index=index_pattern, fields="threat_intel.iocs.*.outcome", request_timeout=60
-        )
+        caps = client.field_caps(index=index_pattern, fields="threat_intel.iocs.*.outcome")
     except Exception:
         return {}, True
     unchecked = bool(caps.get("failures"))

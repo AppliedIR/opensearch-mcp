@@ -634,7 +634,7 @@ _CLEAR_WAIT = 3600  # seconds a clear may take before triage gives up on it
 def _ubq_to_completion(client, index, body, wait=_CLEAR_WAIT, poll=1.0, **kw) -> int:
     """Run an update_by_query as a task and wait for it, returning its count.
 
-    Called synchronously, a large one outlives the client's 10 s read timeout
+    Called synchronously, a large one outlives the client's read timeout
     (and its response, with one header per batch, can be misread), so the
     caller would carry on, and stamp, while it still runs. Polling the task
     gives the true count, and nothing after it starts first."""
@@ -644,7 +644,6 @@ def _ubq_to_completion(client, index, body, wait=_CLEAR_WAIT, poll=1.0, **kw) ->
         conflicts="proceed",
         allow_no_indices=True,
         wait_for_completion=False,
-        request_timeout=60,
         **kw,
     )
     task = resp.get("task")
@@ -652,7 +651,7 @@ def _ubq_to_completion(client, index, body, wait=_CLEAR_WAIT, poll=1.0, **kw) ->
         return resp.get("updated", 0)
     deadline = time.monotonic() + wait
     while True:
-        status = client.tasks.get(task_id=task, request_timeout=60)
+        status = client.tasks.get(task_id=task)
         if status.get("completed"):
             if status.get("error"):
                 raise RuntimeError(status["error"].get("reason", status["error"]))
