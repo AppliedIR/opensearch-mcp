@@ -585,7 +585,7 @@ def test_a_documents_own_70000_character_warning_is_cut_and_the_note_kept(os_, m
 
 # Guard row: the note is never cut, so a
 # note over REPLY_BYTES on its own comes back whole and the reply is over by the note. Its
-# detail is configuration only, never evidence (logs/i4-note-sources.log).
+# detail is configuration only, never evidence.
 def test_a_note_over_the_limit_alone_comes_back_whole_with_the_total(os_, monkeypatch):
     c, _ = os_
     gone = AuditOutcome("case_gone", detail="/" + "d" * 40_000)  # a pointer file holds any text
