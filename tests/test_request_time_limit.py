@@ -79,10 +79,10 @@ def test_a_timeout_and_a_lost_connection_say_different_things(monkeypatch, route
     text = _reply(ROUTES[route])
     if failure == "timeout":
         assert srv._client is client  # the cluster answered: the client is kept
-        assert f"ran past the {client_mod.REQUEST_TIMEOUT} s limit" in text
+        assert f"this request ran past the client's {client_mod.REQUEST_TIMEOUT} s limit" in text
         assert "may run on the cluster for a few seconds more" in text
-        assert "Narrow the query or the time range" in text
-        assert "idx_case_summary" in text  # one location to narrow by
+        assert "If it was a search, narrow the query or the time range" in text
+        assert "idx_case_summary" not in text  # the caller may be idx_case_summary
         assert "connection temporarily lost" not in text
     else:
         assert srv._client is None and srv._client_verified is False
@@ -99,6 +99,20 @@ def test_a_by_query_task_runs_under_the_owned_limit():
     assert triage_remote._ubq_to_completion(client, index="case-x-evtx", body={}) == 3
     for call in (client.update_by_query, client.tasks.get):
         assert "request_timeout" not in call.call_args.kwargs
+
+
+def test_a_timeout_outside_a_search_names_no_search(monkeypatch):
+    """idx_status reads no query or time range: its reply says what to do instead."""
+    client = MagicMock()
+    client.cluster.health.return_value = {"status": "green"}
+    client.cat.indices.side_effect = FAILURES["timeout"]()
+    monkeypatch.setattr(srv, "get_client", lambda: client)
+    text = _reply(srv.idx_status)
+    assert srv._client is client
+    assert f"this request ran past the client's {client_mod.REQUEST_TIMEOUT} s limit" in text
+    assert "If it was a search" in text
+    assert "If not, the cluster is answering slowly: tell the examiner" in text
+    assert "this search" not in text and "idx_case_summary" not in text
 
 
 PROBE_LIMIT = 10  # the health and status probes' own limit, in seconds
