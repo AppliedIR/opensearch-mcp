@@ -277,16 +277,17 @@ def enrich_remote(
 
 
 def _triage_versions() -> str:
-    """The rules' version (this package's) and windows-triage's database
-    version when the gateway answers; "unknown" for what doesn't."""
+    """The rules' version (this package's) and the windows-triage database
+    build its health reply names (it reads no counts); "unknown" for what
+    doesn't answer."""
     from opensearch_mcp import __version__
 
     triage = "unknown"
     if gateway_available():
         try:
-            stats = call_tool("get_db_stats", {}, timeout=10)
-            if isinstance(stats, dict):
-                triage = str(stats.get("db_version") or stats.get("version") or "unknown")
+            health = call_tool("get_health", {}, timeout=10)
+            if isinstance(health, dict):
+                triage = str(health.get("db_version") or "unknown")
         except Exception:
             pass
     return f"rules opensearch-mcp {__version__}; windows-triage db {triage}"

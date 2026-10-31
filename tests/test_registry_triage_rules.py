@@ -399,7 +399,7 @@ def test_empty_registry_loops_say_why(monkeypatch):
     monkeypatch.setattr(triage_remote, "gateway_available", lambda: True)
     monkeypatch.setattr(  # the database version only: no lookup
         triage_remote, "call_tool",
-        lambda name, *a, **k: {} if name == "get_db_stats" else pytest.fail("no lookup"),
+        lambda name, *a, **k: {} if name == "get_health" else pytest.fail("no lookup"),
     )  # fmt: skip
     res = triage_remote.enrich_remote(_OpenSearch(["case-c1-registry-h"]), "c1")
     for name in ("registry_svcs", "registry_activestub", "registry_netsh"):
