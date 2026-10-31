@@ -483,8 +483,8 @@ def test_a_large_clear_finishes_before_triage_goes_on(scratch):
     assert left["count"] == 0
 
 
-def test_hashes_past_a_paths_first_100_are_reported_unchecked(triage):
-    new_case, run, _, _ = triage
+def test_every_hash_of_a_path_is_checked_past_the_old_100(triage):
+    new_case, run, calls, _ = triage
     case = new_case("manyhash")
     case.csv(
         "amcache",
@@ -492,6 +492,5 @@ def test_hashes_past_a_paths_first_100_are_reported_unchecked(triage):
         [f"{S32}sethc.exe,{n:040x},1000,build {n}" for n in range(1, 103)],
     )
     result = run(case)["amcache"]
-    assert result["status"] == "failed"
-    assert result["unchecked_hash_docs"] == 2
-    assert "2 documents hold hashes past a path's first 100" in result["reason"]
+    assert result["status"] == "complete", result
+    assert len({a["hash"] for t, a in calls if a.get("hash")}) == 102

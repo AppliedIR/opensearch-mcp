@@ -49,13 +49,12 @@ def _loop_result(
     consecutive_failures: int,
     succeeded: bool,
     write_failures: int = 0,
-    unchecked_docs: int = 0,
     unwritten: dict | None = None,
     **counts,
 ) -> dict:
     """Not 'complete' when a gateway loop stopped on consecutive call failures,
-    when every call it made failed, when verdict writes failed, or when the
-    aggregation left values unread. unwritten: the failed writes by verdict."""
+    when every call it made failed, or when verdict writes failed.
+    unwritten: the failed writes by verdict."""
     reasons = []
     if consecutive_failures >= _MAX_CONSECUTIVE_FAILURES or (
         consecutive_failures and not succeeded
@@ -71,11 +70,6 @@ def _loop_result(
             + "; re-run idx_enrich_triage to write them"
         )
         counts["write_failures"] = write_failures
-    if unchecked_docs:
-        reasons.append(
-            f"{unchecked_docs} documents hold values past the first 5000 and were not checked"
-        )
-        counts["unchecked_docs"] = unchecked_docs
     if reasons:
         return {"status": "failed", "reason": "; ".join(reasons), **counts}
     return {"status": "complete", **counts}
@@ -449,15 +443,6 @@ def _unread(result: dict, pages) -> dict:
         return result
     reason = f"{result['reason']}; {why}" if result.get("reason") else why
     return {**result, "status": "failed", "reason": reason}
-
-
-def _hashes_unread(result: dict, n: int) -> dict:
-    """A result that also says how many documents' hashes weren't read."""
-    if not n:
-        return result
-    why = f"{n} documents hold hashes past a path's first 100 and were not checked"
-    reason = f"{result['reason']}; {why}" if result.get("reason") else why
-    return {**result, "status": "failed", "reason": reason, "unchecked_hash_docs": n}
 
 
 def _batch_stamp_verdicts(

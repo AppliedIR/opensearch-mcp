@@ -26,9 +26,6 @@ GW = [
     "registry_activestub",
     "registry_netsh",
 ]
-# entries whose values come from a terms aggregation (the 5,000-value cap);
-# the three service sources read every doc
-AGG = [k for k in GW if k not in ("evtx_svc", "vol_svcs", "registry_svcs")]
 
 
 def _key(spec, value):
@@ -38,8 +35,7 @@ def _key(spec, value):
 
 
 class StubOS:
-    def __init__(self, other=0, write_ok=True, fail_rule_writes=False):
-        self.other = other
+    def __init__(self, write_ok=True, fail_rule_writes=False):
         self.write_ok = write_ok
         self.fail_rule_writes = fail_rule_writes
         self.indices = MagicMock()
@@ -53,8 +49,7 @@ class StubOS:
         if aggs:
             name = next(iter(aggs))
             buckets = [{"key": _key(aggs[name], "C:\\x\\a.dll"), "doc_count": 1}]
-            agg = {"buckets": buckets, "sum_other_doc_count": self.other}
-            return {"hits": {"hits": []}, "aggregations": {name: agg}}
+            return {"hits": {"hits": []}, "aggregations": {name: {"buckets": buckets}}}
         if "event.code" in str(body):
             hit = {"_id": "e1", "_source": {"winlog.event_data": {"ServiceName": "s"}}}
             return {"hits": {"hits": [hit]}}
@@ -102,7 +97,7 @@ def test_a_lookup_whose_verdict_cannot_be_written_is_not_complete(name):
 def test_written_verdicts_stay_complete(name):
     res = _enrich(StubOS())
     assert res[name]["status"] == "complete", res[name]
-    assert "write_failures" not in res[name] and "unchecked_docs" not in res[name]
+    assert "write_failures" not in res[name]
 
 
 def test_every_persistence_rule_whose_write_fails_is_counted():
@@ -122,26 +117,17 @@ def test_idx_enrich_triage_is_incomplete_when_persistence_writes_fail():
     assert "registry_persistence" in resp["failed_artifacts"], resp
 
 
-@pytest.mark.parametrize("name", AGG)
-def test_values_past_the_aggregation_cap_are_counted_not_complete(name):
-    res = _enrich(StubOS(other=7))
-    assert res[name]["status"] != "complete", res[name]
-    assert res[name]["unchecked_docs"] == 7, res[name]
-
-
 class ChunkedStub:
     """1,200 distinct paths, stamped in chunks of 500; the chunks in `fail` can't be written."""
 
-    def __init__(self, other=0, fail=(2,)):
-        self.other = other
+    def __init__(self, fail=(2,)):
         self.fail = fail
         self.indices = MagicMock()
         self.calls = 0
 
     def search(self, index, body, **kw):
         buckets = [{"key": {"v": f"C:\\x\\f{i}.dll"}, "doc_count": 1} for i in range(1200)]
-        agg = {"buckets": buckets, "sum_other_doc_count": self.other}
-        return {"hits": {"hits": []}, "aggregations": {"p": agg}}
+        return {"hits": {"hits": []}, "aggregations": {"p": {"buckets": buckets}}}
 
     def update_by_query(self, index, body, **kw):
         self.calls += 1
@@ -162,13 +148,6 @@ def test_only_the_chunks_that_could_not_be_written_are_counted():
     assert res["status"] == "failed", res
     assert res["write_failures"] == 500, res  # the second chunk's paths, not all 1,200
     assert res["enriched"] == 700, res
-
-
-def test_write_failures_and_values_past_the_cap_are_both_reported():
-    res = _amcache(ChunkedStub(other=7, fail=(3,)))
-    assert res["status"] == "failed", res
-    assert res["write_failures"] == 200 and res["unchecked_docs"] == 7, res
-    assert "could not be written" in res["reason"] and "past the first 5000" in res["reason"]
 
 
 def test_the_values_of_every_failed_chunk_add_up():
@@ -289,7 +268,7 @@ def test_failed_writes_are_named_by_each_verdict():
             stub, "case-c1-*", "Path.keyword", verdicts, "*", unwritten
         )
     assert (updated, failed) == (0, 3) and unwritten == {"EXPECTED": 1, "SUSPICIOUS": 2}
-    res = tr._loop_result(0, True, failed, 0, unwritten)
+    res = tr._loop_result(0, True, failed, unwritten=unwritten)
     assert "(EXPECTED 1, SUSPICIOUS 2)" in res["reason"], res
 
 

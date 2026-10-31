@@ -160,7 +160,7 @@ def test_a_triage_phase_that_fails_still_ends_complete(scan):
     assert scan(lambda *a, **k: {}, enrich=enrich)["status"] == "complete"
 
 
-_UNCHECKED = "1 documents hold values past the first 5000 and were not checked"
+_UNCHECKED = "consecutive gateway call failures; windows-triage backend or gateway unavailable"
 
 
 @pytest.mark.parametrize("no_hayabusa", [False, True], ids=["hayabusa", "no hayabusa"])
