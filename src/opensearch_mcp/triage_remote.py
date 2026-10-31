@@ -22,11 +22,24 @@ logger = logging.getLogger(__name__)
 def _search_outcome(e: Exception) -> dict:
     """What a triage search that raised leaves: `skipped` (with the error's
     own text) only when the index isn't there; any other error means the
-    artifact wasn't enriched, so `failed`."""
+    artifact wasn't enriched, so `failed`; a page of only some shards also says
+    what that leaves and what to do next."""
     from opensearchpy.exceptions import NotFoundError
+
+    from opensearch_mcp.case_scope import PageIncomplete
 
     if isinstance(e, NotFoundError):
         return {"status": "skipped", "reason": str(e)}
+    if isinstance(e, PageIncomplete):
+        return {
+            "status": "failed",
+            "reason": (
+                f"a page answered for only some shards ({e}): the values past it were not "
+                "checked and have no stamp, so this artifact's verdicts are incomplete, not "
+                "clean. Tell the examiner; idx_status shows whether a case index or the "
+                "cluster is down, and if one is, a run after it recovers checks the rest"
+            ),
+        }
     return {"status": "failed", "reason": f"search failed: {e}"}
 
 

@@ -317,11 +317,17 @@ class Distinct:
                 body["track_total_hits"] = True
             try:
                 resp = self.client.search(index=self.index, body=body, **self.search_kw)
-                failed = (resp.get("_shards") or {}).get("failed") or 0
+                shards = resp.get("_shards") or {}
+                failed = shards.get("failed") or 0
                 if resp.get("timed_out") or failed:  # a page of only some shards' values
+                    first = next(
+                        (str((f.get("reason") or {}).get("reason", ""))
+                         for f in shards.get("failures") or []), "",
+                    )  # fmt: skip
                     raise PageIncomplete(
-                        "timed out" if resp.get("timed_out") else f"{failed} shard(s) failed"
-                    )
+                        "timed out" if resp.get("timed_out")
+                        else f"{failed} shard(s) failed" + (f": {first[:200]}" if first else "")
+                    )  # fmt: skip
             except Exception as e:
                 self.error = e
                 return
