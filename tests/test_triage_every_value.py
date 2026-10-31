@@ -126,10 +126,11 @@ class Clock:
 @pytest.fixture
 def gateway(monkeypatch):
     clock = Clock()
-    sent = []
+    sent, at = [], []
 
     def call_tool(name, args, timeout=None):
         sent.append(args)
+        at.append((clock.t - 1000.0, name))
         clock.t += clock.step
         return {"verdict": "SUSPICIOUS", "confidence": "medium", "reasons": ["r"]}
 
@@ -137,7 +138,7 @@ def gateway(monkeypatch):
     monkeypatch.setattr(tr, "gateway_available", lambda: True)
     monkeypatch.setattr(tr, "call_tool", call_tool)
     monkeypatch.setattr(srv.audit, "log", lambda *a, **k: None)
-    return {"clock": clock, "sent": sent}
+    return {"clock": clock, "sent": sent, "at": at}
 
 
 def _tool(cluster):
@@ -201,10 +202,15 @@ def test_a_pre_064_page_of_only_some_shards_is_refused():
         _v1(Cluster(n=1200, hashes=2, fail_page=2))
 
 
-def test_the_tool_call_stops_at_its_time_limit_and_says_what_it_left(gateway):
-    gateway["clock"].step = 0.1  # 1,000 checks a page: 100 s a page
+@pytest.mark.parametrize("step", [0.1, 0.239])  # 100 s and 239 s a 1,000-value page
+def test_the_tool_call_stops_at_its_time_limit_and_says_what_it_left(gateway, step):
+    gateway["clock"].step = step
     details = _tool(Cluster(n=ABOVE))
-    assert sum(details[k]["checked"] for k in AGG) == 3000  # three pages by 240 s
+    paged = [t for t, name in gateway["at"] if name == "check_file"]
+    assert 240 - step <= paged[-1] + step <= 240 + step + 1e-6, paged[-1]  # one check past it
+    late = [name for t, name in gateway["at"] if t >= 240]
+    assert set(late) <= {"check_service"}  # the service checks are not bounded yet
+    assert 0 < sum(details[k]["checked"] for k in AGG) < ABOVE
     for k in AGG:
         reason = details[k]["reason"]
         assert details[k]["status"] == "failed", details[k]
