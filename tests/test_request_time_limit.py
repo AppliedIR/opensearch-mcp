@@ -8,6 +8,7 @@ limit, so a cluster that accepts the connection and never answers fails every
 query tool at the health probe, not at the query limit.
 """
 
+import contextlib
 import socket
 import time
 from unittest.mock import MagicMock
@@ -18,7 +19,7 @@ from opensearchpy.exceptions import ConnectionTimeout
 
 import opensearch_mcp.client as client_mod
 import opensearch_mcp.server as srv
-from opensearch_mcp import triage_remote
+from opensearch_mcp import case_scope, triage_remote, write_context
 
 
 @pytest.fixture(autouse=True)
@@ -187,3 +188,51 @@ def test_a_silent_cluster_ends_the_persistence_probe_at_the_probe_limit(silent_c
     res = triage_remote._enrich_registry_persistence(srv.get_client(), "c1")
     assert PROBE_LIMIT - STEP <= time.monotonic() - start <= PROBE_LIMIT + STEP
     assert res["status"] == "failed", res
+
+
+DEFAULT_LIMIT = 10  # opensearch-py's own, which a read that does no work keeps
+METADATA_READS = {  # a sample of the listing, mapping and stats reads
+    "index listing": lambda c: triage_remote._index(
+        triage_remote._CaseIndices("c1", c), "registry"
+    ),
+    "index names": lambda c: case_scope._index_names(c, "case-c1-*"),
+    "mapping": lambda c: case_scope._v1_pairs(c, "case-c1-registry"),
+    "stats": lambda c: write_context.shard_headroom(c, "case-c1-registry-0"),
+}
+
+
+@pytest.mark.timeout(DEFAULT_LIMIT + STEP + 10)
+@pytest.mark.parametrize("read", METADATA_READS)
+def test_a_silent_cluster_ends_each_metadata_read_at_the_default_limit(
+    silent_cluster, monkeypatch, read
+):
+    """Only the requests that do the work take the long limit; the rest keep 10 s."""
+    scope = case_scope.CaseScope(case_id="c1", case_dir=None, c12="c1", naming_version=2)
+    monkeypatch.setattr(case_scope, "scope_of", lambda case_id="": scope)
+    start = time.monotonic()
+    with contextlib.suppress(Exception):
+        METADATA_READS[read](srv.get_client())
+    assert DEFAULT_LIMIT - STEP <= time.monotonic() - start <= DEFAULT_LIMIT + STEP
+
+
+TOOL_LIMIT = 15  # the tool call's time limit, scaled down from 240 s
+
+
+@pytest.mark.timeout(TOOL_LIMIT + STEP + 10)
+def test_a_silent_cluster_ends_persistence_at_the_tool_limit(silent_cluster, monkeypatch):
+    """The persistence rules' writes start only inside the tool call's limit: the
+    tool returns at it, and says what wasn't applied."""
+    client = srv.get_client()
+    client.indices.refresh = lambda **kw: {}
+    client.search = lambda **kw: {"hits": {"total": {"value": 1}, "hits": []}}  # the probe
+    monkeypatch.setattr(srv, "_get_os", lambda: client)
+    monkeypatch.setattr(srv, "_ENRICH_DEADLINE", TOOL_LIMIT)
+    monkeypatch.setattr(triage_remote, "gateway_available", lambda: False)
+    monkeypatch.setattr(triage_remote, "_index", lambda ix, at="": f"case-c1-{at}*")
+    monkeypatch.setattr(triage_remote, "_clear_stamps", lambda *a: {"status": "complete"})
+    start = time.monotonic()
+    res = srv.idx_enrich_triage(case_id="c1")["details"]["registry_persistence"]
+    assert time.monotonic() - start <= TOOL_LIMIT + STEP
+    assert res["status"] == "failed", res
+    assert "time limit" in res["reason"] and "Tell the examiner" in res["reason"], res
+    assert "idx_" not in res["reason"]  # what to do, no tool names or syntax
