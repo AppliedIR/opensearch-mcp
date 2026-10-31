@@ -38,8 +38,9 @@ class Cluster:
     field's read answers for only some shards. Every other search answers as a
     one-document case."""
 
-    def __init__(self, n=10, hashes=1, fail_page=0):
+    def __init__(self, n=10, hashes=1, fail_page=0, unkeyed=0):
         self.values = [f"C:\\x\\f{i:05d}.dll" for i in range(n)]
+        self.unkeyed = unkeyed  # docs matched with no keyword term (over 256 characters)
         self.hashes = [f"{j:040x}" for j in range(hashes)]
         self.fail_page = fail_page
         self.page = 0
@@ -69,7 +70,7 @@ class Cluster:
                 "failed": failed,
                 **({"failures": why} if failed else {}),
             },
-            "hits": {"hits": [], "total": {"value": len(self.values)}},
+            "hits": {"hits": [], "total": {"value": len(self.values) + self.unkeyed}},
             "aggregations": {name: agg},
         }
 
@@ -221,3 +222,18 @@ def test_the_background_run_has_no_time_limit(gateway):
     res = _background(Cluster(n=ABOVE))
     for k in AGG:
         assert res[k]["status"] == "complete" and res[k]["checked"] == ABOVE, res[k]
+
+
+def test_values_the_gateway_breaker_left_unread_are_not_too_long(gateway, monkeypatch):
+    def down(name, args, timeout=None):
+        raise ConnectionError("gateway down")
+
+    monkeypatch.setattr(tr, "call_tool", down)
+    res = _background(Cluster(n=50))["registry_run"]
+    assert res["status"] == "failed" and res["checked"] == 3, res
+    assert "too_long" not in res and "256" not in res["reason"], res
+
+
+def test_run_values_with_no_keyword_term_are_still_counted(gateway):
+    res = _background(Cluster(n=50, unkeyed=2))["registry_run"]  # the control
+    assert res["checked"] == 50 and res["too_long"] == 2, res
