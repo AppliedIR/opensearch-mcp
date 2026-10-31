@@ -13,6 +13,7 @@ import time
 
 from opensearchpy import OpenSearch
 
+from opensearch_mcp.client import REQUEST_TIMEOUT
 from opensearch_mcp.gateway import call_tool, gateway_available
 from opensearch_mcp.winsplit import _program
 
@@ -170,7 +171,9 @@ def enrich_remote(
         return results
 
     # --- Gateway-independent: registry persistence R1-R14, R16 ---
-    results["registry_persistence"] = _enrich_registry_persistence(client, case_ix, on_progress)
+    results["registry_persistence"] = _enrich_registry_persistence(
+        client, case_ix, on_progress, deadline
+    )
 
     # --- Gateway-dependent: file + service enrichment ---
     if not gateway_available():
@@ -1232,27 +1235,40 @@ _UNSTAMP_OWN = """{
 }"""
 
 
-def _enrich_registry_persistence(client, case_ix, on_progress=None):
+def _enrich_registry_persistence(client, case_ix, on_progress=None, deadline=None):
     """Flag registry persistence mechanisms via update_by_query.
 
     Implements R1-R14, R16. R15 (Active Setup) and R17 (NetSh) use
     check_file gateway calls and are handled in enrich_remote().
 
     No gateway calls — queries OpenSearch directly. Runs even when
-    gateway is unavailable.
+    gateway is unavailable. With a deadline (a time.monotonic() value), no
+    rule starts after it and none runs past it.
     """
     index = _index(case_ix, "registry")
     total_updated = 0
     rules_failed = 0
     no_data: list[str] = []
 
+    not_run = 0
+
+    def by_query(**kw):  # inside the tool call's time limit, when it has one
+        nonlocal not_run
+        if deadline is None:
+            return client.update_by_query(**kw)
+        if (left := deadline - time.monotonic()) < 1:
+            not_run += 1
+            raise TimeoutError
+        return client.update_by_query(**kw, request_timeout=min(left, REQUEST_TIMEOUT))
+
     def _seen(resp, name):  # a rule whose query matched no row had nothing to check
         if not resp.get("total", 0):
             no_data.append(name)
 
+    probe_limit = 10 if deadline is None else max(1, min(10, deadline - time.monotonic()))
     try:  # no registry index: say so, not "complete, 0"
         client.search(  # a probe: its own short limit
-            index=index, body={"size": 0}, allow_no_indices=False, request_timeout=10
+            index=index, body={"size": 0}, allow_no_indices=False, request_timeout=probe_limit
         )
     except Exception as e:
         return _search_outcome(e)
@@ -1378,7 +1394,7 @@ def _enrich_registry_persistence(client, case_ix, on_progress=None):
     # that no longer qualifies loses this rule's earlier stamp (and only this rule's).
     for rule in rules:
         try:
-            resp = client.update_by_query(
+            resp = by_query(
                 index=index,
                 body={
                     "query": rule["query"],
@@ -1418,7 +1434,7 @@ def _enrich_registry_persistence(client, case_ix, on_progress=None):
         ("Notification Packages", "Notification Packages"),
     ]:
         try:
-            resp = client.update_by_query(
+            resp = by_query(
                 index=index,
                 body={
                     "query": {
@@ -1469,7 +1485,7 @@ def _enrich_registry_persistence(client, case_ix, on_progress=None):
 
     # R4: Winlogon Shell — conditional (not explorer.exe → SUSPICIOUS)
     try:
-        resp = client.update_by_query(
+        resp = by_query(
             index=index,
             body={
                 "query": {
@@ -1511,7 +1527,7 @@ def _enrich_registry_persistence(client, case_ix, on_progress=None):
 
     # R5: Winlogon Userinit — conditional (not userinit.exe → SUSPICIOUS)
     try:
-        resp = client.update_by_query(
+        resp = by_query(
             index=index,
             body={
                 "query": {
@@ -1552,7 +1568,7 @@ def _enrich_registry_persistence(client, case_ix, on_progress=None):
 
     # R7: BootExecute — conditional (anything but Windows' own autochk entries → SUSPICIOUS)
     try:
-        resp = client.update_by_query(
+        resp = by_query(
             index=index,
             body={
                 "query": {
@@ -1604,7 +1620,7 @@ def _enrich_registry_persistence(client, case_ix, on_progress=None):
 
     # R14: Screensaver — conditional (non-.scr or outside System32 → SUSPICIOUS)
     try:
-        resp = client.update_by_query(
+        resp = by_query(
             index=index,
             body={
                 "query": {
@@ -1666,9 +1682,15 @@ def _enrich_registry_persistence(client, case_ix, on_progress=None):
             "doesn't include it (the scan doesn't read user hives, NTUSER.DAT)"
         )
     if rules_failed:
-        result.update(
-            status="failed",
-            reason=f"{rules_failed} persistence rules could not be applied",
-            rules_failed=rules_failed,
-        )
+        reason = f"{rules_failed} persistence rules could not be applied"
+        if not_run:
+            reason += (
+                f"; {not_run} of them weren't started because the tool call reached its time "
+                "limit, so the registry values they check have no persistence verdict from "
+                "this run, and a rule running at the limit may still finish on the cluster. "
+                "Tell the examiner: a later run of the triage enrichment applies them when "
+                "the cluster answers in time, as the post-ingest background enrichment (no "
+                "time limit) does, if it ran"
+            )
+        result.update(status="failed", reason=reason, rules_failed=rules_failed)
     return result
