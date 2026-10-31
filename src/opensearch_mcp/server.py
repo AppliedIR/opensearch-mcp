@@ -302,7 +302,7 @@ def _get_os():
             raise RuntimeError(str(e)) from e
     if not _client_verified:
         try:
-            _client.cluster.health()
+            _client.cluster.health(request_timeout=10)  # a probe: its own short limit
             _client_verified = True
             _install_settled, _install_at = False, None  # each verified connection installs
         except Exception as e:
@@ -2300,7 +2300,7 @@ def idx_status() -> dict:
     """Show OpenSearch index status: names, doc counts, sizes."""
     client = _get_os()
 
-    indices = _os_call(client.cat.indices, format="json")
+    indices = _os_call(client.cat.indices, format="json", request_timeout=10)
     case_indices = [
         {
             "index": idx["index"],
@@ -2314,7 +2314,7 @@ def idx_status() -> dict:
 
     case_indices.sort(key=lambda x: x["index"])
 
-    health = _os_call(client.cluster.health)
+    health = _os_call(client.cluster.health, request_timeout=10)
     cluster_status = health.get("status")
     nodes = health.get("number_of_nodes", 0)
     if cluster_status == "yellow" and nodes <= 1:
