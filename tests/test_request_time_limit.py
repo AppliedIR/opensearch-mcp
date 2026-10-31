@@ -161,3 +161,28 @@ def test_the_status_probes_keep_their_own_limit(monkeypatch):
     calls = client.cluster.health.call_args_list + client.cat.indices.call_args_list
     assert len(calls) == 3  # the verify probe, then idx_status's two reads
     assert all(c.kwargs.get("request_timeout") == PROBE_LIMIT for c in calls)
+
+
+class _Refreshed(Exception):
+    """Raised where the clear would start: the refresh before it has returned."""
+
+
+@pytest.mark.timeout(PROBE_LIMIT + STEP + 10)
+def test_a_silent_cluster_ends_the_refresh_at_the_probe_limit(silent_cluster, monkeypatch):
+    """The best-effort refresh before an enrichment run waits its own limit, no more."""
+    monkeypatch.setattr(triage_remote, "gateway_available", lambda: False)
+    monkeypatch.setattr(triage_remote, "_index", lambda ix, at="": f"case-c1-{at}*")  # names only
+    monkeypatch.setattr(triage_remote, "_clear_stamps", MagicMock(side_effect=_Refreshed))
+    start = time.monotonic()
+    with pytest.raises(_Refreshed):
+        triage_remote.enrich_remote(srv.get_client(), "c1")
+    assert PROBE_LIMIT - STEP <= time.monotonic() - start <= PROBE_LIMIT + STEP
+
+
+@pytest.mark.timeout(PROBE_LIMIT + STEP + 10)
+def test_a_silent_cluster_ends_the_persistence_probe_at_the_probe_limit(silent_cluster):
+    """Registry persistence first asks whether the case has registry data: a probe."""
+    start = time.monotonic()
+    res = triage_remote._enrich_registry_persistence(srv.get_client(), "c1")
+    assert PROBE_LIMIT - STEP <= time.monotonic() - start <= PROBE_LIMIT + STEP
+    assert res["status"] == "failed", res
