@@ -3,9 +3,13 @@
 The client's limit is one constant, and the reply that reports a timeout reads
 the same one. A search that runs past it keeps the client (the cluster
 answered) and says so in its own words; a lost connection still resets it.
-Neither text carries command syntax.
+Neither text carries command syntax. Short probes keep their own short
+limit, so a cluster that accepts the connection and never answers fails every
+query tool at the health probe, not at the query limit.
 """
 
+import socket
+import time
 from unittest.mock import MagicMock
 
 import pytest
@@ -95,3 +99,51 @@ def test_a_by_query_task_runs_under_the_owned_limit():
     assert triage_remote._ubq_to_completion(client, index="case-x-evtx", body={}) == 3
     for call in (client.update_by_query, client.tasks.get):
         assert "request_timeout" not in call.call_args.kwargs
+
+
+PROBE_LIMIT = 10  # the health and status probes' own limit, in seconds
+STEP = 2  # one step of slack past it
+QUERY_TOOLS = {
+    **ROUTES,
+    "status": srv.idx_status,
+    "shard_status": srv.idx_shard_status,
+    "case_summary": srv.idx_case_summary,
+    "enrich_intel": srv.idx_enrich_intel,
+    "enrich_triage": srv.idx_enrich_triage,
+    "list_detections": srv.idx_list_detections,
+}
+
+
+@pytest.fixture
+def silent_cluster(tmp_path, monkeypatch):
+    """The configured host accepts the connection and never answers."""
+    listener = socket.socket()
+    listener.bind(("127.0.0.1", 0))
+    listener.listen(64)  # the kernel completes each handshake; nothing reads
+    cfg = tmp_path / "opensearch.yaml"
+    cfg.write_text(f"host: http://127.0.0.1:{listener.getsockname()[1]}\nuser: u\npassword: p\n")
+    monkeypatch.setattr(srv, "get_client", lambda: client_mod.get_client(cfg))
+    yield
+    listener.close()
+
+
+@pytest.mark.timeout(PROBE_LIMIT + STEP + 10)
+@pytest.mark.parametrize("tool", QUERY_TOOLS)
+def test_a_silent_cluster_fails_each_query_tool_at_the_probe_limit(silent_cluster, tool):
+    """The health probe fails first, so no tool waits the query limit."""
+    start = time.monotonic()
+    text = _reply(QUERY_TOOLS[tool])
+    elapsed = time.monotonic() - start
+    assert PROBE_LIMIT - STEP <= elapsed <= PROBE_LIMIT + STEP  # waited the probe, no more
+    assert "OpenSearch not running or not reachable" in text
+
+
+def test_the_status_probes_keep_their_own_limit(monkeypatch):
+    client = MagicMock()
+    client.cluster.health.return_value = {"status": "green", "number_of_nodes": 1}
+    client.cat.indices.return_value = []
+    monkeypatch.setattr(srv, "get_client", lambda: client)
+    srv.idx_status()
+    calls = client.cluster.health.call_args_list + client.cat.indices.call_args_list
+    assert len(calls) == 3  # the verify probe, then idx_status's two reads
+    assert all(c.kwargs.get("request_timeout") == PROBE_LIMIT for c in calls)
