@@ -2542,7 +2542,6 @@ def idx_status(offset: int = 0) -> dict:
     }
     _name_unknown_counts(resp, [i["index"] for i in case_indices if i["docs"] is None])
     at = max(0, int(offset))
-    rows = case_indices[at:]
     return _logged_query(
         resp,
         res,
@@ -2550,7 +2549,7 @@ def idx_status(offset: int = 0) -> dict:
         params={"offset": at} if at else {},
         result_summary=f"{len(case_indices)} indices",
         offset=at,
-        pages=(lambda n: {**resp, "indices": rows[:n]}, len(rows)),
+        pages=(lambda n: {**resp, "indices": case_indices[at:][:n]}, len(case_indices[at:])),
     )
 
 
