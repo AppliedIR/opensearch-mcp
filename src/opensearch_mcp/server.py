@@ -212,28 +212,33 @@ _DETECTIONS_ADVICE = (
 )
 
 
-def _case_leads(client, cid: str, scope) -> dict:
+def _case_leads(client, cid: str, scope, names=()) -> dict:
     """Per host, the top 3 values triage judged SUSPICIOUS (the value each stamp records) and
     the top 3 Hayabusa rules high and above, fitted to a quarter of the reply: each list
     shortens before any host is left out. An artifact stamped before triage recorded the value it
     judged, or that a count could not read, is named with what to do for what it holds: never
     left out silently."""
+    from fnmatch import fnmatchcase
+
     from opensearch_mcp.case_scope import artifact_type
     from opensearch_mcp.triage_remote import _index
 
     unread: set = set()
     dark: set = set()  # the Hayabusa indices the rules count could not read
 
+    def covered(index) -> set:  # the case's indices (names) an index expression reads
+        return {n for n in names if any(fnmatchcase(n, p) for p in index.split(","))}
+
     def ask(index, query, aggs, into=unread) -> dict:
         if not index:  # no scope: never the whole cluster
             return {}
         try:
             got = client.search(index=index, body={"size": 0, "query": query, "aggs": aggs})
-        except Exception as e:  # every shard failed: the error names them
+        except Exception as e:  # the shards it names, else all it read (a timeout, a reset)
             info = getattr(e, "info", None)
             info = info.get("error", {}) if isinstance(info, dict) else {}
             failed = info.get("failed_shards", []) if isinstance(info, dict) else []
-            into.update(f.get("index") for f in failed if isinstance(f, dict))
+            into.update({f.get("index") for f in failed if isinstance(f, dict)} or covered(index))
             return {}
         into.update(f.get("index") for f in got.get("_shards", {}).get("failures", []))
         return got.get("aggregations", {})
@@ -263,8 +268,8 @@ def _case_leads(client, cid: str, scope) -> dict:
     stamped = ask(_index(cid), unvalued, {"a": {"terms": {"field": "_index", "size": 1000}}})
     old = {b["key"] for b in stamped.get("a", {}).get("buckets", [])} - unread - dark
     named = [(sorted({artifact_type(i, scope) for i in ixs if i}), advice)
-             for ixs, advice in ((unread - dark, _UNREAD_ADVICE), (dark, _DETECTIONS_ADVICE),
-                                 (old, _UNVALUED_ADVICE))]  # fmt: skip
+             for ixs, advice in ((unread - dark - covered(rules_ix), _UNREAD_ADVICE),
+                                 (dark, _DETECTIONS_ADVICE), (old, _UNVALUED_ADVICE))]  # fmt: skip
     named = [(a, advice) for a, advice in named if a]
     if not hosts and not named:
         return {}
@@ -3494,7 +3499,7 @@ def idx_case_summary(case_id: str = "", include_fields: bool = False, offset: in
         resp.setdefault("warnings", []).extend(partial)
     _add_investigation_hints(resp, artifacts, scope.c12)
     offset = max(0, int(offset))
-    if not offset and (leads := _case_leads(client, cid, scope)):
+    if not offset and (leads := _case_leads(client, cid, scope, [i["index"] for i in indices])):
         resp["leads"] = leads
     key = "fields_per_type" if include_fields else "artifacts"
     part = fields_per_type if include_fields else artifacts
