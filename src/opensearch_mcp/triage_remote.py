@@ -997,8 +997,10 @@ def _enrich_registry_run_keys(client, case_ix, on_progress=None, deadline=None):
     write_failures = 0
     checked = docs = 0
     state = {"failures": 0, "ok": False}
+    read_all = True
     for bucket in pages:
         if state["failures"] >= _MAX_CONSECUTIVE_FAILURES:
+            read_all = False  # the breaker: the values left are unread, not too long
             break
         if on_progress and not checked:
             on_progress("triage_start", artifact="registry_run")
@@ -1054,7 +1056,7 @@ def _enrich_registry_run_keys(client, case_ix, on_progress=None, deadline=None):
                 )
 
     # values with no keyword term (over 256 characters) are in the total only
-    too_long = 0 if pages.error or pages.stopped else max(0, pages.total - docs)
+    too_long = max(0, pages.total - docs) if read_all and not (pages.error or pages.stopped) else 0
     if not checked and not pages.stopped:
         if pages.error is not None:
             return _search_outcome(pages.error)
