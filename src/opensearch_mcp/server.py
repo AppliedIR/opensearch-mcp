@@ -377,9 +377,9 @@ def _os_call(fn, *args, **kwargs):
         _client = None
         _client_verified = False
         raise RuntimeError(
-            "OpenSearch connection temporarily lost — client reset. "
-            "Retry your query. If it fails again, OpenSearch is not answering at the "
-            "host set in ~/.vhir/opensearch.yaml: tell the examiner."
+            "OpenSearch connection temporarily lost — client reset. OpenSearch is not "
+            "answering at the host set in ~/.vhir/opensearch.yaml, so this tool has failed: "
+            "stop and tell the examiner."
         ) from e
     except AuthorizationException as e:
         _client = None

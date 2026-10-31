@@ -83,6 +83,7 @@ def test_a_timeout_and_a_lost_connection_say_different_things(monkeypatch, route
     else:
         assert srv._client is None and srv._client_verified is False
         assert text.startswith("OpenSearch connection temporarily lost — client reset.")
+        assert "stop and tell the examiner" in text and "Retry" not in text  # AGENTS.md
     assert "docker" not in text and "|" not in text  # no command syntax
 
 
