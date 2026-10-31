@@ -1632,9 +1632,8 @@ def _reply_bytes(resp: dict) -> int:
 _CUT_FLOOR = 100  # no string is cut shorter: a status or a name reads whole
 _WHOLE_KEYS = frozenset({"_id", "_index", "run_id", "audit_id"})  # what a fetch or page keys on
 _AGAIN = "this tool returns them from its offset parameter set to this reply's next_offset"
-_NARROW = (
-    "ask this tool for fewer, by the parameters its description gives for how much it returns"
-)
+_NARROW = ("ask this tool for fewer, by the parameters its description gives for how much "
+           "it returns")  # fmt: skip
 _OWN_KEYS = "next_offset returned page_note too_large audit_id _cut _note _as_json_text".split()
 
 
@@ -1653,10 +1652,11 @@ def _cut_strings(v, n: int, cuts: dict, at: str = ""):
 
 
 _ROOM = ", with more room for each value"
+_LOWER = ": this tool's limit parameter set lower returns fewer {}" + _ROOM
 _APART = (": narrow this tool's query parameter, or set its field parameter to another field, "
           "to tell them apart")  # fmt: skip
 _CUT_TIPS = {  # each route's next step for a value no place holds whole: its own parameters
-    "idx_search": ": this tool's limit parameter set lower returns fewer results" + _ROOM,
+    "idx_search": _LOWER.format("results"),
     "idx_aggregate": _APART,
     "idx_field_values": _APART,
     "idx_timeline": ": this tool's interval parameter set wider, or its time_from and time_to "
@@ -1667,30 +1667,21 @@ _CUT_TIPS = {  # each route's next step for a value no place holds whole: its ow
                         "fewer types" + _ROOM,
     "idx_ingest_status": ": this tool's run_id parameter set to a run_id in this reply returns "
                          "that run alone" + _ROOM,
-    "idx_list_detections": ": this tool's limit parameter set lower returns fewer findings"
-                           + _ROOM,
-    "idx_host_inventory": ": this tool's limit parameter set lower returns fewer entries of "
-                          "each list" + _ROOM,
+    "idx_list_detections": _LOWER.format("findings"),
+    "idx_host_inventory": _LOWER.format("entries of each list"),
 }  # fmt: skip
 
 
 def _cut_to(reply: dict, n: int, docs=(), tool="") -> dict:
-    """The reply with its strings over n characters cut, each named in _cut. `docs`, the
-    route's word: the keys whose values are a document's, which idx_get_event returns whole;
-    no other value is said to be held whole anywhere: for those, `tool`'s next step."""
+    """Strings over n cut, named in _cut; whole from idx_get_event under `docs`, else `tool`'s."""
     tip = _CUT_TIPS.get(tool, "")
-    cuts: dict = {}
-    tops, others = [], False  # the docs keys with a value cut; any other value cut
     own = {k: reply[k] for k in ("page_note", "too_large") if k in reply}  # the tool's: whole
-    out = {}
-    for k, v in reply.items():
-        if k not in own:
-            out[k] = _cut_strings({k: v}, n, mine := {})[k]
-            cuts.update(mine)
-            tops += [k] * bool(mine and k in docs)
-            others |= bool(mine) and k not in docs
-    if not cuts:
+    each: dict = {k: {} for k in reply if k not in own}  # each key's cut paths and lengths
+    out = {k: _cut_strings({k: reply[k]}, n, each[k])[k] for k in each}
+    if not (cuts := {p: m for c in each.values() for p, m in c.items()}):
         return reply
+    tops = [k for k, c in each.items() if c and k in docs]  # the docs keys with a value cut
+    others = any(c for k, c in each.items() if k not in docs)  # any other value cut
     note = ("Values in _cut (path: length) are cut to fit the reply, to their first characters "
             "and '...', the rest of each left out: none to filter or count by")  # fmt: skip
     doc = "idx_get_event returns a document's value whole when its field parameter names it"
@@ -1717,11 +1708,8 @@ def _scalars(v):
 def _fit_pages(
     build, most: int, offset, how="", size=_reply_bytes, narrow="", cut=_cut_to
 ) -> tuple[dict, int | None]:
-    """build(n), the reply with n of its most entries, cut to REPLY_BYTES: its longest
-    strings, its entries, its strings to _CUT_FLOOR, its lists of values, each step only
-    if the last is over, by size. Returns the reply and the entries kept (None: not cut);
-    `how` names the entries, or how(n) counts them; `narrow` says how to ask for less;
-    `cut` cuts strings, with the route's word on where a cut value is whole."""
+    """build(n), n of its most entries, cut to REPLY_BYTES by the steps below while over, by size;
+    with the entries kept (None: not cut). `how` names or counts them; `narrow`: ask for less."""
 
     def page(n: int) -> dict:
         if n == most or how is None:  # None: build(n) says itself what it cut
@@ -1781,8 +1769,7 @@ def _logged_query(
     given. Both go to the call's case (`res`, taken as it started:
     `_call_case`). A query naming another case (`queried`, the tool's case_id)
     says which case it read. Returns the response with its audit id; without
-    an entry, the response saying why, and nothing saved. Cut to REPLY_BYTES by `items` or `pages`;
-    `docs` says where a cut value is whole (_cut_to)."""
+    an entry, the response saying why, and nothing saved. Cut by `items` or `pages` (_fit_pages)."""
     import contextlib
     import hashlib
 
