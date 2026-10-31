@@ -988,7 +988,6 @@ def stamp_documents(
                         },
                     },
                 },
-                request_timeout=120,
                 conflicts="proceed",
                 requests_per_second=1000,
                 refresh=True,
