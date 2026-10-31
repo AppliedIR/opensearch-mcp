@@ -1635,6 +1635,7 @@ _AGAIN = "this tool returns them from its offset parameter set to this reply's n
 _NARROW = (
     "ask this tool for fewer, by the parameters its description gives for how much it returns"
 )
+_APART = ": narrow the query, or count by another field, to tell them apart"  # a key cut
 _OWN_KEYS = "next_offset returned page_note too_large audit_id _cut _note _as_json_text".split()
 
 
@@ -1652,17 +1653,33 @@ def _cut_strings(v, n: int, cuts: dict, at: str = ""):
     return v
 
 
-def _cut_to(reply: dict, n: int) -> dict:
-    """The reply with its strings over n characters cut, each named in _cut."""
+def _cut_to(reply: dict, n: int, docs=(), tip="") -> dict:
+    """The reply with its strings over n characters cut, each named in _cut. `docs`, the
+    route's word: the keys whose values are a document's, which idx_get_event returns whole;
+    no other value is said to be held whole anywhere. `tip`: what to do next, for those."""
     cuts: dict = {}
+    tops, others = [], False  # the docs keys with a value cut; any other value cut
     own = {k: reply[k] for k in ("page_note", "too_large") if k in reply}  # the tool's: whole
-    out = _cut_strings({k: v for k, v in reply.items() if k not in own}, n, cuts)
+    out = {}
+    for k, v in reply.items():
+        if k not in own:
+            out[k] = _cut_strings({k: v}, n, mine := {})[k]
+            cuts.update(mine)
+            tops += [k] * bool(mine and k in docs)
+            others |= bool(mine) and k not in docs
     if not cuts:
         return reply
-    return {**out, **own, "_cut": cuts, "_note": "Values in _cut (path: length) are cut to fit "
-            "the reply, to their first characters and '...', the rest of each left out: none to "
-            "filter or count by. idx_get_event returns a document's value whole when its field "
-            "parameter names it"}  # fmt: skip
+    note = ("Values in _cut (path: length) are cut to fit the reply, to their first characters "
+            "and '...', the rest of each left out: none to filter or count by")  # fmt: skip
+    doc = "idx_get_event returns a document's value whole when its field parameter names it"
+    if tops and not others:
+        note += f". {doc}"
+    elif tops:
+        note += f". Those under {', '.join(tops)}: {doc}. This reply names no place that holds "
+        note += f"the others whole{tip}"
+    else:
+        note += f", and this reply names no place that holds them whole{tip}"
+    return {**out, **own, "_cut": cuts, "_note": note}
 
 
 def _scalars(v):
@@ -1676,12 +1693,13 @@ def _scalars(v):
 
 
 def _fit_pages(
-    build, most: int, offset, how="", size=_reply_bytes, narrow=""
+    build, most: int, offset, how="", size=_reply_bytes, narrow="", cut=_cut_to
 ) -> tuple[dict, int | None]:
     """build(n), the reply with n of its most entries, cut to REPLY_BYTES: its longest
     strings, its entries, its strings to _CUT_FLOOR, its lists of values, each step only
     if the last is over, by size. Returns the reply and the entries kept (None: not cut);
-    `how` names the entries, or how(n) counts them; `narrow` says how to ask for less."""
+    `how` names the entries, or how(n) counts them; `narrow` says how to ask for less;
+    `cut` cuts strings, with the route's word on where a cut value is whole."""
 
     def page(n: int) -> dict:
         if n == most or how is None:  # None: build(n) says itself what it cut
@@ -1703,24 +1721,24 @@ def _fit_pages(
     _cut_strings(whole, 0, cuts)
     longest = max(cuts.values(), default=0)
     if longest > top:  # every entry, its longest strings cut
-        out, _ = fit_reply(lambda k: _cut_to(whole, top + k), longest - top, size)
+        out, _ = fit_reply(lambda k: cut(whole, top + k), longest - top, size)
         if size(out) <= REPLY_BYTES:
             return out, most
-    out, kept = fit_reply(lambda n: _cut_to(page(n), top), most, size)
+    out, kept = fit_reply(lambda n: cut(page(n), top), most, size)
     if size(out) <= REPLY_BYTES:
         return out, kept
-    out, _ = fit_reply(lambda k: _cut_to(page(0), _CUT_FLOOR + k), top - _CUT_FLOOR, size)
+    out, _ = fit_reply(lambda k: cut(page(0), _CUT_FLOOR + k), top - _CUT_FLOOR, size)
     if size(out) <= REPLY_BYTES:
         return out, 0
     why = f"the reply is {size(out):,} bytes, over the {REPLY_BYTES:,}"
     why += " a client is sure to show whole, so its entries are left out"
     too = {"too_large": f"{why}: {narrow or _NARROW}"}  # what it says of each listed
-    out = {**_cut_to(_scalars(page(0)), _CUT_FLOOR), **too}
+    out = {**cut(_scalars(page(0)), _CUT_FLOOR), **too}
     if size(out) <= REPLY_BYTES:
         return out, 0
     too = {"too_large": f"{why}: {_NARROW}"}  # none listed: its narrow would name none
     keep = {k: whole[k] for k in ("total", "total_docs", "audit_id") if k in whole}
-    return {**_cut_to(keep, _CUT_FLOOR), **too}, 0  # what it says of itself
+    return {**cut(keep, _CUT_FLOOR), **too}, 0  # what it says of itself
 
 
 def _logged_query(
@@ -1732,6 +1750,8 @@ def _logged_query(
     hits=None,
     pages=None,
     records=None,
+    docs=(),
+    tip="",
     **entry,
 ) -> dict:
     """Write a query's audit entry, and save its response, as returned to the
@@ -1740,7 +1760,8 @@ def _logged_query(
     given. Both go to the call's case (`res`, taken as it started:
     `_call_case`). A query naming another case (`queried`, the tool's case_id)
     says which case it read. Returns the response with its audit id; without
-    an entry, the response saying why, and nothing saved. Cut to REPLY_BYTES by `items` or `pages`."""
+    an entry, the response saying why, and nothing saved. Cut to REPLY_BYTES by `items` or `pages`;
+    `docs` and `tip` say where a cut value is whole (_cut_to)."""
     import contextlib
     import hashlib
 
@@ -1756,8 +1777,12 @@ def _logged_query(
     build, most, *how = pages or (lambda n: resp, 0, None)  # (build, most), then how, then bare
     bare = how.pop() if len(how) == 2 else None  # its page with every host list left out
 
+    def cut(r, n):
+        return _cut_to(r, n, docs, tip)
+
     def fit(say, build=build) -> tuple[dict, int | None]:  # cut with say's words, then those whole
-        out, kept = _fit_pages(build, most, offset, *how, size=lambda r: _reply_bytes(say({**r})))
+        out, kept = _fit_pages(build, most, offset, *how, size=lambda r: _reply_bytes(say({**r})),
+                               cut=cut)  # fmt: skip
         if kept == 0 and most and bare not in (None, build):  # no entry fits with the hosts
             return fit(say, bare)
         if kept == 0 and hits:  # each hit not returned, by what idx_get_event takes
@@ -1769,7 +1794,8 @@ def _logged_query(
                 tell += "_index and _id in not_returned"
                 return say({**r, said: tell, "not_returned": ids[:k]})
 
-            got, _ = _fit_pages(build, most, offset, *how, size=lambda r: _reply_bytes(told(r)))
+            got, _ = _fit_pages(build, most, offset, *how, cut=cut,
+                                size=lambda r: _reply_bytes(told(r)))  # fmt: skip
             if _reply_bytes(told(got)) <= REPLY_BYTES:  # else as it was: its note says narrow
                 return fit_reply(lambda k: told(got, k), len(ids), _reply_bytes)[0], kept
         return say({**out}), kept
@@ -2146,6 +2172,7 @@ def idx_search(
         tool="idx_search",
         queried=case_id,
         items="results",
+        docs=("results",),
         offset=offset,
         hits=result["hits"]["hits"],
         params=params,
@@ -2280,6 +2307,7 @@ def idx_aggregate(
         tool="idx_aggregate",
         queried=case_id,
         items="buckets",
+        tip=_APART,
         params={**params, **_ingest_params(result)},
         result_summary=f"{len(buckets)} buckets",
     )
@@ -2376,6 +2404,7 @@ def idx_get_event(
         result_summary=f"doc {event_id}",
         offset=offset,
         pages=pages,
+        docs=src,
     )
 
 
@@ -2553,6 +2582,7 @@ def idx_field_values(
         tool="idx_field_values",
         queried=case_id,
         items="values",
+        tip=_APART,
         params={**params, **_ingest_params(result)},
         result_summary=f"{len(values)} values",
     )

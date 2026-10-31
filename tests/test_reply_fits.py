@@ -191,7 +191,8 @@ def test_a_70000_character_value_is_cut_and_the_replys_own_fields_stay(os_, tool
     resp = call()
     assert len(_sent(resp)) <= LIMIT and "too_large" not in resp and len(resp[key]) == 1
     assert {k: resp.get(k) for k in own} == own  # status, totals: every field it had
-    assert max(resp["_cut"].values()) >= 70_000 and "its field parameter" in resp["_note"]
+    assert max(resp["_cut"].values()) >= 70_000
+    assert ("its field parameter" in resp["_note"]) == (key == "results")  # a document's only
 
 
 def test_a_first_entry_over_the_limit_with_no_long_value_returns_none_and_names_it(os_):

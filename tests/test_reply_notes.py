@@ -41,7 +41,8 @@ import opensearch_mcp.server as srv
 from opensearch_mcp import ingest_status
 from opensearch_mcp import write_context as wc
 
-WRITTEN = re.compile(r"\w=|\w\(|<\w[^>]*>|[\w.]+:[^\s,;)']")  # name=value, f(, <name>, a:b
+# name=value (spaced, or :=), f(, <name>, a:b, "name": value
+WRITTEN = re.compile(r"\w\s*:?=|\w\(|<\w[^>]*>|[\w.]+:[^\s,;)']|\"\w+\"\s*:")
 WHERE = re.compile(r"\bidx_[a-z_]+\b|this tool|this reply")
 LEFT = re.compile(r"left out|not recorded|not saved")
 
@@ -326,11 +327,74 @@ def test_a_none_fit_ingest_with_runs_listed_names_run_id_in_words(monkeypatch):
     assert one["run_id"] == "run0007" and len(one["checklist"]) == 1
 
 
-def test_control_the_check_catches_each_written_form():
-    bad = ["call again with offset=next_offset", "idx_aggregate(field='host.id')",
-           "field=<name> gets each", "run_id=<a run's run_id>", "event.code:4624"]  # fmt: skip
-    for bad in bad:
-        assert WRITTEN.findall(bad), bad
-    good = ("6 of 58 machines fit the 32,000-byte reply limit; the rest are left out: this tool "
+# --- a cut value: a place named only where the value is a document's ----------
+
+LONG = 40_016  # a bucket key as long as the ScriptBlockText one measured
+
+
+def _bucket_answer(c, own):
+    buckets = [{"key": "k" * LONG, "doc_count": 3}]
+    c.search.return_value = {"hits": {"total": {"value": 9}, "hits": []},
+                             "aggregations": {own: {"buckets": buckets}}}  # fmt: skip
+
+
+def _a_document(c):  # a search hit's value: whole from idx_get_event, by its field
+    _hits(c, 1, "v" * LONG, fields=1)
+    return srv.idx_search(query="*", index=INDEX, compact=False), "results[0].f0"
+
+
+def _a_bucket_key(c):  # an aggregation's key: no document holds it as the reply gives it
+    _bucket_answer(c, "agg")
+    return srv.idx_aggregate("host.name", index=INDEX), "buckets[0].key"
+
+
+def _a_field_value(c):  # field_values' value: the same, by its own key
+    _bucket_answer(c, "values")
+    return srv.idx_field_values("host.name", index=INDEX), "values[0].value"
+
+
+SHAPES = {"a document": _a_document, "an aggregate bucket": _a_bucket_key,
+          "a field_values value": _a_field_value}  # fmt: skip
+
+
+@pytest.mark.parametrize("shape", list(SHAPES))
+def test_a_cut_value_names_a_place_only_when_it_is_a_documents(os_, shape):  # noqa: F811
+    c, _ = os_
+    resp, path = SHAPES[shape](c)
+    note = resp["_note"]
+    assert resp["_cut"] == {path: LONG} and "(path: length)" in note, (resp["_cut"], note)
+    assert LEFT.search(note) and not WRITTEN.findall(note), note
+    if shape == "a document":
+        assert "idx_get_event" in note and "field parameter" in note, note
+        c.get.return_value = c.search.return_value["hits"]["hits"][0]
+        pages = _walk(lambda at: srv.idx_get_event(event_id="d0", index=INDEX, field="f0",
+                                                   offset=at))  # fmt: skip
+        assert "".join(p["value"] for p in pages) == "v" * LONG
+    else:  # no place: what it is, and what to do next
+        assert not re.search(r"\bidx_|field parameter|this tool", note), note
+        assert "no place" in note and "narrow the query" in note, note
+
+
+def test_a_reply_with_both_kinds_cut_names_the_place_for_a_documents_alone():
+    out = srv._cut_to({"results": [{"_id": "d0", "f0": "v" * 300}], "hint": "h" * 300}, 100,
+                      docs=("results",), tip=srv._APART)  # fmt: skip
+    note = out["_note"]
+    assert out["_cut"] == {"results[0].f0": 300, "hint": 300} and not WRITTEN.findall(note)
+    doc, rest = note.split("Those under results: ")[1].split(". This reply names no place")
+    assert "idx_get_event" in doc and "the others whole" in rest and "idx_" not in rest, note
+
+
+@pytest.mark.parametrize("bad", ["call again with offset=next_offset",
+                                 "idx_aggregate(field='host.id')", "field=<name> gets each",
+                                 "run_id=<a run's run_id>", "event.code:4624",
+                                 "this tool returns them with offset = next_offset",
+                                 'ask again with {"offset": 220}',
+                                 "set offset := next_offset"])  # fmt: skip
+def test_control_the_check_catches_each_written_form(bad):
+    assert WRITTEN.findall(bad), bad
+
+
+def test_control_a_note_in_words_passes_the_check():
+    good =("6 of 58 machines fit the 32,000-byte reply limit; the rest are left out: this tool "
             "returns them from its offset parameter set to this reply's next_offset")  # fmt: skip
     assert not WRITTEN.findall(good) and LEFT.search(good) and WHERE.search(good)
