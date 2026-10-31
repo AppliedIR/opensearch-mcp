@@ -1689,8 +1689,9 @@ def _enrich_registry_persistence(client, case_ix, on_progress=None, deadline=Non
                 "limit, so the registry values they check have no persistence verdict from "
                 "this run, and a rule running at the limit may still finish on the cluster. "
                 "Tell the examiner: a later run of the triage enrichment applies them when "
-                "the cluster answers in time, as the post-ingest background enrichment (no "
-                "time limit) does, if it ran"
+                "the cluster answers in time, as the post-ingest background enrichment does, "
+                "if it ran; that has no overall deadline, though each of its requests keeps "
+                "its own limit"
             )
         result.update(status="failed", reason=reason, rules_failed=rules_failed)
     return result
