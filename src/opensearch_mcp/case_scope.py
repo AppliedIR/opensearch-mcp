@@ -287,7 +287,7 @@ class Distinct:
     at a time with no value count: the one reader of a field's distinct values.
     Iterating yields each bucket. A search error, or a page of only some shards
     (PageIncomplete), ends it with `error` set; `deadline` (a time.monotonic()
-    value) ends it before the next page, with `stopped` set. `total`: the docs
+    value) ends it before the next value, with `stopped` set. `total`: the docs
     matched, when `track_total` asks."""
 
     def __init__(
@@ -299,11 +299,15 @@ class Distinct:
         self.track_total, self.search_kw = track_total, search_kw
         self.error, self.stopped, self.total = None, False, 0
 
+    def _past(self) -> bool:
+        if self.deadline is not None and time.monotonic() >= self.deadline:
+            self.stopped = True
+        return self.stopped
+
     def __iter__(self):
         after = None
         while True:
-            if self.deadline is not None and time.monotonic() >= self.deadline:
-                self.stopped = True
+            if self._past():
                 return
             agg: dict = {"composite": {"size": 1000, "sources": self.sources}}
             if after:
@@ -335,7 +339,10 @@ class Distinct:
                 total = (resp.get("hits") or {}).get("total") or 0
                 self.total = total.get("value", 0) if isinstance(total, dict) else total
             page = resp.get("aggregations", {}).get("p", {})
-            yield from page.get("buckets", [])
+            for bucket in page.get("buckets", []):
+                if self._past():  # each value, so a call ends one check past it at most
+                    return
+                yield bucket
             after = page.get("after_key")
             if not after or not page.get("buckets"):
                 return
