@@ -279,7 +279,7 @@ def test_a_clear_still_running_at_the_time_limit_ends_the_tool_call(gateway, mon
     details = _tool(cluster)
     assert gateway["clock"].t - 1000.0 <= 240 + 1  # one poll past it at most
     assert all(limit is not None and 0 < limit <= 240 for limit in cluster.limits)
-    assert gateway["at"] == []  # no value is checked after it
+    assert gateway["at"] == [(0.0, "get_health")]  # the versions, read first; no value checked
     assert set(details) == {"_reference_op", "_cleared"}  # nothing else starts
     reason = details["_cleared"]["reason"]
     assert details["_cleared"]["status"] == "failed"

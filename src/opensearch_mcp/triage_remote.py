@@ -145,7 +145,7 @@ def enrich_remote(
 
     # Refresh indices so aggregations see all recently ingested docs
     try:
-        client.indices.refresh(index=_index(case_ix))
+        client.indices.refresh(index=_index(case_ix), request_timeout=10)  # best effort
     except Exception:
         pass
 
@@ -154,7 +154,18 @@ def enrich_remote(
     # Stamps this version no longer writes are removed (events other than process
     # creation and 7045, and values of a service key other than ImagePath);
     # everything else is re-stamped below.
-    results["_cleared"] = _clear_stamps(client, case_ix)
+    results["_cleared"] = _clear_stamps(client, case_ix, deadline)
+    if deadline is not None and time.monotonic() >= deadline:  # nothing after it can start
+        results["_cleared"] = {
+            "status": "failed",
+            "reason": (
+                "stopped at the tool call's time limit while clearing retired stamps, before "
+                "any value was checked; the clear may still be running on the cluster. Tell "
+                "the examiner; the stamps come from the post-ingest background enrichment, "
+                "if it ran"
+            ),
+        }
+        return results
 
     # --- Gateway-independent: registry persistence R1-R14, R16 ---
     results["registry_persistence"] = _enrich_registry_persistence(client, case_ix, on_progress)
@@ -582,7 +593,7 @@ _TRIAGE_FIELDS = [
 _AMCACHE_HASH_LIMIT = 31457280  # Amcache's SHA1 covers only the first 30 MiB of a file
 
 
-def _clear_stamps(client, case_ix):
+def _clear_stamps(client, case_ix, deadline=None):
     script = {
         "source": "for (f in params.f) { ctx._source.remove(f) }",
         "lang": "painless",
@@ -615,7 +626,7 @@ def _clear_stamps(client, case_ix):
     for index, query in scopes:
         try:
             cleared += _ubq_to_completion(
-                client, index=index, body={"query": query, "script": script}
+                client, index=index, body={"query": query, "script": script}, deadline=deadline
             )
         except NotFoundError:
             continue  # no such index: no stamps in it to clear
@@ -627,27 +638,37 @@ def _clear_stamps(client, case_ix):
 _CLEAR_WAIT = 3600  # seconds a clear may take before triage gives up on it
 
 
-def _ubq_to_completion(client, index, body, wait=_CLEAR_WAIT, poll=1.0, **kw) -> int:
+def _ubq_to_completion(
+    client, index, body, wait=_CLEAR_WAIT, poll=1.0, deadline=None, **kw
+) -> int:
     """Run an update_by_query as a task and wait for it, returning its count.
 
     Called synchronously, a large one outlives the client's read timeout
     (and its response, with one header per batch, can be misread), so the
     caller would carry on, and stamp, while it still runs. Polling the task
-    gives the true count, and nothing after it starts first."""
+    gives the true count, and nothing after it starts first. A deadline (a
+    time.monotonic() value) ends the wait and each request at it as well."""
+
+    def limit() -> dict:  # each request's own limit inside the deadline
+        return (
+            {} if deadline is None else {"request_timeout": max(1.0, deadline - time.monotonic())}
+        )
+
     resp = client.update_by_query(
         index=index,
         body=body,
         conflicts="proceed",
         allow_no_indices=True,
         wait_for_completion=False,
+        **limit(),
         **kw,
     )
     task = resp.get("task")
     if not task:  # nothing matched an index: no task was started
         return resp.get("updated", 0)
-    deadline = time.monotonic() + wait
+    end = time.monotonic() + wait if deadline is None else min(time.monotonic() + wait, deadline)
     while True:
-        status = client.tasks.get(task_id=task)
+        status = client.tasks.get(task_id=task, **limit())
         if status.get("completed"):
             if status.get("error"):
                 raise RuntimeError(status["error"].get("reason", status["error"]))
@@ -655,7 +676,7 @@ def _ubq_to_completion(client, index, body, wait=_CLEAR_WAIT, poll=1.0, **kw) ->
             if response.get("failures"):
                 raise RuntimeError(f"{len(response['failures'])} documents failed")
             return response.get("updated", 0)
-        if time.monotonic() > deadline:
+        if time.monotonic() > end:
             raise TimeoutError(f"still running after {wait} s (task {task})")
         time.sleep(poll)
 
