@@ -368,10 +368,10 @@ def _os_call(fn, *args, **kwargs):
         return fn(*args, **kwargs)
     except ConnectionTimeout as e:  # the cluster answered: the client is kept
         raise RuntimeError(
-            f"OpenSearch answered, but this search ran past the {REQUEST_TIMEOUT} s limit "
-            "and was stopped; it may run on the cluster for a few seconds more. Narrow the "
-            "query or the time range and search again. idx_case_summary lists the case's "
-            "hosts and artifact types to narrow by."
+            f"OpenSearch answered, but this request ran past the client's {REQUEST_TIMEOUT} s "
+            "limit and was stopped; it may run on the cluster for a few seconds more. If it "
+            "was a search, narrow the query or the time range and search again. If not, the "
+            "cluster is answering slowly: tell the examiner."
         ) from e
     except OSConnectionError as e:
         _client = None
