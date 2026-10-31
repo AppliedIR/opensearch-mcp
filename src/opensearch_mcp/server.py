@@ -367,9 +367,11 @@ def _os_call(fn, *args, **kwargs):
     try:
         return fn(*args, **kwargs)
     except ConnectionTimeout as e:  # the cluster answered: the client is kept
+        own = kwargs.get("request_timeout")
+        limit = f"its own {own} s" if own else f"the client's {REQUEST_TIMEOUT} s"
         raise RuntimeError(
-            f"OpenSearch answered, but this request ran past the client's {REQUEST_TIMEOUT} s "
-            "limit and was stopped; it may run on the cluster for a few seconds more. If it "
+            f"OpenSearch answered, but this request ran past {limit} limit and was "
+            "stopped; it may run on the cluster for a few seconds more. If it "
             "was a search, narrow the query or the time range and search again. If not, the "
             "cluster is answering slowly: tell the examiner."
         ) from e

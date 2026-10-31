@@ -156,13 +156,15 @@ def enrich_remote(
     # everything else is re-stamped below.
     results["_cleared"] = _clear_stamps(client, case_ix, deadline)
     if deadline is not None and time.monotonic() >= deadline:  # nothing after it can start
-        results["_cleared"] = {
+        done = results["_cleared"]["status"] == "complete"  # it may finish at the limit
+        results["_stopped" if done else "_cleared"] = {
             "status": "failed",
             "reason": (
-                "stopped at the tool call's time limit while clearing retired stamps, before "
-                "any value was checked; the clear may still be running on the cluster. Tell "
-                "the examiner; the stamps come from the post-ingest background enrichment, "
-                "if it ran"
+                f"stopped at the tool call's time limit {'after' if done else 'while'} "
+                "clearing retired stamps, before any value was checked"
+                + ("" if done else "; the clear may still be running on the cluster")
+                + ". Tell the examiner; the stamps come from the post-ingest background "
+                "enrichment, if it ran"
             ),
         }
         return results
