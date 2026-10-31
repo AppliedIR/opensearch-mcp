@@ -473,6 +473,7 @@ def test_ingest_status_cuts_a_70000_character_error_and_keeps_its_state(monkeypa
     assert (s["status"], s["run_id"], s["message"]) == said
     assert len(s["checklist"]) == 1 and len(s["errors"]) == 1
     assert {70_000, len(f"runL-HOST/evtx: {long}")} <= set(resp["_cut"].values())
+    assert "run_id" not in resp["_note"], resp["_note"]  # run_id returns this run no smaller
 
 
 # --- what a cut keeps: ids whole, cuts visible, counts as they were -----------
