@@ -28,6 +28,7 @@ from opensearchpy.exceptions import ConnectionTimeout
 from opensearch_mcp import mappings as mp
 from opensearch_mcp import ops, server
 from opensearch_mcp import write_context as wc
+from opensearch_mcp.client import REQUEST_TIMEOUT
 from opensearch_mcp.paths import build_index_name, stem_type
 
 from .test_cli_templates import (  # noqa: F401 (fixtures)
@@ -163,7 +164,8 @@ class Slow(Cluster):
     def _indices_create(self, index, body=None, **kw):
         if self.made:
             raise _refused("resource_already_exists_exception", f"index [{index}] exists")
-        if kw.get("request_timeout", 10) < 30:
+        # a call that passes no limit waits the client's own
+        if kw.get("request_timeout", REQUEST_TIMEOUT) < 30:
             raise ConnectionTimeout("TIMEOUT", "Read timed out. (read timeout=10)", None)
         return super()._indices_create(index, body)
 
