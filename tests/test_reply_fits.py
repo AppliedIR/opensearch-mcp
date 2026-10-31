@@ -118,15 +118,19 @@ def _limit(monkeypatch, n):
     monkeypatch.setattr(sift_common, "REPLY_BYTES", n, raising=False)
 
 
+PAGES_MOST = 1000  # more pages than any walked reply has entries: a walk that never ends fails
+
+
 def _walk(call):
     """Every page of call(offset) from 0 by next_offset; each fits the limit."""
     pages, at = [], 0
     while at is not None:
+        assert len(pages) < PAGES_MOST, f"no last page in {PAGES_MOST}: next_offset {at}"
         page = call(at)
         assert len(_sent(page)) <= LIMIT, len(_sent(page))
         pages.append(page)
         at, last = page.get("next_offset"), at
-        assert at is None or at > last
+        assert at is None or at > last, f"next_offset {at} after offset {last}"
     return pages
 
 
