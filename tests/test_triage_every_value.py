@@ -60,9 +60,15 @@ class Cluster:
         self.page = self.page + 1 if spec.get("composite", {}).get("after") else 1
         agg = self._composite(spec) if "composite" in spec else self._terms(spec)
         failed = int(self.page == self.fail_page)
+        why = [{"index": index, "reason": {"reason": "Trying to create too many buckets"}}]
         return {
             "timed_out": False,
-            "_shards": {"total": 2, "successful": 2 - failed, "failed": failed},
+            "_shards": {
+                "total": 2,
+                "successful": 2 - failed,
+                "failed": failed,
+                **({"failures": why} if failed else {}),
+            },
             "hits": {"hits": [], "total": {"value": len(self.values)}},
             "aggregations": {name: agg},
         }
@@ -163,11 +169,17 @@ def test_every_hash_of_an_amcache_path_is_checked(gateway, route, hashes):
     assert len(asked) == 2 * hashes
 
 
+@pytest.mark.parametrize("page", [1, 2], ids=["first-page", "a-later-page"])
 @pytest.mark.parametrize("name", AGG)
-def test_a_page_of_only_some_shards_is_not_complete(gateway, name):
-    res = _background(Cluster(n=10, fail_page=1))
-    assert res[name]["status"] == "failed", res[name]
-    assert "1 shard(s) failed" in res[name]["reason"], res[name]
+def test_a_page_of_only_some_shards_is_not_complete(gateway, name, page):
+    res = _background(Cluster(n=1500, fail_page=page))[name]
+    assert res["status"] == "failed", res
+    assert res.get("checked", 0) == 1000 * (page - 1), res
+    reason = res["reason"]
+    assert "1 shard(s) failed: Trying to create too many buckets" in reason  # what failed
+    assert "the values past it were not checked and have no stamp" in reason  # the meaning
+    assert "Tell the examiner" in reason and "idx_status" in reason  # what to do, and where
+    assert "--" not in reason  # no syntax
 
 
 def _v1(cluster):
