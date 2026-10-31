@@ -1631,7 +1631,10 @@ def _reply_bytes(resp: dict) -> int:
 
 _CUT_FLOOR = 100  # no string is cut shorter: a status or a name reads whole
 _WHOLE_KEYS = frozenset({"_id", "_index", "run_id", "audit_id"})  # what a fetch or page keys on
-_BY_TYPE = "a type's hosts: idx_aggregate(field='host.id', index=its indices, limit=500)"
+_AGAIN = "this tool returns them from its offset parameter set to this reply's next_offset"
+_NARROW = (
+    "ask this tool for fewer, by the parameters its description gives for how much it returns"
+)
 _OWN_KEYS = "next_offset returned page_note too_large audit_id _cut _note _as_json_text".split()
 
 
@@ -1657,8 +1660,9 @@ def _cut_to(reply: dict, n: int) -> dict:
     if not cuts:
         return reply
     return {**out, **own, "_cut": cuts, "_note": "Values in _cut (path: length) are cut to fit "
-            "the reply, to their first characters and '...': none to filter or count by; "
-            "idx_get_event field=<name> returns one whole"}  # fmt: skip
+            "the reply, to their first characters and '...', the rest of each left out: none to "
+            "filter or count by. idx_get_event returns a document's value whole when its field "
+            "parameter names it"}  # fmt: skip
 
 
 def _scalars(v):
@@ -1677,19 +1681,19 @@ def _fit_pages(
     """build(n), the reply with n of its most entries, cut to REPLY_BYTES: its longest
     strings, its entries, its strings to _CUT_FLOOR, its lists of values, each step only
     if the last is over, by size. Returns the reply and the entries kept (None: not cut);
-    `narrow` says how to ask for less."""
-    narrow = narrow or "narrow the request"
+    `how` names the entries, or how(n) counts them; `narrow` says how to ask for less."""
 
     def page(n: int) -> dict:
         if n == most or how is None:  # None: build(n) says itself what it cut
             return build(n)
         more = {"next_offset": offset + n} if offset is not None and n else {}
         some = f"{n} of {most}" if n else "none of the"
-        cut = f"{some} {how or 'entries'} fit the {REPLY_BYTES:,}-byte reply limit"
-        again = "; call again with offset=next_offset for the rest" if more else ""
+        cut = how(n) if callable(how) else f"{some} {how or 'entries'}"
+        ways = [_AGAIN] * bool(more) + [narrow or _NARROW] * bool(narrow or not more)
+        left = f"; {'the rest are' if n else 'they are'} left out: {', or '.join(ways)}"
         own = f"; {b['page_note']}" if "page_note" in (b := build(n)) else ""  # its own, after
-        return {**b, "returned": n, **more,
-                "page_note": cut + (again or f": {narrow}") + own}  # fmt: skip
+        note = f"{cut} fit the {REPLY_BYTES:,}-byte reply limit{left}{own}"
+        return {**b, "returned": n, **more, "page_note": note}
 
     whole, cuts, top = page(most), {}, _MAX_FIELD_CHARS
     if size(whole) <= REPLY_BYTES:
@@ -1709,11 +1713,12 @@ def _fit_pages(
     if size(out) <= REPLY_BYTES:
         return out, 0
     why = f"the reply is {size(out):,} bytes, over the {REPLY_BYTES:,}"
-    too = {"too_large": f"{why} a client is sure to show whole: {narrow}"}  # its entries listed
+    why += " a client is sure to show whole, so its entries are left out"
+    too = {"too_large": f"{why}: {narrow or _NARROW}"}  # what it says of each listed
     out = {**_cut_to(_scalars(page(0)), _CUT_FLOOR), **too}
     if size(out) <= REPLY_BYTES:
         return out, 0
-    too = {"too_large": f"{why} a client is sure to show whole: narrow the request"}  # none listed
+    too = {"too_large": f"{why}: {_NARROW}"}  # none listed: its narrow would name none
     keep = {k: whole[k] for k in ("total", "total_docs", "audit_id") if k in whole}
     return {**_cut_to(keep, _CUT_FLOOR), **too}, 0  # what it says of itself
 
@@ -1760,7 +1765,8 @@ def _logged_query(
 
             def told(r, k=1):  # r with k ids and the words naming them, all counted
                 said = "page_note" if "page_note" in r else "too_large"
-                tell = f"{r.get(said, 'none')}; idx_get_event takes each hit in not_returned"
+                tell = f"{r.get(said, 'none')}; idx_get_event returns each hit left out, by its "
+                tell += "_index and _id in not_returned"
                 return say({**r, said: tell, "not_returned": ids[:k]})
 
             got, _ = _fit_pages(build, most, offset, *how, size=lambda r: _reply_bytes(told(r)))
@@ -1792,7 +1798,7 @@ def _logged_query(
         except OSError as e:
             logger.warning("query response not saved: %s", e)
             if res.audit_dir or is_case(root):  # not a case moved away
-                why = f"its response was not saved ({e})"
+                why = f"its response was not saved ({e}), so this reply is the only copy of it"
                 return fit(AuditOutcome("write_failed", detail=why).note)[0]
     extra = {"response": saved} if saved else None
     outcome = audit.record(audit_id=aid, extra=extra, case_dir=res, **entry)
@@ -2346,7 +2352,9 @@ def idx_get_event(
     else:
         if mine := [k for k in src if k in _OWN_KEYS]:  # the reply's own keys win: named here
             src = {k: v for k, v in src.items() if k not in mine}
-            doc["page_note"] = f"fields {mine} are this reply's own keys: field=<name> gets each"
+            doc["page_note"] = (f"fields {mine} share names with this reply's own keys, so they "
+                                "are left out here: this tool returns each whole when its field "
+                                "parameter names it")  # fmt: skip
         whole = {**doc, **src, "_note": "Full document — all fields included, no truncation"}
         keys, raw = list(src)[offset:], src
         if offset or _reply_bytes(whole) > REPLY_BYTES:  # long values as text: _cut names them
@@ -3250,7 +3258,9 @@ def idx_case_summary(case_id: str = "", include_fields: bool = False, offset: in
     def bare(n: int) -> dict:  # no type fits with the hosts, as sent: every host list is left out
         r = {k: v for k, v in types_page(n).items() if k not in ("hosts", "host_names")}
         a = {t: {k: v for k, v in i.items() if k != "hosts"} for t, i in r["artifacts"].items()}
-        note = f"{len(hosts)} hosts, left out to fit: idx_host_inventory; {_BY_TYPE}"
+        note = (f"{len(hosts)} hosts, left out to fit: idx_host_inventory lists the case's "
+                "machines, and idx_aggregate groups one type's indices in this reply by the "
+                f"host.id field, its limit parameter set over {len(hosts)}")  # fmt: skip
         return {**r, "artifacts": a, "hosts_note": note}
 
     how = "artifact types' fields" if include_fields else "artifact types"
@@ -4006,10 +4016,16 @@ def idx_ingest_status(case_id: str = "", offset: int = 0, run_id: str = "") -> d
             out["errors"] = s["errors"][f0 : f0 + sum(failed[offset : offset + n])]
         return out
 
-    one = "call again with run_id=<a run's run_id> for its checklist"
-    return _fit_pages(
-        rows, most, offset, "checklist rows", narrow=one if len(summaries) > 1 else ""
-    )[0]
+    total, runs = sum(len(s["checklist"]) for s in summaries), len(summaries)
+
+    def counted(n: int) -> str:  # the runs, and the rows of all of them
+        shown = sum(len(s["checklist"][offset : offset + n]) for s in summaries)
+        rows_shown = f"{shown:,}" if shown else "none"
+        return f"{runs} of {runs} runs and {rows_shown} of {total:,} checklist rows"
+
+    whole = runs > 1 and max(_reply_bytes({"ingests": [s]}) for s in summaries) <= REPLY_BYTES
+    one = "this tool returns one run whole from its run_id parameter set to a run_id in this reply"
+    return _fit_pages(rows, most, offset, counted, narrow=one if whole else "")[0]
 
 
 @server.tool()
@@ -5296,7 +5312,9 @@ def idx_host_inventory(case_id: str = "", offset: int = 0, limit: int = 50) -> d
                 **_ingest_params(ingested)},
         result_summary=f"{len(machines)} machines, {len(page)} listed",
         offset=offset,
-        pages=(inventory, limit, "entries of each list"),
+        pages=(inventory, limit, lambda n: f"{min(n, len(page)) or 'none'} of {len(machines)} "
+               f"machines{f' from offset {offset}' if offset else ''}, and up to {n} entries of "
+               "each other list"),
     )  # fmt: skip
 
 

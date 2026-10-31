@@ -1,0 +1,336 @@
+"""A cut reply's note says what was left out, what to do, and where the rest is.
+
+Each note a cut adds (the page note, the line over the limit, the hits not
+returned, the values cut, a document's fields named as the reply's own, the
+hosts left out of the case summary, the response not saved) says what it left
+out and what to do in plain words, and names one place that holds the rest: a
+tool, or this reply. It names a tool's parameter or a field of the reply in
+words, never as a written call: no name=value, no call string, no query. Each
+row checks the place it names returns the rest. Counts are in the reply's own
+unit: idx_ingest_status counts runs and their checklist rows,
+idx_host_inventory the case's machines, not the limit asked. The saved
+response is the page as sent, and no note names it as holding the rest.
+"""
+
+from __future__ import annotations
+
+import json
+import re
+import uuid
+
+import pytest
+from sift_common import host_identity as hi
+from sift_common import host_proposal as hp
+from sift_common.audit import CaseResolution
+from test_partial_shard_answers import run  # noqa: F401 (a fixture)
+from test_reply_fits import (
+    INDEX,
+    LIMIT,
+    OUTCOMES,
+    TYPES,
+    _doc,
+    _hits,
+    _HostsCluster,
+    _many_hosts,
+    _sent,
+    _walk,
+    os_,  # noqa: F401 (a fixture)
+)
+
+import opensearch_mcp.server as srv
+from opensearch_mcp import ingest_status
+from opensearch_mcp import write_context as wc
+
+WRITTEN = re.compile(r"\w=|\w\(|<\w[^>]*>|[\w.]+:[^\s,;)']")  # name=value, f(, <name>, a:b
+WHERE = re.compile(r"\bidx_[a-z_]+\b|this tool|this reply")
+LEFT = re.compile(r"left out|not recorded|not saved")
+
+
+def _said(reply):
+    return [reply[k] for k in ("page_note", "too_large", "_note", "hosts_note", "audit",
+                               "warning") if k in reply]  # fmt: skip
+
+
+def _paged(request):  # a list paged by offset: the rest, by its next_offset
+    c, _ = request.getfixturevalue("os_")
+    c.cluster.health.return_value = {"status": "green", "number_of_nodes": 1}
+    name = "case-0123abcdef01-" + "z" * 30
+    c.cat.indices.return_value = [{"index": f"{name}-{i:04d}", "docs.count": "1",
+                                   "status": "open"} for i in range(600)]  # fmt: skip
+    first = srv.idx_status()
+
+    def rest():
+        pages = _walk(lambda at: srv.idx_status(offset=at))
+        assert sum(len(p["indices"]) for p in pages) == 600
+
+    return first["page_note"], rest
+
+
+def _unpaged(request):  # a list with no offset: the tool, asked for fewer
+    c, _ = request.getfixturevalue("os_")
+    buckets = [{"key": f"{i}{'k' * 400}", "doc_count": 1} for i in range(200)]
+    c.search.return_value = {"hits": {"total": {"value": 9}, "hits": []},
+                             "aggregations": {"agg": {"buckets": buckets}}}  # fmt: skip
+    first = srv.idx_aggregate("host.name", index=INDEX, limit=500)
+
+    def rest():
+        n = first["returned"]
+        c.search.return_value["aggregations"]["agg"]["buckets"] = buckets[:n]
+        less = srv.idx_aggregate("host.name", index=INDEX, limit=n)
+        assert len(less["buckets"]) == n and "page_note" not in less
+
+    return first["page_note"], rest
+
+
+def _hit_left_out(request):  # no hit fits: each named for idx_get_event
+    c, _ = request.getfixturevalue("os_")
+    _hits(c, 1, "x" * 400, fields=100)
+    first = srv.idx_search(query="*", index=INDEX, compact=False)
+    (named,) = first["not_returned"]
+
+    def rest():
+        c.get.return_value = c.search.return_value["hits"]["hits"][0]
+        pages = _walk(lambda at: srv.idx_get_event(event_id=named["_id"], index=named["_index"],
+                                                   offset=at))  # fmt: skip
+        assert {k for p in pages for k in p if k.startswith("f")} == {f"f{i}" for i in range(100)}
+
+    return first["page_note"], rest
+
+
+def _value_cut(request):  # a value cut: whole from idx_get_event, by its field
+    c, _ = request.getfixturevalue("os_")
+    _hits(c, 1, "v" * 70_000, fields=1)
+    first = srv.idx_search(query="*", index=INDEX, compact=False)
+
+    def rest():
+        c.get.return_value = c.search.return_value["hits"]["hits"][0]
+        pages = _walk(lambda at: srv.idx_get_event(event_id="d0", index=INDEX, field="f0",
+                                                   offset=at))  # fmt: skip
+        assert "".join(p["value"] for p in pages) == "v" * 70_000
+
+    return first["_note"], rest
+
+
+def _own_keys(request):  # a document's field named as the reply's own key
+    c, _ = request.getfixturevalue("os_")
+    _doc(c, {"a": 1, "returned": "planted"})
+    first = srv.idx_get_event(event_id="d1", index=INDEX)
+
+    def rest():
+        assert (
+            srv.idx_get_event(event_id="d1", index=INDEX, field="returned")["value"] == "planted"
+        )
+
+    return first["page_note"], rest
+
+
+def _hosts_left_out(request):  # the case summary's hosts: idx_host_inventory, idx_aggregate
+    summary = request.getfixturevalue("run")
+    hosts = _many_hosts(request.getfixturevalue("monkeypatch"), 240)
+    big = _HostsCluster(hosts, TYPES)
+    first = summary(big, "idx_case_summary", case="acme")
+
+    def rest():
+        its = ",".join(first["artifacts"][TYPES[0]]["indices"])
+        out = summary(big, "idx_aggregate", case="acme", field="host.id", index=its, limit=500)
+        assert [b["key"] for b in out["buckets"]] == hosts
+
+    return first["hosts_note"], rest
+
+
+def _over_with_entries(request):  # over the limit with its entries listed: ask for less
+    out, _ = srv._fit_pages(lambda n: {"pad": list(range(9000)), "e": [1] * n}, 3, 0)
+    return out["too_large"], None
+
+
+def _over_with_none(request):  # over the limit with only its totals
+    own = {"audit_id": "aid-9", "total": 7, **{f"k{i:05d}": i for i in range(4_000)}}
+    out, _ = srv._fit_pages(lambda n: {**own, "rows": [1] * n}, 3, 0)
+    return out["too_large"], None
+
+
+def _runs(request, n=40):  # ingest runs: each whole by its run_id
+    mp = request.getfixturevalue("monkeypatch")
+    mp.setattr(ingest_status, "_STATUS_DIR", request.getfixturevalue("tmp_path") / "status")
+    mp.setattr(srv, "_get_active_case", lambda: None)
+    for r in range(32):
+        _status(r, n)
+    first = srv.idx_ingest_status(case_id="f1case")
+
+    def rest():
+        (one,) = srv.idx_ingest_status(case_id="f1case", run_id="run-007-host-08")["ingests"]
+        assert len(one["checklist"]) == n and "checklist_total" not in one
+
+    return first["page_note"], rest
+
+
+def _not_saved(request):  # the response not saved: this reply is its only copy
+    c, _ = request.getfixturevalue("os_")
+    mp, case = request.getfixturevalue("monkeypatch"), request.getfixturevalue("tmp_path") / "c"
+    case.mkdir()
+    (case / "CASE.yaml").write_text("case_id: c\n")
+    (case / "extractions").write_text("")  # a file: the response's folder is not made
+    mp.setattr(srv.audit, "resolve", lambda *a, **k: CaseResolution("case", str(case)))
+    _hits(c, 200, "x" * 400)
+    return srv.idx_search("*", index=INDEX)["warning"], None
+
+
+NOTES = {
+    "a list paged by offset": _paged,
+    "a list with no offset": _unpaged,
+    "no hit fits": _hit_left_out,
+    "a value cut": _value_cut,
+    "a document's own keys": _own_keys,
+    "hosts left out": _hosts_left_out,
+    "over the limit, entries listed": _over_with_entries,
+    "over the limit, totals only": _over_with_none,
+    "ingest runs": _runs,
+    "response not saved": _not_saved,
+}
+
+
+@pytest.mark.parametrize("path", list(NOTES))
+def test_each_note_says_what_was_left_out_and_where_with_no_written_call(request, path):
+    note, rest = NOTES[path](request)
+    assert not WRITTEN.findall(note), (WRITTEN.findall(note), note)
+    assert LEFT.search(note) and WHERE.search(note), note
+    if rest:  # the place it names holds the rest
+        rest()
+
+
+@pytest.mark.parametrize("kind", sorted(set(OUTCOMES) - {"recorded"}))
+def test_each_not_recorded_note_has_no_written_call(kind):
+    said = OUTCOMES[kind].note({})
+    note = said.get("audit") or said.get("warning", "")
+    assert LEFT.search(note) and not WRITTEN.findall(note), note
+
+
+def test_the_saved_response_is_the_page_and_no_note_names_it_as_the_rest(
+    os_,  # noqa: F811
+    monkeypatch,
+    tmp_path,
+):
+    c, _ = os_
+    case = tmp_path / "case1"
+    (case / "audit").mkdir(parents=True)
+    (case / "CASE.yaml").write_text("case_id: case1\n")
+    monkeypatch.setattr(srv.audit, "resolve", lambda *a, **k: CaseResolution("case", str(case)))
+    _hits(c, 200, "x" * 400)
+    resp = srv.idx_search("*", index=INDEX)
+    saved = json.loads((case / "extractions" / resp["audit_id"] / "response.json").read_text())
+    n = resp["returned"]
+    assert len(saved["results"]) == n < 200 and f"{n} of 200" in resp["page_note"]
+    assert not any(re.search(r"response\.json|extractions", s) for s in _said(resp))
+    assert "this tool" in resp["page_note"] and resp["next_offset"] == n
+
+
+# --- counts in the reply's own unit, on the measured shapes --------------------
+
+
+KAPE = ["amcache", "shimcache", "prefetch", "mft", "usn", "registry", "lnk", "jumplists"]
+
+
+def _status(r, n):  # one host's run of n artifacts, as the measured case's
+    arts = [{"name": f"evtx:Microsoft-Windows-Channel-{a:02d}/Operational" if a % 2
+             else f"kape:{KAPE[a % 8]}-{a:02d}",
+             "status": "complete", "indexed": 1234 * (a + 1)} for a in range(n)]  # fmt: skip
+    host = f"host-{r % 30 + 1:02d}"
+    ingest_status.write_status(case_id="f1case", pid=40000 + r, run_id=f"run-{r:03d}-{host}",
+                               status="complete",
+                               hosts=[{"hostname": host.upper(), "artifacts": arts}],
+                               totals={"indexed": 1234 * n, "hosts_total": 1}, started="t0",
+                               elapsed_seconds=600.0)  # fmt: skip
+
+
+@pytest.mark.parametrize("n", [6, 40])  # 6: the control, whole
+def test_ingest_status_counts_runs_and_rows_and_reads_a_run_whole_by_its_run_id(
+    tmp_path, monkeypatch, n
+):
+    monkeypatch.setattr(ingest_status, "_STATUS_DIR", tmp_path / "status")
+    monkeypatch.setattr(srv, "_get_active_case", lambda: None)
+    for r in range(32 if n == 40 else 2):
+        _status(r, n)
+    resp = srv.idx_ingest_status(case_id="f1case")
+    assert len(_sent(resp)) <= LIMIT
+    if n == 6:
+        assert "page_note" not in resp and len(resp["ingests"]) == 2
+        return
+    shown = sum(len(s["checklist"]) for s in resp["ingests"])
+    note = resp["page_note"]
+    assert note.startswith(f"32 of 32 runs and {shown:,} of 1,280 checklist rows fit the")
+    assert "run_id parameter" in note and "next_offset" in note
+
+
+def test_ingest_status_says_run_id_only_where_one_run_comes_back_whole(tmp_path, monkeypatch):
+    monkeypatch.setattr(ingest_status, "_STATUS_DIR", tmp_path / "status")
+    monkeypatch.setattr(srv, "_get_active_case", lambda: None)
+    for r in range(2):
+        _status(r, 400)  # one run alone is over the limit
+    resp = srv.idx_ingest_status(case_id="f1case")
+    assert "run_id" not in resp["page_note"] and "next_offset" in resp["page_note"]
+    (one,) = srv.idx_ingest_status(case_id="f1case", run_id="run-001-host-02")["ingests"]
+    assert len(one["checklist"]) < 400  # cut: not whole
+
+
+@pytest.fixture
+def machines(monkeypatch):
+    cid = f"notes-{uuid.uuid4().hex[:8]}"
+    d = wc.case_dir_for(cid)
+    (d / "CASE.yaml").write_text(f"case_id: {cid}\ncase_uuid: {uuid.uuid4().hex}\n"
+                                 "naming_version: 2\n")  # fmt: skip
+    hi.ensure_host_files(d)
+    monkeypatch.setattr(srv, "_get_active_case", lambda: cid)
+    monkeypatch.setattr(srv, "_get_os", lambda: _NoDocs())
+
+    def make(n):
+        fq = [f"host-{i + 1:02d}.example.com" for i in range(n)]
+        hp.upload_host_list(d, "".join(f + "\n" for f in fq), "ex1")
+        units = ["kape-triage", "evtx-export", "memory", "kansa", "velociraptor", "srum"]
+        for f in fq:
+            for u in units:
+                hi.get_or_mint(d, u, f, evidence=f"host.name in case-{u}-0")
+                hi.append_observations(d, [{"kind": "name", "unit": u, "raw": f, "origin":
+                                            "artifact", "evidence": f"{u}-{k}-{f}"}
+                                           for k in range(8)])  # fmt: skip
+
+    return make
+
+
+class _NoDocs:
+    def search(self, index, body, **k):
+        return {"aggregations": {"k": {"buckets": []}}}
+
+
+@pytest.mark.parametrize("n", [3, 58])  # 3: the control, whole
+def test_host_inventory_counts_the_cases_machines_not_the_limit(machines, n):
+    machines(n)
+    resp = srv.idx_host_inventory()
+    assert len(_sent(resp)) <= LIMIT and resp["machines_total"] == n
+    if n == 3:
+        assert "page_note" not in resp and len(resp["machines"]) == 3
+        return
+    shown = len(resp["machines"])
+    assert 0 < shown < 50 and resp["page_note"].startswith(f"{shown} of {n} machines")
+    assert "of 50" not in resp["page_note"]
+
+
+def test_a_none_fit_ingest_with_runs_listed_names_run_id_in_words(monkeypatch):
+    from test_reply_fits import _ingest, _ingests
+
+    done = [{"name": "evtx", "status": "complete", "indexed": 100}]
+    _ingests(monkeypatch, [_ingest(f"run{i:04d}", done) for i in range(70)])
+    resp = srv.idx_ingest_status(offset=5)  # past each run's one row: runs listed, no rows
+    note = resp["too_large"]
+    assert resp["ingests"] and not WRITTEN.findall(note) and "run_id parameter" in note, note
+    (one,) = srv.idx_ingest_status(run_id="run0007")["ingests"]
+    assert one["run_id"] == "run0007" and len(one["checklist"]) == 1
+
+
+def test_control_the_check_catches_each_written_form():
+    bad = ["call again with offset=next_offset", "idx_aggregate(field='host.id')",
+           "field=<name> gets each", "run_id=<a run's run_id>", "event.code:4624"]  # fmt: skip
+    for bad in bad:
+        assert WRITTEN.findall(bad), bad
+    good = ("6 of 58 machines fit the 32,000-byte reply limit; the rest are left out: this tool "
+            "returns them from its offset parameter set to this reply's next_offset")  # fmt: skip
+    assert not WRITTEN.findall(good) and LEFT.search(good) and WHERE.search(good)

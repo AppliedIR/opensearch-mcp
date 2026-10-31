@@ -191,7 +191,7 @@ def test_a_70000_character_value_is_cut_and_the_replys_own_fields_stay(os_, tool
     resp = call()
     assert len(_sent(resp)) <= LIMIT and "too_large" not in resp and len(resp[key]) == 1
     assert {k: resp.get(k) for k in own} == own  # status, totals: every field it had
-    assert max(resp["_cut"].values()) >= 70_000 and "field=<name>" in resp["_note"]
+    assert max(resp["_cut"].values()) >= 70_000 and "its field parameter" in resp["_note"]
 
 
 def test_a_first_entry_over_the_limit_with_no_long_value_returns_none_and_names_it(os_):
@@ -200,7 +200,7 @@ def test_a_first_entry_over_the_limit_with_no_long_value_returns_none_and_names_
     resp = srv.idx_search(query="*", index=INDEX, compact=False)
     assert resp["results"] == [] and resp["returned"] == 0 and "next_offset" not in resp
     assert resp["page_note"].startswith("none of the entries fit")
-    assert resp["page_note"].endswith("idx_get_event takes each hit in not_returned")
+    assert resp["page_note"].endswith("by its _index and _id in not_returned")
     assert resp["not_returned"] == [{"_index": INDEX, "_id": "d0"}]  # what fetches it
     assert resp["total"] == 900 and len(_sent(resp)) <= LIMIT
 
@@ -288,7 +288,7 @@ def test_a_hit_none_of_which_fits_is_named_within_the_limit_or_the_note_says_nar
         if resp.get("returned") == 0:
             note = resp.get("page_note", resp.get("too_large", ""))
             got = resp.get("not_returned")
-            assert got == [{"_index": INDEX, "_id": "d0"}] or got is None and "narrow" in note
+            assert got == [{"_index": INDEX, "_id": "d0"}] or got is None and srv._NARROW in note
             named += bool(got)
     assert named
 
@@ -298,7 +298,7 @@ def test_a_hit_whose_id_alone_is_over_the_limit_is_not_named_and_the_note_says_n
     _failed_shards(c, 0, {**_hit(0), "_id": "i" * 40_000})  # no id fits: none listed, not []
     resp = srv.idx_search(query="*", index=INDEX)
     assert "not_returned" not in resp and len(_sent(resp)) <= LIMIT
-    assert "narrow" in resp.get("page_note", resp.get("too_large", ""))
+    assert srv._NARROW in resp.get("page_note", resp.get("too_large", ""))
 
 
 def test_a_list_that_fits_only_cut_below_500_characters_keeps_every_entry():
@@ -328,7 +328,7 @@ def test_a_long_document_cuts_its_longest_values_and_field_returns_one_whole(os_
     assert len(_sent(resp)) <= LIMIT
     assert resp["_cut"] == {"f0": len(value), "f1": len(value)}
     assert resp["f0"].endswith("...") and resp["host.name"] == "RD01"  # short values whole
-    assert "field=<name>" in resp["_note"] and logged[-1]["audit_id"] == resp["audit_id"]
+    assert "its field parameter" in resp["_note"] and logged[-1]["audit_id"] == resp["audit_id"]
     pages = _walk(lambda at: srv.idx_get_event(event_id="d1", index=INDEX, field="f0", offset=at))
     assert len(pages) > 1 and "".join(p["value"] for p in pages) == value
     assert {p["length"] for p in pages} == {len(value)} and pages[0]["offset"] == 0
@@ -615,7 +615,7 @@ def test_a_note_over_the_limit_alone_comes_back_whole_with_the_total(os_, monkey
     _hits(c, 200, "x" * 400)
     resp = srv.idx_search("*", index=INDEX)
     assert set(resp) == {"total", "too_large", "warning"}  # no id fits: no empty list, it says
-    assert resp["warning"] == _note(gone) and "narrow" in resp["too_large"]
+    assert resp["warning"] == _note(gone) and srv._NARROW in resp["too_large"]
     assert LIMIT < len(_sent(resp)) < len(_note(gone)) + 1_000  # over by the note alone
 
 
@@ -811,7 +811,7 @@ def test_ingest_status_with_many_runs_keeps_each_run_and_names_run_id(monkeypatc
     assert len(_sent(resp)) <= LIMIT
     runs = [(s["run_id"], s["status"]) for s in resp["ingests"]]
     assert runs == [(f"run{i:02d}", "complete") for i in range(n)]  # each run's state
-    assert "run_id=<a run's run_id>" in resp.get("page_note", "") + resp.get("too_large", "")
+    assert "its run_id parameter" in resp.get("page_note", "") + resp.get("too_large", "")
     (one,) = srv.idx_ingest_status(run_id="run07")["ingests"]
     assert one["run_id"] == "run07" and [r["host"] for r in one["checklist"]] == ["run07-HOST"]
 
@@ -966,7 +966,7 @@ def test_one_run_that_fills_the_reply_is_not_told_run_id(monkeypatch):
             for i in range(400)]  # fmt: skip
     _ingests(monkeypatch, [_ingest("runOne", rows)])
     resp = srv.idx_ingest_status()
-    assert "run_id=" not in resp.get("page_note", "") + resp.get("too_large", "")
+    assert "run_id" not in resp.get("page_note", "") + resp.get("too_large", "")
 
 
 def test_each_tool_names_its_entries_and_the_default_narrow(run, monkeypatch, os_):  # noqa: F811
@@ -981,16 +981,20 @@ def test_each_tool_names_its_entries_and_the_default_narrow(run, monkeypatch, os
     first = run(_HostsCluster(hosts, TYPES), "idx_case_summary", case="acme")
     assert first["page_note"].startswith(f"{first['returned']} of 12 artifact types fit the")
     out, kept = srv._fit_pages(lambda n: {"pad": list(range(9000)), "e": [1] * n}, 3, 0)
-    assert kept == 0 and out["too_large"].endswith(": narrow the request")
+    assert kept == 0 and out["too_large"].endswith(f": {srv._NARROW}")
     out, kept = srv._fit_pages(lambda n: {"e": ["y" * 400] * n}, 200, None)  # no next_offset
-    assert 0 < kept < 200 and out["page_note"].endswith(" reply limit: narrow the request")
+    assert 0 < kept < 200 and out["page_note"].endswith(
+        f" reply limit; the rest are left out: {srv._NARROW}"
+    )
 
 
 @pytest.mark.parametrize("big", [{"pad": list(range(9000))}, {f"k{i}": i for i in range(5000)}])
 def test_the_too_line_of_a_tool_without_narrow_is_the_same_at_both_last_steps(big):
     out, kept = srv._fit_pages(lambda n: {**big, "e": [1] * n}, 3, 0)  # its values; its totals
-    line = r"the reply is [\d,]+ bytes, over the 32,000 a client is sure to show whole: "
-    assert kept == 0 and re.fullmatch(line + "narrow the request", out["too_large"])
+    line = r"the reply is [\d,]+ bytes, over the 32,000 a client is sure to show whole, so "
+    assert kept == 0 and re.fullmatch(
+        line + "its entries are left out: " + srv._NARROW, out["too_large"]
+    )
     assert ("returned" in out) == ("pad" in big)  # the scalars step says it; the last, its totals
 
 
@@ -1037,8 +1041,8 @@ def test_the_call_the_hosts_note_names_lists_a_types_hosts(run, monkeypatch):  #
 
     big = Asked(hosts, TYPES)
     note = run(big, "idx_case_summary", case="acme")["hosts_note"]
-    call = "idx_aggregate(field='host.id', index=its indices, limit=500)"
-    assert call in note
+    words = "idx_aggregate groups one type's indices in this reply by the host.id field"
+    assert words in note and "its limit parameter set over 240" in note
     its = ",".join(
         run(big, "idx_case_summary", case="acme", offset=3)["artifacts"]["type03"]["indices"]
     )
@@ -1068,7 +1072,9 @@ def test_a_documents_next_offset_0_as_its_last_field_does_not_restart_the_walk(o
     assert keys == [f"f{i:03d}" for i in range(600)]
     assert all(p.get("returned", 0) == len([k for k in p if k in keys]) for p in pages[:-1])
     assert "returned" not in pages[-1]  # the last page is whole from its offset, as in core
-    named = "fields ['returned', 'page_note', 'next_offset'] are this reply's own keys"
+    named = (
+        "fields ['returned', 'page_note', 'next_offset'] share names with this reply's own keys"
+    )
     assert all(named in p["page_note"] and "planted" not in p["page_note"] for p in pages)
     assert srv.idx_get_event(event_id="d1", index=INDEX, field="next_offset")["value"] == "0"
 
@@ -1094,7 +1100,7 @@ def test_ingest_status_names_run_id_only_with_a_run_listed(monkeypatch, n):
     said = resp.get("page_note", "") + resp.get("too_large", "")
     assert len(_sent(resp)) <= LIMIT
     assert ("run_id=" in said) == bool(resp.get("ingests")), said[-200:]
-    assert "ingests" not in resp and said.endswith(": narrow the request")
+    assert "ingests" not in resp and said.endswith(srv._NARROW)
 
 
 def test_a_key_that_only_starts_with_a_reply_key_is_the_documents_own(os_):
@@ -1108,10 +1114,10 @@ def test_a_paged_documents_own_key_is_named_after_the_pagers_note(os_):
     c, _ = os_
     _doc(c, {**{f"f{i:03d}": "x" * 60 for i in range(600)}, "returned": "planted"})
     page = srv.idx_get_event(event_id="d1", index=INDEX)
-    own = "fields ['returned'] are this reply's own keys: field=<name> gets each"
+    own = "this tool returns each whole when its field parameter names it"
     note = page["page_note"]
     assert note.startswith(f"{page['returned']} of ") and "fit the" in note
-    assert note.endswith(own)  # the pager's note first, then the document's
+    assert note.endswith(own) and "; fields ['returned'] share names" in note  # pager's first
 
 
 @pytest.mark.parametrize(
@@ -1189,9 +1195,7 @@ def test_runs_listed_with_no_checklist_rows_to_page_name_run_id(monkeypatch, n, 
                            for i in range(n)])  # fmt: skip
     resp = srv.idx_ingest_status(offset=5 if how == "past-the-end" else 0)
     assert len(_sent(resp)) <= LIMIT and resp["ingests"]  # runs listed: run_id= names one
-    assert resp["too_large"].endswith(
-        ": call again with run_id=<a run's run_id> for its checklist"
-    )
+    assert resp["too_large"].endswith("from its run_id parameter set to a run_id in this reply")
 
 
 def _edge(run, monkeypatch, at=0):  # noqa: F811
@@ -1287,7 +1291,7 @@ def test_a_case_summary_whose_types_fit_with_no_hosts_either_is_cut_once_without
     seen = _ladders(monkeypatch)
     out = run(_HostsCluster(_many_hosts(monkeypatch, 2), TYPES), "idx_case_summary", case="acme")
     assert len(seen) == 2 and "hosts_note" in out and not out["artifacts"]  # the ladder says so
-    assert out["too_large"].endswith("narrow the request") and len(_sent(out)) <= LIMIT
+    assert out["too_large"].endswith(srv._NARROW) and len(_sent(out)) <= LIMIT
 
 
 def test_run_id_keeps_only_a_run_of_the_active_case(monkeypatch):

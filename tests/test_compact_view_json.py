@@ -153,7 +153,7 @@ def test_that_hit_at_the_default_limit_is_named_in_not_returned(search):
         search({"a": {"b": "x" * 600}, "a.b": "y" * 600, "c": [["z" * 600] * 2] * 101})
     resp = srv.idx_search(query="*", index=INDEX, compact=True)
     assert resp["results"] == [] and resp["not_returned"] == [{"_index": INDEX, "_id": "d1"}]
-    assert "narrow the request" in resp["page_note"]
+    assert srv._NARROW in resp["page_note"]
     assert srv._reply_bytes(resp) <= srv.REPLY_BYTES
 
 
