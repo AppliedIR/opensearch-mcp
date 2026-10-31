@@ -243,3 +243,67 @@ def test_values_the_gateway_breaker_left_unread_are_not_too_long(gateway, monkey
 def test_run_values_with_no_keyword_term_are_still_counted(gateway):
     res = _background(Cluster(n=50, unkeyed=2))["registry_run"]  # the control
     assert res["checked"] == 50 and res["too_long"] == 2, res
+
+
+class SlowClear(Cluster):
+    """Each by-query task runs `clear_for` seconds on the clock; each poll answers."""
+
+    def __init__(self, clock, clear_for, **kw):
+        super().__init__(**kw)
+        self.clock, self.clear_for, self.started = clock, clear_for, 0.0
+        self.limits = []  # each task request's own limit
+        self.tasks = MagicMock()
+        self.tasks.get.side_effect = self._task
+
+    def update_by_query(self, index, body, **kw):
+        if kw.get("wait_for_completion") is not False:
+            return super().update_by_query(index, body, **kw)
+        self.limits.append(kw.get("request_timeout"))
+        self.started = self.clock.t
+        return {"task": "n:1"}
+
+    def _task(self, task_id, **kw):
+        self.limits.append(kw.get("request_timeout"))
+        done = self.clock.t - self.started >= self.clear_for
+        return {"completed": done, "response": {"updated": 2}}
+
+
+def _slow_clear(gateway, monkeypatch, clear_for):
+    clock = gateway["clock"]
+    monkeypatch.setattr(time, "sleep", lambda s: setattr(clock, "t", clock.t + s))
+    return SlowClear(clock, clear_for, n=10)
+
+
+def test_a_clear_still_running_at_the_time_limit_ends_the_tool_call(gateway, monkeypatch):
+    cluster = _slow_clear(gateway, monkeypatch, clear_for=3600)
+    details = _tool(cluster)
+    assert gateway["clock"].t - 1000.0 <= 240 + 1  # one poll past it at most
+    assert all(limit is not None and 0 < limit <= 240 for limit in cluster.limits)
+    assert gateway["at"] == []  # no value is checked after it
+    assert set(details) == {"_reference_op", "_cleared"}  # nothing else starts
+    reason = details["_cleared"]["reason"]
+    assert details["_cleared"]["status"] == "failed"
+    assert "stopped at the tool call's time limit while clearing retired stamps" in reason
+    assert "the clear may still be running on the cluster" in reason
+    assert "Tell the examiner" in reason and "post-ingest background enrichment" in reason
+    assert "idx_" not in reason and "--" not in reason  # no location, no syntax
+
+
+def test_a_clear_inside_the_time_limit_goes_on_to_the_checks(gateway, monkeypatch):
+    cluster = _slow_clear(gateway, monkeypatch, clear_for=5)
+    details = _tool(cluster)
+    assert details["_cleared"] == {"status": "complete", "cleared": 4}
+    assert all(details[k]["checked"] == 10 for k in AGG)
+
+
+def test_the_background_clear_keeps_its_own_wait(gateway, monkeypatch):
+    cluster = _slow_clear(gateway, monkeypatch, clear_for=600)
+    res = _background(cluster)
+    assert res["_cleared"] == {"status": "complete", "cleared": 4}
+    assert set(cluster.limits) == {None}  # the client's own limit
+
+
+def test_the_refresh_before_the_checks_keeps_its_short_limit(gateway):
+    cluster = Cluster(n=1)
+    _tool(cluster)
+    assert cluster.indices.refresh.call_args.kwargs.get("request_timeout") == 10
