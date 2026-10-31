@@ -21,7 +21,7 @@ from opensearchpy.exceptions import ConnectionError as OSConnectionError
 from sift_common import close_tool_arguments, show_tool_replies, visible_surrogates
 from sift_common.audit import AuditWriter
 
-from opensearch_mcp.client import get_client
+from opensearch_mcp.client import REQUEST_TIMEOUT, get_client
 from opensearch_mcp.ingest_counts import NOTE as _COUNTS_NOTE
 from opensearch_mcp.ingest_counts import describe as _describe_counts
 from opensearch_mcp.ingest_status import _LIVE, left_out
@@ -366,13 +366,20 @@ def _os_call(fn, *args, **kwargs):
     global _client, _client_verified
     try:
         return fn(*args, **kwargs)
-    except (OSConnectionError, ConnectionTimeout) as e:
+    except ConnectionTimeout as e:  # the cluster answered: the client is kept
+        raise RuntimeError(
+            f"OpenSearch answered, but this search ran past the {REQUEST_TIMEOUT} s limit "
+            "and was stopped; it may run on the cluster for a few seconds more. Narrow the "
+            "query or the time range and search again. idx_case_summary lists the case's "
+            "hosts and artifact types to narrow by."
+        ) from e
+    except OSConnectionError as e:
         _client = None
         _client_verified = False
         raise RuntimeError(
             "OpenSearch connection temporarily lost — client reset. "
-            "Retry your query. If it persists: "
-            "docker ps | grep vhir-opensearch"
+            "Retry your query. If it fails again, OpenSearch is not answering at the "
+            "host set in ~/.vhir/opensearch.yaml: tell the examiner."
         ) from e
     except AuthorizationException as e:
         _client = None

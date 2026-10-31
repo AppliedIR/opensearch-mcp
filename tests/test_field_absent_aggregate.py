@@ -223,6 +223,6 @@ def test_a_pattern_matching_no_index_is_left_to_the_search(run, tool):
 
 
 @pytest.mark.parametrize("tool", TOOLS)
-def test_a_mapping_call_that_fails_raises_as_before(run, tool):
-    with pytest.raises(RuntimeError, match="connection temporarily lost"):
+def test_a_mapping_call_that_times_out_raises_the_timeout(run, tool):
+    with pytest.raises(RuntimeError, match="this search ran past the 120 s limit"):
         run(Cluster(fail=ConnectionTimeout("TIMEOUT", "timed out", None)), tool, "host.name")

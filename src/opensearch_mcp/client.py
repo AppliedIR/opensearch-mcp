@@ -15,6 +15,10 @@ from opensearch_mcp.paths import vhir_dir
 # every process that talks to OpenSearch, since they all get their client here.
 http.client._MAXHEADERS = max(http.client._MAXHEADERS, 100_000)
 
+# Seconds any one request may run before the client gives up on it: the only
+# owner, read by the timeout reply too. Below the gateway's 300 s tool limit.
+REQUEST_TIMEOUT = 120
+
 
 def get_client(config_path: Path | None = None) -> OpenSearch:
     """Create OpenSearch client from ~/.vhir/opensearch.yaml."""
@@ -40,4 +44,5 @@ def get_client(config_path: Path | None = None) -> OpenSearch:
         verify_certs=config.get("verify_certs", False),
         ssl_assert_hostname=False,
         ssl_show_warn=False,
+        timeout=REQUEST_TIMEOUT,
     )
