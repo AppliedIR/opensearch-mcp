@@ -229,6 +229,8 @@ def test_a_silent_cluster_ends_persistence_at_the_tool_limit(silent_cluster, mon
     assert res["status"] == "failed", res
     assert "time limit" in res["reason"] and "Tell the examiner" in res["reason"], res
     assert "idx_" not in res["reason"]  # what to do, no tool names or syntax
+    # the background run has no overall deadline, but each request keeps its own limit
+    assert "no overall deadline" in res["reason"] and "no time limit" not in res["reason"]
 
 
 WORK = {  # the requests that do the work, by the client call that sends each
