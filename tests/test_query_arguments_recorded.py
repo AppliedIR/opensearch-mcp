@@ -229,7 +229,12 @@ def test_with_an_audit_dir_set_both_answers_record_the_same(cases, monkeypatch, 
     ids=["another-case-named", "the-active-case-named"],
 )
 @pytest.mark.parametrize("tool", ["idx_count", "idx_search"])
-def test_a_case_switch_mid_call_never_splits_the_entry(cases, monkeypatch, tool, named, want):
+def test_a_case_switch_mid_call_leaves_the_entry_in_the_case_it_began_in(
+    cases, monkeypatch, tool, named, want
+):
+    """Alpha is active as the call begins and bravo once it has taken its case: the
+    entry is alpha's, with alpha's case_id, and queried_case names the case the
+    query named when it is another, exactly as a matched query's entry."""
     root, activate = cases
     matched, unmatched = _matched_and_not(root, activate, monkeypatch, tool, named, switch="bravo")
     assert matched == [want]
