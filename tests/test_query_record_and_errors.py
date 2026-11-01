@@ -27,9 +27,9 @@ UUID = {"alpha": "a1a10000-0001-4000-8000-000000000000",
 BRAVO = "case-b2b200000002-evtx-0"
 OK = {"total": 2, "successful": 2, "skipped": 0, "failed": 0}
 NOT_RECORDED = (
-    "not recorded: no case was active for this call, which isn't a failure, but this "
-    "reply can never be cited; ask the examiner to activate a case, then run the call "
-    "again."
+    "not recorded: no case was active, not a failure, but this reply can never be "
+    "cited; ask the examiner to activate a case, then run the call again if it "
+    "changed nothing."
 )
 TOOLS = {t: {k: v for k, v in kw.items() if k != "index"} for t, kw in tools().items()}
 

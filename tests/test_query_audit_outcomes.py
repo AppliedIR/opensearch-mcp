@@ -21,9 +21,9 @@ from opensearch_mcp import ops
 from opensearch_mcp import server as srv
 
 NO_CASE = (
-    "not recorded: no case was active for this call, which isn't a failure, but this "
-    "reply can never be cited; ask the examiner to activate a case, then run the call "
-    "again."
+    "not recorded: no case was active, not a failure, but this reply can never be "
+    "cited; ask the examiner to activate a case, then run the call again if it "
+    "changed nothing."
 )
 RESULT = {"total": 3, "hits": [{"_id": "a"}], "shards": {"failed": 0}}
 ENTRY = {"tool": "idx_search", "params": {"query": "x"}, "result_summary": {"total": 3}}
@@ -31,10 +31,10 @@ ENTRY = {"tool": "idx_search", "params": {"query": "x"}, "result_summary": {"tot
 
 def _gone(path) -> str:
     return (
-        f"not recorded: {path} is no longer a case (no CASE.yaml). The call itself ran, so "
-        "this reply is its only copy and has no audit_id. Stop and tell the examiner, as "
-        '"When a tool or the harness fails" in your instructions says; calling it again '
-        "repeats the call and isn't recorded either."
+        f"not recorded: {path} is no longer a case (no CASE.yaml). The call itself ran, but "
+        "this reply is the only record that it did, and it has no audit_id. Stop and tell "
+        'the examiner, as "When a tool or the harness fails" in your instructions says; '
+        "calling it again repeats the call and isn't recorded either."
     )
 
 
