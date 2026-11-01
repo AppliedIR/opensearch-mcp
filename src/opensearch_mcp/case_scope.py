@@ -22,6 +22,7 @@ from pathlib import Path
 
 import yaml
 
+from opensearch_mcp.client import REQUEST_TIMEOUT
 from opensearch_mcp.paths import sanitize_index_component
 
 
@@ -287,8 +288,9 @@ class Distinct:
     at a time with no value count: the one reader of a field's distinct values.
     Iterating yields each bucket. A search error, or a page of only some shards
     (PageIncomplete), ends it with `error` set; `deadline` (a time.monotonic()
-    value) ends it before the next value, with `stopped` set. `total`: the docs
-    matched, when `track_total` asks."""
+    value) ends it before the next value, with `stopped` set, and bounds each
+    page's request to what is left of it. `total`: the docs matched, when
+    `track_total` asks."""
 
     def __init__(
         self, client, index, sources, query=None, sub=None, deadline=None, track_total=False,
@@ -319,8 +321,12 @@ class Distinct:
                 body["query"] = self.query
             if self.track_total:
                 body["track_total_hits"] = True
+            kw = self.search_kw
+            if self.deadline is not None:  # a page waits only for what's left of the deadline
+                left = self.deadline - time.monotonic()
+                kw = {**kw, "request_timeout": max(1.0, min(REQUEST_TIMEOUT, left))}
             try:
-                resp = self.client.search(index=self.index, body=body, **self.search_kw)
+                resp = self.client.search(index=self.index, body=body, **kw)
                 shards = resp.get("_shards") or {}
                 failed = shards.get("failed") or 0
                 if resp.get("timed_out") or failed:  # a page of only some shards' values
@@ -333,7 +339,8 @@ class Distinct:
                         else f"{failed} shard(s) failed" + (f": {first[:200]}" if first else "")
                     )  # fmt: skip
             except Exception as e:
-                self.error = e
+                if not self._past():  # one that ran out at the deadline is a stop, not an error
+                    self.error = e
                 return
             if after is None and self.track_total:
                 total = (resp.get("hits") or {}).get("total") or 0

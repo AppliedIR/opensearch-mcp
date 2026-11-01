@@ -51,6 +51,32 @@ class _WriteFailed(Exception):
     """A verdict write failed after a successful triage lookup."""
 
 
+class _TimeLimit(TimeoutError):
+    """A stamp write the tool call's time limit kept from starting, or cut off."""
+
+
+_NOT_STARTED = "not started: under a second was left of the tool call's time limit"
+_CUT_OFF = "still running at the tool call's time limit; the cluster may still finish it"
+
+
+def _write_limit(by) -> dict:
+    """The request limit for a stamp write that must start and finish by `by`
+    (a time.monotonic() value); none, and the client's own."""
+    if by is None:
+        return {}
+    left = by - time.monotonic()
+    if left < 1:
+        raise _TimeLimit(_NOT_STARTED)
+    return {"request_timeout": min(REQUEST_TIMEOUT, left)}
+
+
+def _cut(by, e: Exception) -> str | None:
+    """Why a failed stamp write failed, when it was the time limit."""
+    if isinstance(e, _TimeLimit):
+        return str(e)
+    return _CUT_OFF if by is not None and time.monotonic() >= by - 1 else None
+
+
 def _ubq(client, **kw):
     try:
         return client.update_by_query(**kw)
@@ -64,11 +90,12 @@ def _loop_result(
     succeeded: bool,
     write_failures: int = 0,
     unwritten: dict | None = None,
+    cut: list | None = None,
     **counts,
 ) -> dict:
     """Not 'complete' when a gateway loop stopped on consecutive call failures,
     when every call it made failed, or when verdict writes failed.
-    unwritten: the failed writes by verdict."""
+    unwritten: the failed writes by verdict; cut: those the time limit stopped, named."""
     reasons = []
     if consecutive_failures >= _MAX_CONSECUTIVE_FAILURES or (
         consecutive_failures and not succeeded
@@ -84,6 +111,13 @@ def _loop_result(
             + "; re-run idx_enrich_triage to write them"
         )
         counts["write_failures"] = write_failures
+    if cut:
+        reasons.append(
+            f"{len(cut)} of those writes were stopped by the tool call's time limit and count "
+            "as unwritten: " + "; ".join(cut) + ". Tell the examiner; a re-run writes the same "
+            "verdicts, and at the same cluster pace stops at the same point"
+        )
+        counts["unwritten_at_time_limit"] = cut
     if reasons:
         return {"status": "failed", "reason": "; ".join(reasons), **counts}
     return {"status": "complete", **counts}
@@ -112,6 +146,7 @@ def enrich_remote(
     on_progress=None,
     audit=None,
     deadline: float | None = None,
+    write_deadline: float | None = None,
 ) -> dict:
     """Run batch triage enrichment against indexed data.
 
@@ -121,6 +156,8 @@ def enrich_remote(
 
     deadline (a time.monotonic() value): the paged value reads stop before a
     page that would start after it; none, and they read every page.
+    write_deadline (the same): each stamp write starts and ends before it, and
+    one it stops is counted unwritten and named; none, and they wait their own.
 
     Returns dict with counts per artifact type.
     """
@@ -216,43 +253,43 @@ def enrich_remote(
             hash_field="SHA1.keyword" if name == "amcache" else None,
             command_line=(name == "tasks"),
             deadline=deadline,
+            write_deadline=write_deadline,
         )
 
-    # Service enrichment (check_service): name plus executable, each doc's own pair
-    results["evtx_svc"] = _enrich_services(
-        client,
-        _index(case_ix, "evtx"),
-        {"term": {"event.code": 7045}},
-        _svc_from_7045,
-        "evtx_svc",
-        on_progress,
-    )
-    results["vol_svcs"] = _enrich_services(
-        client,
-        _index(case_ix, "vol-svcscan"),
-        {"match_all": {}},
-        _svc_from_svcscan,
-        "vol_svcs",
-        on_progress,
-    )
-    results["registry_svcs"] = _enrich_services(
-        client,
-        _index(case_ix, "registry"),
-        {
-            "bool": {
-                "must": [
-                    {"wildcard": {"KeyPath.keyword": "*\\\\Services\\\\*"}},
-                    {"term": {"ValueName.keyword": "ImagePath"}},
-                ]
+    # Service enrichment (check_service): name plus executable, each doc's own pair.
+    # They read with no time limit of their own, so none starts after the reads stop.
+    for name, index, query, extract in [
+        ("evtx_svc", _index(case_ix, "evtx"), {"term": {"event.code": 7045}}, _svc_from_7045),
+        ("vol_svcs", _index(case_ix, "vol-svcscan"), {"match_all": {}}, _svc_from_svcscan),
+        (
+            "registry_svcs",
+            _index(case_ix, "registry"),
+            {
+                "bool": {
+                    "must": [
+                        {"wildcard": {"KeyPath.keyword": "*\\\\Services\\\\*"}},
+                        {"term": {"ValueName.keyword": "ImagePath"}},
+                    ]
+                }
+            },
+            _svc_from_registry,
+        ),
+    ]:
+        if deadline is not None and time.monotonic() >= deadline:
+            results[name] = {
+                "status": "failed",
+                "reason": (
+                    "not started: the tool call's time limit had passed. Tell the examiner; "
+                    "the stamps come from the post-ingest background enrichment, if it ran"
+                ),
             }
-        },
-        _svc_from_registry,
-        "registry_svcs",
-        on_progress,
-    )
+            continue
+        results[name] = _enrich_services(client, index, query, extract, name, on_progress)
 
     # Registry Run keys (check_file on ValueData)
-    results["registry_run"] = _enrich_registry_run_keys(client, case_ix, on_progress, deadline)
+    results["registry_run"] = _enrich_registry_run_keys(
+        client, case_ix, on_progress, deadline, write_deadline
+    )
 
     # R15: Active Setup StubPath (check_file)
     results["registry_activestub"] = _enrich_registry_check_file(
@@ -270,6 +307,7 @@ def enrich_remote(
         artifact_name="registry_activestub",
         on_progress=on_progress,
         deadline=deadline,
+        write_deadline=write_deadline,
     )
 
     # R17: NetSh Helper DLLs (check_file)
@@ -290,6 +328,7 @@ def enrich_remote(
         on_progress=on_progress,
         dll_filter=True,
         deadline=deadline,
+        write_deadline=write_deadline,
     )
 
     for name in ("registry_svcs", "registry_activestub", "registry_netsh"):
@@ -314,12 +353,18 @@ def _triage_versions() -> str:
 
     triage = "unknown"
     if gateway_available():
-        try:
-            health = call_tool("get_health", {}, timeout=10)
+        # the gateway prefixes the name with the backend's when another backend
+        # (threat intelligence) has a get_health too
+        for name in ("get_health", "windows-triage-mcp__get_health"):
+            try:
+                health = call_tool(name, {}, timeout=10)
+            except Exception as e:
+                if str(e).startswith("Tool not found"):
+                    continue
+                break
             if isinstance(health, dict):
                 triage = str(health.get("db_version") or "unknown")
-        except Exception:
-            pass
+            break
     return f"rules opensearch-mcp {__version__}; windows-triage db {triage}"
 
 
@@ -335,6 +380,7 @@ def _enrich_file_artifact(
     hash_field: str | None = None,
     command_line: bool = False,
     deadline: float | None = None,
+    write_deadline: float | None = None,
 ) -> dict:
     """Enrich file-based artifacts in batch via check_file.
 
@@ -430,12 +476,13 @@ def _enrich_file_artifact(
     by_hash = {p: v for p, v in verdicts.items() if "verdict" not in v}
     plain = {p: v for p, v in verdicts.items() if "verdict" in v}
     unwritten: dict = {}
+    cut: list = []
     enriched, write_failures = _batch_stamp_verdicts(
-        client, index_pattern, path_field, plain, query, unwritten
+        client, index_pattern, path_field, plain, query, unwritten, write_deadline, cut
     )
     if by_hash:
         more, failed = _stamp_by_hash(
-            client, index_pattern, path_field, hash_field, by_hash, unwritten
+            client, index_pattern, path_field, hash_field, by_hash, unwritten, write_deadline, cut
         )
         enriched, write_failures = enriched + more, write_failures + failed
 
@@ -449,8 +496,8 @@ def _enrich_file_artifact(
 
     return _unread(
         _loop_result(
-            consecutive_failures, succeeded, write_failures, unwritten=unwritten, **counts,
-            enriched=enriched,
+            consecutive_failures, succeeded, write_failures, unwritten=unwritten, cut=cut,
+            **counts, enriched=enriched,
         ),
         pages,
     )  # fmt: skip
@@ -481,6 +528,8 @@ def _batch_stamp_verdicts(
     verdicts: dict,
     scope_query: str = "*",
     unwritten: dict | None = None,
+    by: float | None = None,
+    cut: list | None = None,
 ) -> tuple[int, int]:
     """Batch-stamp verdicts by grouping paths with identical verdicts.
 
@@ -489,6 +538,8 @@ def _batch_stamp_verdicts(
     per batch to avoid timeouts on large cases. Each write runs as a task
     the call waits on, so one that outlasts the client's read timeout is
     still counted as written. unwritten gets the paths not written, by verdict.
+    by (a time.monotonic() value): each write starts and ends before it; cut
+    gets each chunk it stops, named.
     """
     from collections import defaultdict
 
@@ -567,12 +618,16 @@ def _batch_stamp_verdicts(
                             "params": chunk_params,
                         },
                     },
+                    by=by,
                     requests_per_second=1000,
                 )
             except Exception as e:
                 failed_values += len(chunk)
                 if unwritten is not None:
                     unwritten[verdict_str] = unwritten.get(verdict_str, 0) + len(chunk)
+                if cut is not None and (why := _cut(by, e)):
+                    n = len(all_paths)
+                    cut.append(f"{verdict_str} values {i + 1}-{i + len(chunk)} of {n}, {why}")
                 print(
                     f"  WARNING: batch update_by_query failed for {verdict_str}: {e}",
                     file=sys.stderr,
@@ -644,7 +699,7 @@ _CLEAR_WAIT = 3600  # seconds a clear may take before triage gives up on it
 
 
 def _ubq_to_completion(
-    client, index, body, wait=_CLEAR_WAIT, poll=1.0, deadline=None, **kw
+    client, index, body, wait=_CLEAR_WAIT, poll=1.0, deadline=None, by=None, **kw
 ) -> int:
     """Run an update_by_query as a task and wait for it, returning its count.
 
@@ -652,7 +707,12 @@ def _ubq_to_completion(
     (and its response, with one header per batch, can be misread), so the
     caller would carry on, and stamp, while it still runs. Polling the task
     gives the true count, and nothing after it starts first. A deadline (a
-    time.monotonic() value) ends the wait and each request at it as well."""
+    time.monotonic() value) ends the wait and each request at it as well. `by`
+    is stricter, for a stamp write: one with under a second left doesn't
+    start, every request it makes ends by it, and one it stops raises _TimeLimit."""
+    if by is not None:
+        _write_limit(by)  # under a second left: not started
+        deadline = by
 
     def limit() -> dict:  # each request's own limit inside the deadline
         return (
@@ -681,6 +741,8 @@ def _ubq_to_completion(
             if response.get("failures"):
                 raise RuntimeError(f"{len(response['failures'])} documents failed")
             return response.get("updated", 0)
+        if by is not None and time.monotonic() + poll + 1 > end:  # no poll that would end past it
+            raise _TimeLimit(_CUT_OFF)
         if time.monotonic() > end:
             raise TimeoutError(f"still running after {wait} s (task {task})")
         time.sleep(poll)
@@ -810,12 +872,13 @@ def _amcache_args(path: str, sha1: str, size: str) -> tuple[dict, str | None]:
 
 
 def _stamp_by_hash(
-    client, index_pattern, path_field, hash_field, by_hash, unwritten=None
+    client, index_pattern, path_field, hash_field, by_hash, unwritten=None, by=None, cut=None
 ) -> tuple[int, int]:
     """Stamp each doc with the answer for its own path and hash; a doc with
     no hash, or an empty one, takes the "" answer. Each write runs as a task
     the call waits on; unwritten gets the paths not written, by verdict (a
-    path whose hashes have different verdicts counts once, as "A/B")."""
+    path whose hashes have different verdicts counts once, as "A/B"). by and
+    cut as for _batch_stamp_verdicts."""
     source_path = path_field.removesuffix(".keyword")
     source_hash = hash_field.removesuffix(".keyword")
     script = (
@@ -856,11 +919,14 @@ def _stamp_by_hash(
                         "params": {"m": m, "pf": source_path, "hf": source_hash},
                     },
                 },
+                by=by,
                 requests_per_second=1000,
             )
         except Exception as e:
             print(f"  WARNING: update_by_query failed: {e}", file=sys.stderr)
             failed += len(chunk)
+            if cut is not None and (why := _cut(by, e)):
+                cut.append(f"values {i + 1}-{i + len(chunk)} of {len(paths)} by hash, {why}")
             if unwritten is not None:
                 for p in chunk:
                     v = "/".join(sorted({r["verdict"] for r in by_hash[p].values()}))
@@ -993,7 +1059,9 @@ def _enrich_services(client, index, query, extract, artifact_name, on_progress=N
 # ---------------------------------------------------------------------------
 
 
-def _enrich_registry_run_keys(client, case_ix, on_progress=None, deadline=None):
+def _enrich_registry_run_keys(
+    client, case_ix, on_progress=None, deadline=None, write_deadline=None
+):
     """Enrich registry Run key entries (Run, RunOnce, RunOnceEx, RunServices,
     RunServicesOnce) with check_file: each value, and the executable it starts.
     A value over 256 characters has no keyword term, so the aggregation can't
@@ -1021,6 +1089,7 @@ def _enrich_registry_run_keys(client, case_ix, on_progress=None, deadline=None):
 
     enriched = 0
     write_failures = 0
+    cut: list = []
     checked = docs = 0
     state = {"failures": 0, "ok": False}
     read_all = True
@@ -1072,10 +1141,13 @@ def _enrich_registry_run_keys(client, case_ix, on_progress=None, deadline=None):
                     },
                     conflicts="proceed",
                     requests_per_second=1000,
+                    **_write_limit(write_deadline),
                 )
                 enriched += resp.get("updated", 0)
             except Exception as e:
                 write_failures += 1
+                if why := _cut(write_deadline, e):
+                    cut.append(f"the value {value_data!r}, {why}")
                 print(
                     f"  WARNING: update_by_query failed for Run key: {e}",
                     file=sys.stderr,
@@ -1097,7 +1169,7 @@ def _enrich_registry_run_keys(client, case_ix, on_progress=None, deadline=None):
     return _too_long(
         _unread(
             _loop_result(
-                state["failures"], state["ok"], write_failures, checked=checked,
+                state["failures"], state["ok"], write_failures, cut=cut, checked=checked,
                 enriched=enriched,
             ),
             pages,
@@ -1128,6 +1200,7 @@ def _enrich_registry_check_file(
     on_progress=None,
     dll_filter=False,
     deadline=None,
+    write_deadline=None,
 ):
     """Enrich registry entries by calling check_file on a value field.
 
@@ -1142,6 +1215,7 @@ def _enrich_registry_check_file(
 
     enriched = 0
     write_failures = 0
+    cut: list = []
     checked = 0
     state = {"failures": 0, "ok": False}
     for bucket in pages:
@@ -1197,10 +1271,13 @@ def _enrich_registry_check_file(
                 },
                 conflicts="proceed",
                 requests_per_second=1000,
+                **_write_limit(write_deadline),
             )
             enriched += resp.get("updated", 0)
-        except _WriteFailed:
+        except (_WriteFailed, _TimeLimit) as e:
             write_failures += 1
+            if why := _cut(write_deadline, e):
+                cut.append(f"the value {value!r}, {why}")
 
     if not checked and not pages.stopped:
         if pages.error is not None:
@@ -1215,7 +1292,12 @@ def _enrich_registry_check_file(
         )
     return _unread(
         _loop_result(
-            state["failures"], state["ok"], write_failures, checked=checked, enriched=enriched
+            state["failures"],
+            state["ok"],
+            write_failures,
+            cut=cut,
+            checked=checked,
+            enriched=enriched,
         ),
         pages,
     )

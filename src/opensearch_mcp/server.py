@@ -3994,6 +3994,8 @@ def idx_enrich_intel(
 # Seconds idx_enrich_triage's paged value reads may run: below the gateway's
 # 300 s tool-call limit, leaving room for the service checks and the reply.
 _ENRICH_DEADLINE = 240
+# Seconds by which its stamp writes must have started and ended, still under the 300 s.
+_STAMP_DEADLINE = 290
 
 
 @server.tool()
@@ -4036,13 +4038,14 @@ def idx_enrich_triage(
 
     client = _get_os()
     case_dir = case_dir_for(cid)
-    deadline = time.monotonic() + _ENRICH_DEADLINE
+    start = time.monotonic()
+    limits = {"deadline": start + _ENRICH_DEADLINE, "write_deadline": start + _STAMP_DEADLINE}
     try:
         if case_dir is None:
-            results = enrich_remote(client, cid, audit=audit, deadline=deadline)
+            results = enrich_remote(client, cid, audit=audit, **limits)
         else:
             with case_writes(case_dir):
-                results = enrich_remote(client, cid, audit=audit, deadline=deadline)
+                results = enrich_remote(client, cid, audit=audit, **limits)
     except HostOpRefused as e:
         return {"error": f"Not enriched: {e}"}
 
