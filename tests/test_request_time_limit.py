@@ -397,6 +397,22 @@ def test_a_persistence_rule_retried_after_a_late_503_ends_at_the_time_limit(
     assert len(seen) == 2 and res["status"] == "failed", res
 
 
+@pytest.mark.parametrize("retries", [3, 0])
+@pytest.mark.timeout(LEFT + STEP + 10)
+def test_time_left_adds_no_attempts_past_the_client_retries(unavailable, retries):
+    """A node that keeps answering 503 fast gets the client's attempts, not one
+    after another until the time limit."""
+    client, seen = unavailable(*[0] * 10)
+    client.transport.max_retries = retries
+    start = time.monotonic()
+    pages = case_scope.Distinct(client, "case-c1-evtx", [{"h": {"terms": {"field": "h"}}}],
+                                deadline=start + LEFT)  # fmt: skip
+    assert list(pages) == []
+    assert len(seen) == retries + 1
+    assert isinstance(pages.error, TransportError) and pages.error.status_code == 503
+    assert time.monotonic() - start < STEP
+
+
 def test_a_request_with_no_deadline_keeps_the_client_retries(unavailable):
     """Ingest and every other call with no tool time limit: opensearch-py's own."""
     client, seen = unavailable(0, 0, 0, 0, 0)
