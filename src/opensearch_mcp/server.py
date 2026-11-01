@@ -1629,6 +1629,7 @@ def _reply_bytes(resp: dict) -> int:
     return len(pydantic_core.to_json(resp, fallback=str, indent=2))
 
 
+_HITS_REACHED = 10_000  # OpenSearch's max_result_window: the hits a search reaches by offset
 _CUT_FLOOR = 100  # no string is cut shorter: a status or a name reads whole
 _WHOLE_KEYS = frozenset({"_id", "_index", "run_id", "audit_id"})  # what a fetch or page keys on
 _AGAIN = "this tool returns them from its offset parameter set to this reply's next_offset"
@@ -1695,21 +1696,35 @@ def _cut_to(reply: dict, n: int, docs=(), tool="") -> dict:
     return {**out, **own, "_cut": cuts, "_note": note}
 
 
-def _scalars(v):
-    """v with its lists of values left out: what a reply says of itself."""
+def _scalars(v, gone: set):
+    """v with its lists of values left out, the keys of those not empty put in gone: what a reply
+    says of itself."""
     if isinstance(v, dict):
-        return {k: _scalars(x) for k, x in v.items()
-                if not isinstance(x, list) or any(isinstance(i, dict) for i in x)}  # fmt: skip
+        lists = {k for k, x in v.items()
+                 if isinstance(x, list) and not any(isinstance(i, dict) for i in x)}  # fmt: skip
+        gone.update(k for k in lists if v[k])
+        return {k: _scalars(x, gone) for k, x in v.items() if k not in lists}
     if isinstance(v, list):
-        return [_scalars(x) for x in v if isinstance(x, dict)]
+        return [_scalars(x, gone) for x in v if isinstance(x, dict)]
     return v
 
 
+def _stated(r: dict, size=_reply_bytes) -> dict:
+    """r with the size its too_large states made the size r is, that number's digits counted."""
+    if not str(r.get("too_large", "")).startswith("this reply is "):
+        return r
+    k, t = -1, r
+    while k != (k := size(t)):
+        t = {**r, "too_large": re.sub(r"[\d,]+", f"{k:,}", r["too_large"], count=1)}
+    return t
+
+
 def _fit_pages(
-    build, most: int, offset, how="", size=_reply_bytes, narrow="", cut=_cut_to
+    build, most: int, offset, how="", size=_reply_bytes, narrow="", cut=_cut_to, listed=""
 ) -> tuple[dict, int | None]:
     """build(n), n of its most entries, cut to REPLY_BYTES by the steps below while over, by size;
-    with the entries kept (None: not cut). `how` names or counts them; `narrow`: ask for less."""
+    with the entries kept (None: not cut). `how` names or counts them; `narrow`: ask for less;
+    `listed`: the key of the list a page's returned counts, when not its n entries."""
 
     def page(n: int) -> dict:
         if n == most or how is None:  # None: build(n) says itself what it cut
@@ -1721,7 +1736,7 @@ def _fit_pages(
         left = f"; {'the rest are' if n else 'they are'} left out: {', or '.join(ways)}"
         own = f"; {b['page_note']}" if "page_note" in (b := build(n)) else ""  # its own, after
         note = f"{cut} fit the {REPLY_BYTES:,}-byte reply limit{left}{own}"
-        return {**b, "returned": n, **more, "page_note": note}
+        return {**b, "returned": len(b[listed]) if listed else n, **more, "page_note": note}
 
     whole, cuts, top = page(most), {}, _MAX_FIELD_CHARS
     if size(whole) <= REPLY_BYTES:
@@ -1740,15 +1755,19 @@ def _fit_pages(
     out, _ = fit_reply(lambda k: cut(page(0), _CUT_FLOOR + k), top - _CUT_FLOOR, size)
     if size(out) <= REPLY_BYTES:
         return out, 0
-    why = f"the reply is {size(out):,} bytes, over the {REPLY_BYTES:,}"
-    why += " a client is sure to show whole, so its entries are left out"
-    too = {"too_large": f"{why}: {narrow or _NARROW}"}  # what it says of each listed
-    out = {**cut(_scalars(page(0)), _CUT_FLOOR), **too}
+    was = f"it was {size(out):,} bytes, over the {REPLY_BYTES:,} a client is sure to show whole"
+    gone: set = set()
+
+    def told(r, what, where):  # r with its note, which states the size r is sent at
+        said = f"this reply is 0 bytes; with {what} {was}, so they are left out: {where}"
+        return _stated({**r, "too_large": said}, size)
+
+    out = cut(_scalars(page(0), gone), _CUT_FLOOR)  # what it says of each listed
+    out = told(out, f"its {', '.join(sorted(gone))}" if gone else "its entries", narrow or _NARROW)
     if size(out) <= REPLY_BYTES:
         return out, 0
-    too = {"too_large": f"{why}: {_NARROW}"}  # none listed: its narrow would name none
     keep = {k: whole[k] for k in ("total", "total_docs", "audit_id") if k in whole}
-    return {**cut(keep, _CUT_FLOOR), **too}, 0  # what it says of itself
+    return told(cut(keep, _CUT_FLOOR), "its entries and its other fields", _NARROW), 0
 
 
 def _logged_query(
@@ -1798,9 +1817,14 @@ def _logged_query(
 
             def told(r, k=1):  # r with k ids and the words naming them, all counted
                 said = "page_note" if "page_note" in r else "too_large"
-                tell = f"{r.get(said, 'none')}; idx_get_event returns each hit left out, by its "
+                whom = "each hit left out" if k == len(ids) else "each hit listed"
+                tell = f"{r.get(said, 'none')}; idx_get_event returns {whom}, by its "
                 tell += "_index and _id in not_returned"
-                return say({**r, said: tell, "not_returned": ids[:k]})
+                more = {"next_offset": offset + k} if offset is not None and k < len(ids) else {}
+                if k < len(ids):  # the list cut too: where the hits not in it are
+                    tell += f"; {len(ids) - k} more hits left out are not listed: {_NARROW}"
+                    tell += f", or {_AGAIN}" * bool(more)
+                return _stated(say({**r, said: tell, "not_returned": ids[:k], **more}))
 
             got, _ = _fit_pages(build, most, offset, *how, cut=cut,
                                 size=lambda r: _reply_bytes(told(r)))  # fmt: skip
@@ -2071,7 +2095,12 @@ def idx_search(
     index, err = _search_index(index, case_id, client, active)
     if err:
         return {"error": err}
-    limit = min(limit, 200)
+    limit, offset = min(limit, 200), max(0, int(offset))
+    if offset >= _HITS_REACHED:  # OpenSearch refuses a search that reaches past it
+        return {"error": f"offset {offset} is past the first {_HITS_REACHED:,} hits, the most "
+                "this tool reaches by offset: narrow the query, by a time range or a filter on a "
+                "field, to reach the hits after them"}  # fmt: skip
+    limit = min(limit, _HITS_REACHED - offset)
 
     sort_field, colon, sort_order = sort.rpartition(":")
     if not colon:  # no order word
@@ -2101,8 +2130,7 @@ def idx_search(
         "sort": sort_body,
         "size": limit,
     }
-    offset = max(0, min(offset, 10000))  # OpenSearch max_result_window
-    if offset:
+    if offset > 0:
         search_body["from"] = offset
 
     result = _os_call(
@@ -2355,17 +2383,16 @@ def idx_get_event(
     def text(v) -> str:  # an object or list as its JSON text
         return v if isinstance(v, str) else json.dumps(v, ensure_ascii=False, default=str)
 
-    def at(node, path: str):  # (found, value): keys dotted, nested or both, as _cut names them
-        if isinstance(node, dict) and path in node:
-            return True, node[path]
-        parts = path.split(".")
-        for i in range(len(parts) - 1, 0, -1):
-            head = ".".join(parts[:i])
-            if isinstance(node, dict) and head in node:
-                found = at(node[head], ".".join(parts[i:]))
-                if found[0]:
-                    return found
-        return False, None
+    def at(node, name: str, i=0, keys=()) -> list:  # each (keys, value) it reaches, as _cut names
+        got: list = []  # one walk down: each level's keys against the name from i, longest first
+        heads = [k for k in node if name.startswith(k, i)] if isinstance(node, dict) else []
+        for k in sorted(heads, key=len, reverse=True):
+            end = i + len(k)
+            if end == len(name):
+                got.append(((*keys, k), node[k]))
+            elif name[end] == ".":
+                got += at(node[k], name, end + 1, (*keys, k))
+        return got
 
     def part(ks: list) -> dict:  # those fields: an object or list given as text is named
         made = [k for k in ks if src[k] is not raw[k]]
@@ -2374,15 +2401,19 @@ def idx_get_event(
     offset = max(0, int(offset))
     if field:
         echo = _cut_to({"field": field}, _MAX_FIELD_CHARS)  # a long name cut, as _cut says
-        found, value = at(src, field)
+        found = at(src, field)
         if not found:
             holder = next((k for k in src if field.startswith(f"{k}.")), "")
             held = _cut_to({"k": holder}, _MAX_FIELD_CHARS)["k"]  # a long name cut, as above
             near = f"; {held!r} holds what is under it" if holder else ""
             return {"error": f"Document {event_id} has no field {echo['field']!r}{near}"}
-        value = text(value)
+        each = [{"keys": list(k), "value": v} for k, v in found]
+        value = text(each if found[1:] else found[0][1])
+        two = {"_note": f"field names {len(found)} values in this document, by keys with dots in "
+               "their names or keys inside others: value is the JSON text of each, with the keys "
+               "that reach it, in order"} if found[1:] else {}  # fmt: skip
         pages: tuple = (lambda n: {**doc, **echo, "length": len(value), "offset": offset,
-                                   "value": value[offset : offset + n]},
+                                   "value": value[offset : offset + n], **two},
                         max(0, len(value) - offset), "characters")  # fmt: skip
     else:
         if mine := [k for k in src if k in _OWN_KEYS]:  # the reply's own keys win: named here
@@ -4062,7 +4093,7 @@ def idx_ingest_status(case_id: str = "", offset: int = 0, run_id: str = "") -> d
     whole = runs > 1 and max(_reply_bytes({"ingests": [s]}) for s in summaries) <= REPLY_BYTES
     one = "this tool returns one run whole from its run_id parameter set to a run_id in this reply"
     tool = "idx_ingest_status" if whole else ""  # run_id gives more room only among runs
-    return _fit_pages(rows, most, offset, counted, narrow=one if whole else "",
+    return _fit_pages(rows, most, offset, counted, narrow=one if whole else "", listed="ingests",
                       cut=lambda r, n: _cut_to(r, n, tool=tool))[0]  # fmt: skip
 
 

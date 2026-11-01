@@ -27,6 +27,7 @@ from test_partial_shard_answers import run  # noqa: F401 (a fixture)
 from test_reply_fits import (
     INDEX,
     LIMIT,
+    LISTS,
     OUTCOMES,
     TYPES,
     _detections,
@@ -37,7 +38,9 @@ from test_reply_fits import (
     _ingests,
     _limit,
     _many_hosts,
+    _runs_45,
     _sent,
+    _summary_cluster,
     _walk,
     os_,  # noqa: F401 (a fixture)
 )
@@ -318,6 +321,53 @@ def test_host_inventory_counts_the_cases_machines_not_the_limit(machines, n):
     shown = len(resp["machines"])
     assert 0 < shown < 50 and resp["page_note"].startswith(f"{shown} of {n} machines")
     assert "of 50" not in resp["page_note"]
+
+
+def _counted(request, tool):  # tool's reply over the limit, and the entries its count names
+    mp = request.getfixturevalue("monkeypatch")
+    if tool in LISTS:
+        answer, call, key, _ = LISTS[tool]
+        answer(request.getfixturevalue("os_")[0], 500, "x" * 400)
+        resp = call()
+        return resp, resp.get(key, [])
+    if tool == "idx_get_event":
+        _doc(request.getfixturevalue("os_")[0], {f"f{i:03d}": "x" * 60 for i in range(600)})
+        resp = srv.idx_get_event(event_id="d1", index=INDEX)
+        return resp, [k for k in resp if re.fullmatch(r"f\d{3}", k)]
+    if tool == "idx_status":
+        c, _ = request.getfixturevalue("os_")
+        c.cluster.health.return_value = {"status": "green", "number_of_nodes": 1}
+        name = "case-0123abcdef01-" + "z" * 30
+        c.cat.indices.return_value = [{"index": f"{name}-{i:04d}", "docs.count": "1",
+                                       "status": "open"} for i in range(600)]  # fmt: skip
+        resp = srv.idx_status()
+        return resp, resp.get("indices", [])
+    if tool == "idx_case_summary":
+        from opensearch_mcp import case_scope
+
+        mp.setattr(case_scope, "case_read_scope", lambda *a, **k: "case-acac00000001-*")
+        big = _summary_cluster(TYPES, 150, "field")
+        resp = request.getfixturevalue("run")(big, "idx_case_summary", case="acme",
+                                              include_fields=True)  # fmt: skip
+        return resp, list(resp.get("fields_per_type", {}))
+    if tool == "idx_ingest_status":
+        _ingests(mp, _runs_45())
+        resp = srv.idx_ingest_status()
+        return resp, resp.get("ingests", [])
+    request.getfixturevalue("machines")(58)
+    resp = srv.idx_host_inventory()
+    return resp, resp.get("machines", [])
+
+
+PAGED = ["idx_case_summary", "idx_get_event", "idx_host_inventory", "idx_ingest_status",
+         "idx_status", *sorted(LISTS)]  # fmt: skip
+
+
+@pytest.mark.parametrize("tool", PAGED)
+def test_each_paged_reply_counts_the_entries_of_the_list_it_carries_and_fits(request, tool):
+    resp, listed = _counted(request, tool)
+    assert len(_sent(resp)) <= LIMIT and "returned" in resp, sorted(resp)
+    assert resp["returned"] == len(listed), (resp["returned"], len(listed))
 
 
 def test_a_none_fit_ingest_with_runs_listed_names_run_id_in_words(monkeypatch):

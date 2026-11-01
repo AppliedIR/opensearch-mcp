@@ -214,6 +214,82 @@ def test_a_first_entry_with_a_50000_character_value_comes_back_cut_and_named(os_
     assert resp["_cut"] == {"results[0].f0": 50_000} and resp["results"][0]["f0"].endswith("...")
 
 
+def test_a_negative_search_offset_is_read_as_0_and_next_offset_follows_the_hits_given(os_):
+    c, _ = os_
+    _hits(c, 200, "x" * 400)
+    resp = srv.idx_search("*", index=INDEX, offset=-100, limit=200)
+    assert "from" not in c.search.call_args.kwargs["body"]  # the search began at hit 0
+    assert 0 < resp["returned"] == resp.get("next_offset"), resp.get("next_offset")
+
+
+@pytest.mark.parametrize("offset", [9_990, 10_000, 20_000])
+def test_a_search_stays_in_the_first_10000_hits_and_past_them_says_to_narrow(os_, offset):
+    c, _ = os_
+    hits = [_hit(i, "x" * 400, fields=30) for i in range(200)]  # each about 12 KB
+
+    def asked(body, **kw):  # as many hits as the body asks for
+        return {"hits": {"total": {"value": 90_000}, "hits": hits[: body["size"]]}}
+
+    c.search.side_effect = asked
+    resp = srv.idx_search("*", index=INDEX, offset=offset, limit=200)
+    for call in c.search.call_args_list:  # past it, OpenSearch refuses the search
+        assert call.kwargs["body"].get("from", 0) + call.kwargs["body"]["size"] <= 10_000
+    assert resp.get("next_offset", 0) <= 10_000, resp.get("next_offset")
+    if offset >= 10_000:
+        assert "10,000" in str(resp) and "narrow" in str(resp) and not resp.get("results"), resp
+
+
+def test_a_not_returned_list_cut_to_fit_says_how_many_it_leaves_out_and_where_they_are(os_):
+    c, _ = os_
+    hits = [{**_hit(i, fields=100), "_id": f"{i:03d}" + "i" * 509} for i in range(200)]
+    c.search.return_value = {"hits": {"total": {"value": 900}, "hits": hits}}
+    resp = srv.idx_search(query="*", index=INDEX, compact=False, limit=200)
+    listed = resp.get("not_returned", [])
+    assert resp["returned"] == 0 and 0 < len(listed) < 200 and len(_sent(resp)) <= LIMIT
+    assert listed == [{"_index": INDEX, "_id": h["_id"]} for h in hits[: len(listed)]]
+    note = resp["page_note"]
+    assert re.search(rf"\b{200 - len(listed)}\b", note) and "each hit left out" not in note, note
+    assert resp.get("next_offset") == len(listed)  # where the hits not listed begin
+
+
+def test_not_returned_lists_walked_by_next_offset_name_every_hit_once(os_):
+    c, _ = os_
+    hits = [{**_hit(i, fields=100), "_id": f"{i:03d}" + "i" * 509} for i in range(200)]
+
+    def asked(body, **kw):  # the hits from the body's from, as many as its size
+        at = body.get("from", 0)
+        return {"hits": {"total": {"value": 200}, "hits": hits[at : at + body["size"]]}}
+
+    c.search.side_effect = asked
+    pages = _walk(lambda at: srv.idx_search("*", index=INDEX, compact=False, offset=at, limit=200))
+    starts = [0] + [p["next_offset"] for p in pages[:-1]]
+    assert len([s for s in starts if s]) >= 2, starts  # past page 1, more than once
+    named = []
+    for at, p in zip(starts, pages):
+        listed = [h["_id"] for h in p["not_returned"]]
+        left = 200 - at - len(listed)  # fetched by this page and not in its list
+        assert p["returned"] == 0 and p.get("next_offset", at + len(listed)) == at + len(listed)
+        assert ("each hit left out" in p["page_note"]) == (not left), p["page_note"]
+        assert not left or re.search(rf"\b{left} more hits left out\b", p["page_note"])
+        named += listed
+    assert named == [h["_id"] for h in hits]  # each hit once, in order
+
+
+def test_a_name_that_reaches_a_dotted_key_and_nested_keys_returns_each_value_labelled(os_):
+    c, _ = os_
+    src = {"a.b": "y" * 70_000, "a": {"b": "z" * 80_000}}
+    c.get.return_value = hit = {"_id": "d1", "_index": INDEX, "_source": src}
+    c.search.return_value = {"hits": {"total": {"value": 1}, "hits": [hit]}}
+    cut = srv.idx_search(query="*", index=INDEX, compact=False)["_cut"]
+    pages = _walk(lambda at: srv.idx_get_event(event_id="d1", index=INDEX, field="a.b", offset=at))
+    each = json.loads("".join(p["value"] for p in pages))
+    assert each == [{"keys": ["a.b"], "value": "y" * 70_000},
+                    {"keys": ["a", "b"], "value": "z" * 80_000}]  # fmt: skip
+    for path, n in cut.items():  # each length listed is a value the name listed returns
+        assert path.endswith(".a.b") and n in {len(e["value"]) for e in each}, cut
+    assert all("2 values" in p.get("_note", "") for p in pages), pages[0]
+
+
 def test_a_long_value_outside_the_list_is_cut_and_every_entry_kept():
     pad = {"audit_id": "aid-9", "status": "ok", "pad": "y" * 40_000}
     resp, kept = srv._fit_pages(lambda n: {**pad, "rows": [1] * n}, 3, 0)
@@ -818,6 +894,33 @@ def test_ingest_status_with_many_runs_keeps_each_run_and_names_run_id(monkeypatc
     assert one["run_id"] == "run07" and [r["host"] for r in one["checklist"]] == ["run07-HOST"]
 
 
+def _runs_45():  # 45 runs of 5 artifacts, a measured case's shape: no rows fit, next_steps
+    arts = ["evtx", "shimcache", "registry", "prefetch", "amcache"]
+    done = [{"name": a, "status": "complete", "indexed": 100 + 37 * i} for i, a in enumerate(arts)]
+    runs = [_ingest(f"{i:08x}-f965-5ad5-b159-58cf7007ca8e", done) for i in range(45)]
+    home = "/home/examiner/cases/acme-intrusion-2026/wkstn-triage/homes/rig/.vhir/ingest-logs"
+    return [{**r, "log_file": f"{home}/{r['run_id']}.log"} for r in runs]
+
+
+def test_45_runs_of_5_rows_count_the_runs_listed_and_say_the_size_sent_and_what_is_left(
+    monkeypatch,
+):
+    every = _runs_45()
+    _ingests(monkeypatch, every[:1])  # control: one run, whole, with its next steps
+    (one,) = srv.idx_ingest_status()["ingests"]
+    assert one["next_steps"] and len(one["checklist"]) == 5
+    _ingests(monkeypatch, every)
+    resp = srv.idx_ingest_status()
+    sent, too = len(_sent(resp)), resp.get("too_large", "")
+    n = resp.get("returned")
+    assert sent <= LIMIT and n == len(resp["ingests"]) == 45, n
+    assert re.search(rf"\bthis reply is {sent:,} bytes\b", too), too
+    named = "next_steps" in too and "its run_id parameter" in too
+    assert named or all(s.get("next_steps") for s in resp["ingests"]), too
+    note = resp["page_note"]
+    assert "none of 225 checklist rows" in note and "its run_id parameter" in note, note
+
+
 @TEXTS
 def test_ingest_status_pages_the_errors_of_a_run_with_many_failed_artifacts(monkeypatch, text):
     failed = [
@@ -926,10 +1029,69 @@ def test_the_no_field_error_names_the_key_that_holds_the_path(os_):
     assert "holds" not in flat["error"]
 
 
-def test_a_dotted_path_takes_the_longest_key_first(os_):
+def test_a_dotted_path_that_reaches_a_dotted_key_and_nested_keys_returns_both(os_):
     c, _ = os_
     _doc(c, {"a.b": {"c": "LONG"}, "a": {"b": {"c": "SHORT"}}})
-    assert srv.idx_get_event(event_id="d1", index=INDEX, field="a.b.c")["value"] == "LONG"
+    resp = srv.idx_get_event(event_id="d1", index=INDEX, field="a.b.c")
+    assert json.loads(resp["value"]) == [{"keys": ["a.b", "c"], "value": "LONG"},
+                                         {"keys": ["a", "b", "c"], "value": "SHORT"}]  # fmt: skip
+
+
+def test_a_key_that_only_starts_a_name_reaches_nothing_under_it(os_):
+    c, _ = os_
+    _doc(c, {"proc": {"ss": 1}})
+    whole = srv.idx_get_event(event_id="d1", index=INDEX, field="proc.ss")
+    part = srv.idx_get_event(event_id="d1", index=INDEX, field="process")
+    assert whole["value"] == "1", whole  # control: the dotted name reaches it
+    assert "value" not in part and "no field 'process'" in part["error"], part
+
+
+class _Probed(dict):
+    """A document level that counts the characters of each key read, probed or listed in it."""
+
+    read = 0
+
+    def _add(self, n):
+        _Probed.read += n
+
+    def __contains__(self, k):
+        self._add(len(k))
+        return super().__contains__(k)
+
+    def __getitem__(self, k):
+        self._add(len(k))
+        return super().__getitem__(k)
+
+    def get(self, k, default=None):
+        self._add(len(k))
+        return super().get(k, default)
+
+    def __iter__(self):
+        keys = list(super().__iter__())
+        self._add(sum(map(len, keys)))
+        return iter(keys)
+
+
+LONG = "a." * 10_000 + "z"  # 20,001 characters, 10,000 dots
+
+
+@pytest.mark.parametrize(
+    "src,found",
+    [({"a." * 9_999 + "a": _Probed({"z": "V"}), "b": "w"}, True),
+     ({"a.a": 1, "a": _Probed({"a": 2}), "b": "w"}, False)],
+    ids=["match", "miss"],
+)  # fmt: skip
+def test_a_long_name_with_many_dots_reads_the_document_in_proportion_to_its_size(os_, src, found):
+    c, _ = os_
+    _doc(c, _Probed(src))
+    _Probed.read = 0
+    resp = srv.idx_get_event(event_id="d1", index=INDEX, field=LONG)
+    size = len(LONG) + sum(len(k) for k in src) + 2  # the name, and every key in the document
+    assert _Probed.read <= 3 * size, f"read {_Probed.read:,} key characters for a {size:,} lookup"
+    if found:
+        assert resp["value"] == "V" and "values" not in resp.get("_note", ""), resp  # just one
+    else:
+        assert "no field" in resp["error"], resp
 
 
 def test_values_on_a_page_keep_their_type_and_each_page_names_only_its_own_text(os_):
@@ -993,11 +1155,42 @@ def test_each_tool_names_its_entries_and_the_default_narrow(run, monkeypatch, os
 @pytest.mark.parametrize("big", [{"pad": list(range(9000))}, {f"k{i}": i for i in range(5000)}])
 def test_the_too_line_of_a_tool_without_narrow_is_the_same_at_both_last_steps(big):
     out, kept = srv._fit_pages(lambda n: {**big, "e": [1] * n}, 3, 0)  # its values; its totals
-    line = r"the reply is [\d,]+ bytes, over the 32,000 a client is sure to show whole, so "
-    assert kept == 0 and re.fullmatch(
-        line + "its entries are left out: " + srv._NARROW, out["too_large"]
-    )
+    line = r"this reply is ([\d,]+) bytes; with its (pad|entries and its other fields) it was "
+    line += r"[\d,]+ bytes, over the 32,000 a client is sure to show whole, so they are left out: "
+    said = re.fullmatch(line + srv._NARROW, out["too_large"])
+    assert kept == 0 and said and int(said[1].replace(",", "")) == len(_sent(out)), out
     assert ("returned" in out) == ("pad" in big)  # the scalars step says it; the last, its totals
+
+
+def _over(os_, way):  # a reply over the limit, by each way to a too_large
+    c, _ = os_
+    pad = {"total": 200, "pad": list(range(9000))}
+    if way in ("pad", "totals"):
+        big = pad if way == "pad" else {f"k{i}": i for i in range(5000)}
+        return srv._fit_pages(lambda n: {**big, "e": [1] * n}, 3, 0)[0]
+    docs = [{"msg": "z" * 300, "n": i} for i in range(200)]
+    hits = [{"_index": f"{INDEX}-{i % 3}", "_id": f"doc{i:06d}" * 3} for i in range(200)]
+    if way == "failed":  # 400 failed indices beside 200 hits
+        failed = [f"{INDEX}-{i:03d}-" + "q" * 190 for i in range(400)]
+        shards = {"total": 400, "successful": 0, "failed": 400,
+                  "failures": [e for i in failed for e in psa.failures(i, "boom")]}  # fmt: skip
+        c.search.return_value = {"_shards": shards, "hits": {"total": {"value": 900},
+                                 "hits": [_hit(i) for i in range(200)]}}  # fmt: skip
+        return srv.idx_search(query="*", index=INDEX, limit=200)
+    return srv._logged_query({**pad, "results": docs}, tool="idx_search", items="results",
+                             docs=("results",), offset=0, hits=hits if way == "hits" else None,
+                             params={}, result_summary="x")  # fmt: skip
+
+
+@pytest.mark.parametrize("way", ["pad", "totals", "logged", "hits", "failed", "unlogged",
+                                 "unlogged hits"])  # fmt: skip
+def test_a_reply_over_the_limit_states_the_bytes_it_is_sent_in(os_, monkeypatch, way):
+    if way.startswith("unlogged"):  # its audit entry not written: the reply carries the note
+        monkeypatch.setattr(srv.audit, "record", lambda **kw: OUTCOMES["write_failed"])
+    out = _over(os_, way.removeprefix("unlogged").strip() or "logged")
+    said = re.match(r"this reply is ([\d,]+) bytes;", out.get("too_large", ""))
+    sent = len(_sent(out))
+    assert said and int(said[1].replace(",", "")) == sent <= LIMIT, (sent, out.get("too_large"))
 
 
 def _many_hosts(monkeypatch, n):
