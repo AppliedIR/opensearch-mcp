@@ -10,12 +10,14 @@ query tool at the health probe, not at the query limit.
 """
 
 import contextlib
+import re
 import socket
+import threading
 import time
 from unittest.mock import MagicMock
 
 import pytest
-from opensearchpy import Transport
+from opensearchpy import Transport, TransportError
 from opensearchpy.exceptions import ConnectionError as OSConnectionError
 from opensearchpy.exceptions import ConnectionTimeout
 
@@ -284,3 +286,121 @@ def test_the_timeout_reply_names_the_limit_in_force(silent_cluster):
         srv._os_call(client.indices.get_mapping, index="case-c1-registry")
     assert DEFAULT_LIMIT - STEP <= time.monotonic() - start <= DEFAULT_LIMIT + STEP
     assert f"this request ran past its {DEFAULT_LIMIT} s limit" in str(e.value)
+
+
+def _read_request(conn) -> bytes:
+    """One whole request, so closing the connection after it resets nothing."""
+    data = b""
+    while b"\r\n\r\n" not in data:
+        if not (got := conn.recv(65536)):
+            return data
+        data += got
+    head, _, body = data.partition(b"\r\n\r\n")
+    size = re.search(rb"(?i)content-length: *(\d+)", head)
+    while size and len(body) < int(size.group(1)) and (got := conn.recv(65536)):
+        body += got
+    return head
+
+
+CLOSE = b"Content-Length: 0\r\nConnection: close\r\n\r\n"  # each attempt a new connection
+
+
+@pytest.fixture
+def unavailable(tmp_path):
+    """A node that answers 503 after each of the given waits, then stalls."""
+    listener = socket.socket()
+    listener.bind(("127.0.0.1", 0))
+    listener.listen(64)
+    held, seen = [], []
+
+    def serve(waits):
+        while True:
+            try:
+                conn, _ = listener.accept()
+            except OSError:
+                return
+            seen.append(_read_request(conn))
+            if not waits:
+                held.append(conn)  # never answered
+                continue
+            time.sleep(waits.pop(0))
+            conn.sendall(b"HTTP/1.1 503 Service Unavailable\r\n" + CLOSE)
+            conn.close()
+
+    def start(*waits):
+        threading.Thread(target=serve, args=(list(waits),), daemon=True).start()
+        cfg = tmp_path / "opensearch.yaml"
+        cfg.write_text(
+            f"host: http://127.0.0.1:{listener.getsockname()[1]}\nuser: u\npassword: p\n"
+        )
+        return client_mod.get_client(cfg), seen
+
+    yield start
+    listener.shutdown(socket.SHUT_RDWR)
+    listener.close()
+    for conn in held:
+        conn.close()
+
+
+LEFT = 6  # what is left of the tool call's time limit, scaled down
+LATE = 4  # the node answers 503 this long into it, then stalls
+
+
+@pytest.mark.timeout(LEFT + LATE + STEP + 10)
+def test_a_page_retried_after_a_late_503_ends_at_the_time_limit(unavailable):
+    """The retry waits only what is left of the page's limit, not all of it again."""
+    client, seen = unavailable(LATE)
+    start = time.monotonic()
+    pages = case_scope.Distinct(client, "case-c1-evtx", [{"h": {"terms": {"field": "h"}}}],
+                                deadline=start + LEFT)  # fmt: skip
+    assert list(pages) == []
+    assert LEFT - STEP <= time.monotonic() - start <= LEFT + STEP
+    assert len(seen) == 2  # the 503, then the retry the time limit cut off
+    assert pages.stopped and pages.error is None  # a stop at the time limit, not an error
+
+
+@pytest.mark.timeout(LEFT + STEP + 10)
+def test_no_retry_starts_with_under_a_second_left(unavailable):
+    client, seen = unavailable(LEFT - 0.5)
+    pages = case_scope.Distinct(client, "case-c1-evtx", [{"h": {"terms": {"field": "h"}}}],
+                                deadline=time.monotonic() + LEFT)  # fmt: skip
+    assert list(pages) == []
+    assert len(seen) == 1  # the 503 is the answer, with half a second left
+    assert isinstance(pages.error, TransportError) and pages.error.status_code == 503
+
+
+@pytest.mark.timeout(LEFT + LATE + STEP + 10)
+def test_a_stamp_retried_after_a_late_503_ends_at_the_time_limit(unavailable):
+    client, seen = unavailable(LATE)
+    unwritten, cut = {}, []
+    start = time.monotonic()
+    done = triage_remote._stamp_by_hash(
+        client, "case-c1-evtx", "p.keyword", "h.keyword", {"a.exe": {"": {"verdict": "EXPECTED"}}},
+        unwritten=unwritten, by=start + LEFT, cut=cut,
+    )  # fmt: skip
+    assert LEFT - STEP <= time.monotonic() - start <= LEFT + STEP
+    assert len(seen) == 2
+    assert done == (0, 1) and unwritten == {"EXPECTED": 1}
+    assert cut == [f"values 1-1 of 1 by hash, {triage_remote._CUT_OFF}"]
+
+
+@pytest.mark.timeout(LEFT + LATE + STEP + 10)
+def test_a_persistence_rule_retried_after_a_late_503_ends_at_the_time_limit(
+    unavailable, monkeypatch
+):
+    client, seen = unavailable(LATE)
+    client.search = lambda **kw: {"hits": {"total": {"value": 1}, "hits": []}}  # the probe
+    monkeypatch.setattr(triage_remote, "_index", lambda ix, at="": f"case-c1-{at}*")
+    start = time.monotonic()
+    res = triage_remote._enrich_registry_persistence(client, "c1", deadline=start + LEFT)
+    assert LEFT - STEP <= time.monotonic() - start <= LEFT + STEP
+    assert len(seen) == 2 and res["status"] == "failed", res
+
+
+def test_a_request_with_no_deadline_keeps_the_client_retries(unavailable):
+    """Ingest and every other call with no tool time limit: opensearch-py's own."""
+    client, seen = unavailable(0, 0, 0, 0, 0)
+    with pytest.raises(TransportError) as e:
+        client.search(index="case-c1-evtx", body={})
+    assert e.value.status_code == 503
+    assert len(seen) == 4  # the request and its three retries

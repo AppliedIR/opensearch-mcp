@@ -16,6 +16,7 @@ from unittest.mock import MagicMock, patch
 import pytest
 
 from opensearch_mcp import case_scope
+from opensearch_mcp import client as client_mod
 from opensearch_mcp import server as srv
 from opensearch_mcp import triage_remote as tr
 
@@ -454,7 +455,7 @@ def test_writes_still_running_at_the_write_limit_are_named_and_nothing_runs_afte
     reason = res["reason"]
     assert res["status"] == "failed" and f"(SUSPICIOUS {n - written})" in reason
     assert f"{len(cut)} of those writes were stopped by the tool call's time limit" in reason
-    assert "the cluster may still finish it" in reason and "Tell the examiner" in reason
+    assert "named in unwritten_at_time_limit" in reason and "Tell the examiner" in reason
     assert "a re-run writes the same verdicts" in reason and "--" not in reason
     for k in ("evtx_svc", "vol_svcs", "registry_svcs"):
         assert details[k]["status"] == "failed", details[k]
@@ -463,6 +464,44 @@ def test_writes_still_running_at_the_write_limit_are_named_and_nothing_runs_afte
     again = _tool(cluster)["shimcache"]
     assert again["enriched"] == again["checked"] == len(cluster.stamped) >= n
     assert set(cluster.stamped.values()) == {"SUSPICIOUS"}
+
+
+def test_no_write_starts_that_its_first_poll_would_cut(gateway, monkeypatch):
+    cluster = _slow_writes(gateway, monkeypatch, write_for=20, n=20000)
+    gateway["clock"].step = 0.01  # every value read by 200 s: some 36 writes are left
+    res = _tool(cluster)["shimcache"]
+    starts = sorted(t - 1000.0 for t, _, _ in cluster.running.values())
+    assert starts and starts[-1] <= 290 - 2, starts  # each had a poll and a second left
+    cut = res["unwritten_at_time_limit"]
+    assert [c.endswith(tr._CUT_OFF) for c in cut[:5]] == [True, False, False, False, False]
+    assert all(c.endswith(tr._NOT_STARTED) for c in cut[1:5])
+    stopped = len(range(0, res["checked"], 500)) - (len(starts) - 1)  # all but those written
+    assert cut[5:] == [f"and {stopped - 5} more"]  # named once, in the counts only
+    assert f"{stopped} of those writes were stopped" in res["reason"]
+    assert "values" not in res["reason"] and len(res["reason"]) < 600, res["reason"]
+
+
+@pytest.mark.parametrize(
+    "failure, named",
+    [(RuntimeError("3 documents failed"), []), (TimeoutError(), [tr._CUT_OFF])],
+    ids=["failed", "timed-out"],
+)
+def test_a_write_that_fails_near_the_write_limit_keeps_its_own_reason(gateway, failure, named):
+    clock, client = gateway["clock"], MagicMock()
+    by = clock.t + 5
+
+    def fails(**kw):
+        clock.t = by - 0.5
+        raise failure
+
+    client.update_by_query.side_effect = fails
+    unwritten, cut = {}, []
+    done = tr._stamp_by_hash(
+        client, "case-c1-amcache", "p.keyword", "h.keyword",
+        {"a.exe": {"": {"verdict": "SUSPICIOUS"}}}, unwritten=unwritten, by=by, cut=cut,
+    )  # fmt: skip
+    assert done == (0, 1) and unwritten == {"SUSPICIOUS": 1}
+    assert cut == [f"values 1-1 of 1 by hash, {why}" for why in named]
 
 
 def test_the_background_writes_keep_their_own_wait(gateway, monkeypatch):
@@ -501,6 +540,7 @@ def test_a_registry_value_write_ends_by_the_write_limit_and_is_named(gateway, na
         )
     first, second = cluster.values
     assert cluster.limits == [5]  # the second value's write never started
+    assert isinstance(cluster.limits[0], client_mod.TimeLeft)  # its retries share those 5 s
     assert res["unwritten_at_time_limit"] == [
         f"the value {first!r}, {tr._CUT_OFF}",
         f"the value {second!r}, {tr._NOT_STARTED}",
