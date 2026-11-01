@@ -55,12 +55,12 @@ class _Transport(Transport):
 
     def _within(self, limit, method, url, params, body, **kw):
         """One attempt at a time, each with what is left of `limit`, retried as
-        opensearch-py retries while a second of it is left."""
+        opensearch-py retries, as many times, while a second of it is left."""
         params.pop("request_timeout", None)
         end = time.monotonic() + limit
         token = _one_attempt.set(True)
         try:
-            while True:
+            for tries_left in range(self._max_retries, -1, -1):
                 left = end - time.monotonic()
                 try:
                     return super().perform_request(method, url, dict(params), body, left, **kw)
@@ -69,7 +69,7 @@ class _Transport(Transport):
                         retry = self.retry_on_timeout
                     else:
                         retry = isinstance(e, Unreachable) or e.status_code in self.retry_on_status
-                    if not retry or end - time.monotonic() < 1:
+                    if not retry or not tries_left or end - time.monotonic() < 1:
                         raise
         finally:
             _one_attempt.reset(token)
