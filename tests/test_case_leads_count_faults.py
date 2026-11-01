@@ -29,6 +29,20 @@ SHAPES = {  # a reply from only some shards that names no index
     "no index named": {"_shards": {"total": 2, "successful": 1, "failed": 1,
                                    "failures": [{"shard": 0, "reason": {"reason": "x"}}]}},
 }  # fmt: skip
+REG = {"shard": 0, "index": NAMES[1], "reason": {"reason": "x"}}
+NAMELESS = {"shard": 1, "reason": {"reason": "y"}}
+
+
+def _shards(ok, failed, *failures, **top):
+    return {**top, "_shards": {"total": 3, "successful": ok, "failed": failed,
+                               "failures": list(failures)}}  # fmt: skip
+
+
+MIXED = {  # a failure that names one index, beside a gap that names none
+    "named and timed out": _shards(2, 1, REG, timed_out=True),
+    "named and red index": _shards(1, 1, REG),
+    "named and no index named": _shards(1, 2, REG, NAMELESS),
+}
 RULE = {"buckets": [{"key": "R1", "doc_count": 5}]}
 HOST = {"h": {"buckets": [{"key": "hostA", "doc_count": 5, "v": RULE}]}}
 
@@ -92,3 +106,9 @@ def test_a_rules_count_from_only_some_shards_keeps_its_hosts_and_names_hayabusa(
     assert list(out.get("hosts", {})) == ["hostA"], out
     [note] = out.get("not_counted", [{}])
     assert note.get("artifacts") == ["hayabusa"], note
+
+
+@pytest.mark.parametrize("shape", sorted(MIXED))
+def test_a_triage_count_naming_one_index_beside_an_unnamed_gap_names_every_artifact(leads, shape):
+    [note] = leads(_Partial(TRIAGE, (MIXED[shape], {}))).get("not_counted", [{}])
+    assert note.get("artifacts") == ["registry", "shimcache"], note  # not the named index alone
