@@ -410,11 +410,11 @@ class SlowWrites(Cluster):
         return {"completed": True, "response": {"updated": len(values)}}
 
 
-def _slow_writes(gateway, monkeypatch, write_for):
+def _slow_writes(gateway, monkeypatch, write_for, n=ABOVE):
     clock = gateway["clock"]
     clock.step = 0.1  # the reads stop at 240 s, with some 2,400 values checked
     monkeypatch.setattr(time, "sleep", lambda s: setattr(clock, "t", clock.t + s))
-    return SlowWrites(clock, write_for, n=ABOVE)
+    return SlowWrites(clock, write_for, n=n)
 
 
 def test_values_checked_by_the_time_limit_are_written_after_it(gateway, monkeypatch):
@@ -425,6 +425,13 @@ def test_values_checked_by_the_time_limit_are_written_after_it(gateway, monkeypa
     assert set(cluster.stamped.values()) == {"SUSPICIOUS"}
     assert "write_failures" not in res and "unwritten_at_time_limit" not in res
     assert max(t for t, _ in cluster.requests) > 240  # written after the reads stopped
+
+
+def test_an_early_write_keeps_the_request_limit(gateway, monkeypatch):
+    cluster = _slow_writes(gateway, monkeypatch, write_for=2, n=1200)  # reads end near 120 s
+    res = _tool(cluster)["shimcache"]
+    assert res["enriched"] == res["checked"] == 1200 == len(cluster.stamped)
+    assert max(cluster.write_limits) == tr.REQUEST_TIMEOUT  # not the 170 s or so left
 
 
 def test_writes_still_running_at_the_write_limit_are_named_and_nothing_runs_after_it(
