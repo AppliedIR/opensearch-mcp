@@ -19,7 +19,7 @@ from opensearchpy.exceptions import (
 )
 from opensearchpy.exceptions import ConnectionError as OSConnectionError
 from sift_common import close_tool_arguments, show_tool_replies, visible_surrogates
-from sift_common.audit import AuditWriter
+from sift_common.audit import AuditWriter, is_case
 
 from opensearch_mcp.client import REQUEST_TIMEOUT, get_client
 from opensearch_mcp.ingest_counts import NOTE as _COUNTS_NOTE
@@ -1282,11 +1282,9 @@ def _no_index_matched(
         "error": f"No open index matches {index!r}: nothing was searched. "
         "Check the case id or index pattern."
     }
-    res = audit.resolve()
-    root = Path(res.audit_dir).parent if res.audit_dir else Path(res.path)
-    if queried and queried != root.name:
-        params = {**params, "queried_case": queried}
-    if aid := audit.log(tool=tool, params=params, result_summary="no open index matched"):
+    res, entry = audit.resolve(), {"params": params}  # one case per call, as a query
+    _entry_case(res, queried, entry)
+    if aid := audit.log(tool, result_summary="no open index matched", case_dir=res, **entry):
         err["audit_id"] = aid
     return err
 
@@ -1586,6 +1584,19 @@ def _ingest_params(result: dict) -> dict:
     return out
 
 
+def _entry_case(res, queried: str, entry: dict) -> Path | None:
+    """The case a call's entry goes to (beside VHIR_AUDIT_DIR, or the case while
+    it is one), or None; the entry is then that case's, and a query naming
+    another case (`queried`, the tool's case_id) says which case it read."""
+    root = Path(res.audit_dir).parent if res.audit_dir else Path(res.path)
+    if not (res.audit_dir or (res.outcome == "case" and is_case(root))):
+        return None
+    entry.setdefault("case_id", root.name)  # that case's, too
+    if queried and queried != root.name:
+        entry["params"] = {**(entry.get("params") or {}), "queried_case": queried}
+    return root
+
+
 def _logged_query(resp: dict, queried: str = "", **entry) -> dict:
     """Write a query's audit entry, and save its response, as returned to the
     AI, beside it: `extractions/<audit id>/response.json`, its SHA-256 on the
@@ -1596,7 +1607,7 @@ def _logged_query(resp: dict, queried: str = "", **entry) -> dict:
     import contextlib
     import hashlib
 
-    from sift_common.audit import AuditOutcome, is_case, mkdir_in_case
+    from sift_common.audit import AuditOutcome, mkdir_in_case
 
     # One case per call, taken as it starts: the id is minted for it, and the
     # response and the entry go to it only while it is still a case
@@ -1605,8 +1616,7 @@ def _logged_query(resp: dict, queried: str = "", **entry) -> dict:
     out = {**resp, "audit_id": aid}
     saved = None
     # Beside VHIR_AUDIT_DIR (not a case: made as needed), or in the case
-    root = Path(res.audit_dir).parent if res.audit_dir else Path(res.path)
-    if res.audit_dir or (res.outcome == "case" and is_case(root)):
+    if root := _entry_case(res, queried, entry):
         try:
             if res.audit_dir:
                 folder = root / "extractions" / aid
@@ -1623,9 +1633,6 @@ def _logged_query(resp: dict, queried: str = "", **entry) -> dict:
             if res.audit_dir or is_case(root):  # not a case moved away
                 why = f"its response was not saved ({e})"
                 return AuditOutcome("write_failed", detail=why).note(dict(resp))
-        entry.setdefault("case_id", root.name)  # that case's, too
-        if queried and queried != root.name:
-            entry["params"] = {**(entry.get("params") or {}), "queried_case": queried}
     extra = {"response": saved} if saved else None
     outcome = audit.record(audit_id=aid, extra=extra, case_dir=res, **entry)
     if outcome.audit_id is None:

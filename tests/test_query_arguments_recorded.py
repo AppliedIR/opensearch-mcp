@@ -1,6 +1,7 @@
 # ruff: noqa: F811 - `cases` is the fixture imported below
 """A query's audit entry carries every argument that shapes its answer, with the value
-used, on the result path and on the no-index path.
+used, on the result path and on the no-index path. Both paths take the call's case
+once and record it, and the case a query named, by the same rule.
 
 The audit writer is real; OpenSearch is the stand-in from test_partial_shard_answers.
 """
@@ -10,6 +11,8 @@ from __future__ import annotations
 import pytest
 from test_partial_shard_answers import Cluster
 from test_query_record_and_errors import BRAVO, OK, ask, cases, entries  # noqa: F401
+
+from opensearch_mcp import server as srv
 
 NONE = {"total": 0, "successful": 0, "skipped": 0, "failed": 0}  # nothing was searched
 WIN = {"time_from": "2026-01-01T00:00:00Z", "time_to": "2026-01-02T00:00:00Z"}
@@ -159,3 +162,75 @@ def test_a_window_in_the_query_string_is_recorded(cases, monkeypatch):
         query=q,
     )
     assert _params(root, reply)["query"] == q
+
+
+INDEX = {"alpha": "case-a1a100000001-evtx-0", "bravo": BRAVO}
+
+
+def _where(root, reply):
+    """Each copy of the reply's entry: (folder it is in, its case_id, its queried_case)."""
+    return [(c, e["case_id"], e["params"].get("queried_case", ""))
+            for c in ("alpha", "bravo", "run") for e in entries(root / c)
+            if e.get("audit_id") == reply.get("audit_id")]  # fmt: skip
+
+
+def _matched_and_not(root, activate, monkeypatch, tool, named, switch=""):
+    """Where the entry of a query of case `named` goes when an index matches and
+    when none does, alpha active as each call starts (and `switch` once it has
+    taken its case)."""
+    real = srv.audit.resolve
+
+    def resolve(*a, **kw):
+        r = real(*a, **kw)
+        if switch:
+            activate(switch)
+        return r
+
+    monkeypatch.setattr(srv.audit, "resolve", resolve)
+    got, index = [], INDEX[named]
+    for cluster, extra in ((Cluster(OK, total=1, indices=[index]), {}),
+                           (Cluster(NONE, indices=[index]), {"index": index})):  # fmt: skip
+        activate("alpha")
+        reply = ask(monkeypatch, tool, cluster=cluster, case_id=named, **extra)
+        assert ("nothing was searched" in reply.get("error", "")) == bool(extra), reply
+        got.append(_where(root, reply))
+    return got
+
+
+@pytest.mark.parametrize(
+    "case_dir, named, want",
+    [("", "bravo", ("alpha", "alpha", "bravo")), ("bravo", "alpha", ("bravo", "bravo", "alpha"))],
+    ids=["the-active-case", "VHIR_CASE_DIR-not-the-pointer"],
+)
+@pytest.mark.parametrize("tool", ["idx_count", *CALLS])
+def test_a_query_matching_no_index_records_its_case_as_a_matched_one(
+    cases, monkeypatch, tool, case_dir, named, want
+):
+    root, activate = cases
+    if case_dir:
+        monkeypatch.setenv("VHIR_CASE_DIR", str(root / case_dir))
+    matched, unmatched = _matched_and_not(root, activate, monkeypatch, tool, named)
+    assert matched == [want]
+    assert unmatched == matched
+
+
+@pytest.mark.parametrize("tool", ["idx_count", *CALLS])
+def test_with_an_audit_dir_set_both_answers_record_the_same(cases, monkeypatch, tool):
+    root, activate = cases
+    monkeypatch.setenv("VHIR_AUDIT_DIR", str(root / "run" / "audit"))
+    matched, unmatched = _matched_and_not(root, activate, monkeypatch, tool, "bravo")
+    assert matched == [("run", "run", "bravo")]
+    assert unmatched == matched
+
+
+@pytest.mark.parametrize(
+    "named, want",
+    [("bravo", ("alpha", "alpha", "bravo")), ("alpha", ("alpha", "alpha", ""))],
+    ids=["another-case-named", "the-active-case-named"],
+)
+@pytest.mark.parametrize("tool", ["idx_count", "idx_search"])
+def test_a_case_switch_mid_call_never_splits_the_entry(cases, monkeypatch, tool, named, want):
+    root, activate = cases
+    matched, unmatched = _matched_and_not(root, activate, monkeypatch, tool, named, switch="bravo")
+    assert matched == [want]
+    assert unmatched == matched
