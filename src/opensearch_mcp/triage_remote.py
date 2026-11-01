@@ -715,9 +715,10 @@ def _ubq_to_completion(
         deadline = by
 
     def limit() -> dict:  # each request's own limit inside the deadline
-        return (
-            {} if deadline is None else {"request_timeout": max(1.0, deadline - time.monotonic())}
-        )
+        if deadline is None:
+            return {}
+        left = max(1.0, deadline - time.monotonic())
+        return {"request_timeout": left if by is None else min(REQUEST_TIMEOUT, left)}
 
     resp = client.update_by_query(
         index=index,
