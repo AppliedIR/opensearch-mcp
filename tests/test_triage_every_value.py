@@ -209,7 +209,7 @@ def test_the_tool_call_stops_at_its_time_limit_and_says_what_it_left(gateway, st
     paged = [t for t, name in gateway["at"] if name == "check_file"]
     assert 240 - step <= paged[-1] + step <= 240 + step + 1e-6, paged[-1]  # one check past it
     late = [name for t, name in gateway["at"] if t >= 240]
-    assert set(late) <= {"check_service"}  # the service checks are not bounded yet
+    assert late == []  # nothing is checked after it, the service checks included
     assert 0 < sum(details[k]["checked"] for k in AGG) < ABOVE
     for k in AGG:
         reason = details[k]["reason"]
@@ -321,3 +321,181 @@ def test_the_refresh_before_the_checks_keeps_its_short_limit(gateway):
     cluster = Cluster(n=1)
     _tool(cluster)
     assert cluster.indices.refresh.call_args.kwargs.get("request_timeout") == 10
+
+
+class SlowPages(Cluster):
+    """Each composite page takes its whole request limit on the clock and times out,
+    from page `hang` on; the pages before it answer at once."""
+
+    def __init__(self, clock, hang=1, **kw):
+        super().__init__(**kw)
+        self.clock, self.hang, self.pages = clock, hang, []  # (start, limit) of each page
+
+    def search(self, index, body, **kw):
+        if "composite" not in str(body.get("aggs")):
+            return super().search(index, body, **kw)
+        limit = kw.get("request_timeout")
+        self.pages.append((self.clock.t - 1000.0, limit))
+        if len(self.pages) >= self.hang:
+            from opensearchpy import ConnectionTimeout
+
+            self.clock.t += limit or 120
+            raise ConnectionTimeout("TIMEOUT", "timed out", None)
+        return super().search(index, body, **kw)
+
+
+def test_each_page_of_the_tool_call_waits_only_for_what_is_left(gateway):
+    gateway["clock"].step = 0.1  # 100 s a 1,000-value page
+    cluster = SlowPages(gateway["clock"], hang=10**6, n=ABOVE)
+    _tool(cluster)
+    assert cluster.pages and all(0 < limit <= max(1.0, 240 - t) for t, limit in cluster.pages)
+    assert all(limit <= 120 for _, limit in cluster.pages)  # never past the request limit
+
+
+def test_a_page_that_hangs_at_the_time_limit_is_a_stop_not_a_search_error(gateway):
+    gateway["clock"].step = 0.2  # the first page's checks take 200 s
+    cluster = SlowPages(gateway["clock"], hang=2, n=ABOVE)
+    details = _tool(cluster)
+    start, limit = cluster.pages[1]
+    assert 200 <= start < 240 and limit == pytest.approx(240 - start)
+    assert gateway["clock"].t - 1000.0 <= 240 + 1
+    for k in AGG:
+        if k in details and details[k].get("status") == "failed":
+            assert "stopped at the tool call's time limit" in details[k]["reason"], details[k]
+
+
+def test_the_background_pages_keep_the_client_limit(gateway):
+    cluster = SlowPages(gateway["clock"], hang=10**6, n=10)
+    _background(cluster)
+    assert cluster.pages and {limit for _, limit in cluster.pages} == {None}
+
+
+class SlowWrites(Cluster):
+    """Each stamp write runs `write_for` seconds on the clock, and its values'
+    stamps land only when it finishes. Every request is logged with its limit."""
+
+    def __init__(self, clock, write_for, **kw):
+        super().__init__(**kw)
+        self.clock, self.write_for = clock, write_for
+        self.stamped, self.running, self.requests, self.write_limits = {}, {}, [], []
+        self.tasks = MagicMock()
+        self.tasks.get.side_effect = self._task
+
+    def _log(self, kw):
+        self.requests.append((self.clock.t - 1000.0, kw.get("request_timeout")))
+
+    def search(self, index, body, **kw):
+        self._log(kw)
+        return super().search(index, body, **kw)
+
+    def update_by_query(self, index, body, **kw):
+        self._log(kw)
+        params = body.get("script", {}).get("params", {})
+        if kw.get("wait_for_completion") is not False or "verdict" not in params:
+            return {"updated": 0}  # the clear and the rules: nothing this stand-in stamps
+        query = body["query"]
+        terms = query["terms"] if "terms" in query else query["bool"]["filter"][0]["terms"]
+        self.write_limits.append(kw.get("request_timeout"))
+        task = f"n:{len(self.running) + 1}"
+        self.running[task] = (self.clock.t, next(iter(terms.values())), params["verdict"])
+        return {"task": task}
+
+    def _task(self, task_id, **kw):
+        self._log(kw)
+        self.write_limits.append(kw.get("request_timeout"))
+        started, values, verdict = self.running[task_id]
+        if self.clock.t - started < self.write_for:
+            return {"completed": False}
+        self.stamped.update(dict.fromkeys(values, verdict))
+        return {"completed": True, "response": {"updated": len(values)}}
+
+
+def _slow_writes(gateway, monkeypatch, write_for):
+    clock = gateway["clock"]
+    clock.step = 0.1  # the reads stop at 240 s, with some 2,400 values checked
+    monkeypatch.setattr(time, "sleep", lambda s: setattr(clock, "t", clock.t + s))
+    return SlowWrites(clock, write_for, n=ABOVE)
+
+
+def test_values_checked_by_the_time_limit_are_written_after_it(gateway, monkeypatch):
+    cluster = _slow_writes(gateway, monkeypatch, write_for=2)
+    res = _tool(cluster)["shimcache"]
+    assert 0 < res["checked"] < ABOVE
+    assert res["enriched"] == res["checked"] == len(cluster.stamped)
+    assert set(cluster.stamped.values()) == {"SUSPICIOUS"}
+    assert "write_failures" not in res and "unwritten_at_time_limit" not in res
+    assert max(t for t, _ in cluster.requests) > 240  # written after the reads stopped
+
+
+def test_writes_still_running_at_the_write_limit_are_named_and_nothing_runs_after_it(
+    gateway, monkeypatch
+):
+    cluster = _slow_writes(gateway, monkeypatch, write_for=20)  # two writes fit after 240 s
+    details = _tool(cluster)
+    assert all(
+        t <= 290 and (limit is None or t + limit <= 290 + 1e-6) for t, limit in cluster.requests
+    ), max(cluster.requests)
+    assert [name for t, name in gateway["at"] if t >= 240] == []
+    res = details["shimcache"]
+    n, written = res["checked"], len(cluster.stamped)
+    assert res["enriched"] == written == 1000  # only the writes that returned
+    assert res["write_failures"] == n - written
+    cut = res["unwritten_at_time_limit"]
+    assert len(cut) == len(range(0, n, 500)) - 2
+    assert cut[0] == f"SUSPICIOUS values 1001-1500 of {n}, {tr._CUT_OFF}"
+    assert all(c.endswith((tr._CUT_OFF, tr._NOT_STARTED)) for c in cut)
+    reason = res["reason"]
+    assert res["status"] == "failed" and f"(SUSPICIOUS {n - written})" in reason
+    assert f"{len(cut)} of those writes were stopped by the tool call's time limit" in reason
+    assert "the cluster may still finish it" in reason and "Tell the examiner" in reason
+    assert "a re-run writes the same verdicts" in reason and "--" not in reason
+    for k in ("evtx_svc", "vol_svcs", "registry_svcs"):
+        assert details[k]["status"] == "failed", details[k]
+        assert details[k]["reason"].startswith("not started: the tool call's time limit")
+    cluster.write_for = 0  # a re-run on a cluster that keeps up writes the same verdicts
+    again = _tool(cluster)["shimcache"]
+    assert again["enriched"] == again["checked"] == len(cluster.stamped) >= n
+    assert set(cluster.stamped.values()) == {"SUSPICIOUS"}
+
+
+def test_the_background_writes_keep_their_own_wait(gateway, monkeypatch):
+    cluster = _slow_writes(gateway, monkeypatch, write_for=20)
+    res = _background(cluster)["shimcache"]
+    assert res["status"] == "complete" and res["enriched"] == ABOVE, res
+    assert set(cluster.write_limits) == {None}  # the client's own
+
+
+class HangingValueWrites(Cluster):
+    """Each registry value's stamp write takes its whole request limit and times out."""
+
+    def __init__(self, clock, **kw):
+        super().__init__(**kw)
+        self.clock, self.limits = clock, []
+
+    def update_by_query(self, index, body, **kw):
+        if "verdict" not in body.get("script", {}).get("params", {}):
+            return super().update_by_query(index, body, **kw)
+        from opensearchpy import ConnectionTimeout
+
+        self.limits.append(kw.get("request_timeout"))
+        self.clock.t += kw.get("request_timeout") or 120
+        raise ConnectionTimeout("TIMEOUT", "timed out", None)
+
+
+@pytest.mark.parametrize("name", ["registry_run", "registry_activestub"])
+def test_a_registry_value_write_ends_by_the_write_limit_and_is_named(gateway, name):
+    cluster = HangingValueWrites(gateway["clock"], n=2)
+    by = gateway["clock"].t + 5
+    if name == "registry_run":
+        res = tr._enrich_registry_run_keys(cluster, "c1", write_deadline=by)
+    else:
+        res = tr._enrich_registry_check_file(
+            cluster, "c1", {"match_all": {}}, "ValueData", name, write_deadline=by
+        )
+    first, second = cluster.values
+    assert cluster.limits == [5]  # the second value's write never started
+    assert res["unwritten_at_time_limit"] == [
+        f"the value {first!r}, {tr._CUT_OFF}",
+        f"the value {second!r}, {tr._NOT_STARTED}",
+    ]
+    assert res["write_failures"] == 2 and res["enriched"] == 0 and res["status"] == "failed"
