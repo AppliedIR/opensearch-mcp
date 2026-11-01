@@ -240,7 +240,9 @@ def _case_leads(client, cid: str, scope, names=()) -> dict:
             failed = info.get("failed_shards", []) if isinstance(info, dict) else []
             into.update({f.get("index") for f in failed if isinstance(f, dict)} or covered(index))
             return {}
-        into.update(f.get("index") for f in got.get("_shards", {}).get("failures", []))
+        parts, gap = _gap_parts(got)  # the indices it names, else all it read
+        named = set(gap["failed_indices"])  # (a timeout, a red index, a failure with no index)
+        into.update(covered(index) if len(parts) > bool(named) or "?" in named else named)
         return got.get("aggregations", {})
 
     def per_host(index, query, field, inner=None, into=unread):
