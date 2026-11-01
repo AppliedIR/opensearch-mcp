@@ -1,10 +1,13 @@
 """Centralized OpenSearch client factory."""
 
+import contextvars
 import http.client
+import time
 from pathlib import Path
 
 import yaml
-from opensearchpy import ConnectionTimeout, OpenSearch, Transport
+from opensearchpy import ConnectionError as Unreachable
+from opensearchpy import ConnectionTimeout, OpenSearch, Transport, TransportError
 
 from opensearch_mcp.paths import vhir_dir
 
@@ -22,17 +25,54 @@ REQUEST_TIMEOUT = 120
 _WORK = "/_search /_count /_doc/ /_mget /_bulk _by_query /_tasks/ /_field_caps".split()
 
 
+class TimeLeft(float):
+    """A request limit that is what is left of a tool call's time limit. Its
+    retries share it: none starts past it, and each waits only what is left.
+    Any other limit keeps opensearch-py's retries, each with the whole limit."""
+
+
+_one_attempt = contextvars.ContextVar("one_attempt", default=False)
+
+
 class _Transport(Transport):
+    max_retries = property(  # none inside a TimeLeft request: it retries itself
+        lambda self: 0 if _one_attempt.get() else self._max_retries,
+        lambda self, n: setattr(self, "_max_retries", n),
+    )
+
     def perform_request(self, method, url, params=None, body=None, timeout=None, **kw):
         params = dict(params or {})
         if not (timeout or params.get("request_timeout")):
             params["request_timeout"] = REQUEST_TIMEOUT if any(w in url for w in _WORK) else 10
         limit = timeout or params["request_timeout"]
         try:
+            if isinstance(limit, TimeLeft):
+                return self._within(limit, method, url, params, body, **kw)
             return super().perform_request(method, url, params, body, timeout, **kw)
         except ConnectionTimeout as e:
             e.limit = limit  # the one in force, for the timeout reply
             raise
+
+    def _within(self, limit, method, url, params, body, **kw):
+        """One attempt at a time, each with what is left of `limit`, retried as
+        opensearch-py retries while a second of it is left."""
+        params.pop("request_timeout", None)
+        end = time.monotonic() + limit
+        token = _one_attempt.set(True)
+        try:
+            while True:
+                left = end - time.monotonic()
+                try:
+                    return super().perform_request(method, url, dict(params), body, left, **kw)
+                except TransportError as e:
+                    if isinstance(e, ConnectionTimeout):
+                        retry = self.retry_on_timeout
+                    else:
+                        retry = isinstance(e, Unreachable) or e.status_code in self.retry_on_status
+                    if not retry or end - time.monotonic() < 1:
+                        raise
+        finally:
+            _one_attempt.reset(token)
 
 
 def get_client(config_path: Path | None = None) -> OpenSearch:

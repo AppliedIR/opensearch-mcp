@@ -11,9 +11,9 @@ import re
 import sys
 import time
 
-from opensearchpy import OpenSearch
+from opensearchpy import ConnectionTimeout, OpenSearch
 
-from opensearch_mcp.client import REQUEST_TIMEOUT
+from opensearch_mcp.client import REQUEST_TIMEOUT, TimeLeft
 from opensearch_mcp.gateway import call_tool, gateway_available
 from opensearch_mcp.winsplit import _program
 
@@ -45,6 +45,7 @@ def _search_outcome(e: Exception) -> dict:
 
 
 _MAX_CONSECUTIVE_FAILURES = 3
+_NAMED = 5  # the writes the time limit stopped that a reply names; the rest it counts
 
 
 class _WriteFailed(Exception):
@@ -55,7 +56,7 @@ class _TimeLimit(TimeoutError):
     """A stamp write the tool call's time limit kept from starting, or cut off."""
 
 
-_NOT_STARTED = "not started: under a second was left of the tool call's time limit"
+_NOT_STARTED = "not started: too little was left of the tool call's time limit to finish it"
 _CUT_OFF = "still running at the tool call's time limit; the cluster may still finish it"
 
 
@@ -67,14 +68,17 @@ def _write_limit(by) -> dict:
     left = by - time.monotonic()
     if left < 1:
         raise _TimeLimit(_NOT_STARTED)
-    return {"request_timeout": min(REQUEST_TIMEOUT, left)}
+    return {"request_timeout": TimeLeft(min(REQUEST_TIMEOUT, left))}
 
 
 def _cut(by, e: Exception) -> str | None:
-    """Why a failed stamp write failed, when it was the time limit."""
+    """Why a failed stamp write failed, when it was the time limit: a timeout
+    within a second of it. Any other failure keeps its own reason."""
     if isinstance(e, _TimeLimit):
         return str(e)
-    return _CUT_OFF if by is not None and time.monotonic() >= by - 1 else None
+    e = e.__cause__ if isinstance(e, _WriteFailed) else e
+    timed_out = isinstance(e, (TimeoutError, ConnectionTimeout))
+    return _CUT_OFF if timed_out and by is not None and time.monotonic() >= by - 1 else None
 
 
 def _ubq(client, **kw):
@@ -114,10 +118,11 @@ def _loop_result(
     if cut:
         reasons.append(
             f"{len(cut)} of those writes were stopped by the tool call's time limit and count "
-            "as unwritten: " + "; ".join(cut) + ". Tell the examiner; a re-run writes the same "
-            "verdicts, and at the same cluster pace stops at the same point"
+            "as unwritten, named in unwritten_at_time_limit. Tell the examiner; a re-run writes "
+            "the same verdicts, and at the same cluster pace stops at the same point"
         )
-        counts["unwritten_at_time_limit"] = cut
+        more = [f"and {len(cut) - _NAMED} more"] if len(cut) > _NAMED else []
+        counts["unwritten_at_time_limit"] = cut[:_NAMED] + more
     if reasons:
         return {"status": "failed", "reason": "; ".join(reasons), **counts}
     return {"status": "complete", **counts}
@@ -708,17 +713,18 @@ def _ubq_to_completion(
     caller would carry on, and stamp, while it still runs. Polling the task
     gives the true count, and nothing after it starts first. A deadline (a
     time.monotonic() value) ends the wait and each request at it as well. `by`
-    is stricter, for a stamp write: one with under a second left doesn't
+    is stricter, for a stamp write: one its first poll would cut doesn't
     start, every request it makes ends by it, and one it stops raises _TimeLimit."""
     if by is not None:
-        _write_limit(by)  # under a second left: not started
+        if by - time.monotonic() < poll + 1:  # the cut below, at its first poll
+            raise _TimeLimit(_NOT_STARTED)
         deadline = by
 
     def limit() -> dict:  # each request's own limit inside the deadline
         if deadline is None:
             return {}
         left = max(1.0, deadline - time.monotonic())
-        return {"request_timeout": left if by is None else min(REQUEST_TIMEOUT, left)}
+        return {"request_timeout": TimeLeft(left if by is None else min(REQUEST_TIMEOUT, left))}
 
     resp = client.update_by_query(
         index=index,
@@ -1342,7 +1348,7 @@ def _enrich_registry_persistence(client, case_ix, on_progress=None, deadline=Non
         if (left := deadline - time.monotonic()) < 1:
             not_run += 1
             raise TimeoutError
-        return client.update_by_query(**kw, request_timeout=min(left, REQUEST_TIMEOUT))
+        return client.update_by_query(**kw, request_timeout=TimeLeft(min(left, REQUEST_TIMEOUT)))
 
     def _seen(resp, name):  # a rule whose query matched no row had nothing to check
         if not resp.get("total", 0):

@@ -22,7 +22,7 @@ from pathlib import Path
 
 import yaml
 
-from opensearch_mcp.client import REQUEST_TIMEOUT
+from opensearch_mcp.client import REQUEST_TIMEOUT, TimeLeft
 from opensearch_mcp.paths import sanitize_index_component
 
 
@@ -324,7 +324,7 @@ class Distinct:
             kw = self.search_kw
             if self.deadline is not None:  # a page waits only for what's left of the deadline
                 left = self.deadline - time.monotonic()
-                kw = {**kw, "request_timeout": max(1.0, min(REQUEST_TIMEOUT, left))}
+                kw = {**kw, "request_timeout": TimeLeft(max(1.0, min(REQUEST_TIMEOUT, left)))}
             try:
                 resp = self.client.search(index=self.index, body=body, **kw)
                 shards = resp.get("_shards") or {}
