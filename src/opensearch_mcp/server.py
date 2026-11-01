@@ -1271,14 +1271,21 @@ def _searched_nothing(result: dict) -> bool:
     return (result.get("_shards") or {}).get("total") == 0
 
 
-def _no_index_matched(result: dict, index: str, tool: str, params: dict) -> dict | None:
-    """An error when nothing was searched, audited as tool's call."""
+def _no_index_matched(
+    result: dict, index: str, tool: str, params: dict, queried: str = ""
+) -> dict | None:
+    """An error when nothing was searched, audited as tool's call; a query naming
+    another case (`queried`) says which case it read, as `_logged_query` does."""
     if not _searched_nothing(result):
         return None
     err = {
         "error": f"No open index matches {index!r}: nothing was searched. "
         "Check the case id or index pattern."
     }
+    res = audit.resolve()
+    root = Path(res.audit_dir).parent if res.audit_dir else Path(res.path)
+    if queried and queried != root.name:
+        params = {**params, "queried_case": queried}
     if aid := audit.log(tool=tool, params=params, result_summary="no open index matched"):
         err["audit_id"] = aid
     return err
@@ -1885,16 +1892,19 @@ def idx_search(
         "sort": sort_body,
         "size": limit,
     }
-    if offset > 0:
-        search_body["from"] = min(offset, 10000)  # OpenSearch max_result_window
+    offset = max(0, min(offset, 10000))  # OpenSearch max_result_window
+    if offset:
+        search_body["from"] = offset
 
     result = _os_call(
         client.search,
         index=index,
         body=search_body,
     )
-    params = {"query": query, "index": requested, "scope": index, "limit": limit}
-    if err := _no_index_matched(result, index, "idx_search", params):
+    params = {"query": query, "index": requested, "scope": index, "limit": limit,
+              "offset": offset, "sort": sort, "compact": compact,
+              "time_from": time_from, "time_to": time_to}  # fmt: skip
+    if err := _no_index_matched(result, index, "idx_search", params, case_id):
         return err
 
     total = result["hits"]["total"]["value"]
@@ -2002,7 +2012,7 @@ def idx_count(
         },
     )
     params = {"query": query, "index": requested, "scope": index}
-    if err := _no_index_matched(result, index, "idx_count", params):
+    if err := _no_index_matched(result, index, "idx_count", params, case_id):
         return err
     count = result["hits"]["total"]["value"]
     resp = {"count": count, **_shard_gap(result, case_id)}
@@ -2063,8 +2073,8 @@ def idx_aggregate(
             "track_total_hits": True,  # total_docs is reported; otherwise it stops at 10,000
         },
     )
-    params = {"field": field, "query": query, "index": requested, "scope": index}
-    if err := _no_index_matched(result, index, "idx_aggregate", params):
+    params = {"field": field, "query": query, "index": requested, "scope": index, "limit": limit}
+    if err := _no_index_matched(result, index, "idx_aggregate", params, case_id):
         return err
 
     buckets = [
@@ -2199,8 +2209,9 @@ def idx_timeline(
             "track_total_hits": True,  # total_docs is reported; otherwise it stops at 10,000
         },
     )
-    params = {"query": query, "index": requested, "scope": index, "interval": interval}
-    if err := _no_index_matched(result, index, "idx_timeline", params):
+    params = {"query": query, "index": requested, "scope": index, "interval": interval,
+              "time_field": time_field, "time_from": time_from, "time_to": time_to}  # fmt: skip
+    if err := _no_index_matched(result, index, "idx_timeline", params, case_id):
         return err
 
     hist_result = result["aggregations"]["timeline"]
@@ -2275,8 +2286,8 @@ def idx_field_values(
             "size": 0,
         },
     )
-    params = {"field": field, "query": query, "index": requested, "scope": index}
-    if err := _no_index_matched(result, index, "idx_field_values", params):
+    params = {"field": field, "query": query, "index": requested, "scope": index, "limit": limit}
+    if err := _no_index_matched(result, index, "idx_field_values", params, case_id):
         return err
 
     values = [
