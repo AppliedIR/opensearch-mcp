@@ -83,6 +83,7 @@ def parse_timeline(
         purpose="Parse the Windows 10 Timeline (ActivitiesCache.db)",
         hostname=hostname,
         produced_by=produced,
+        link=list(produced),  # the run names the staging it reads
     )
     if not csv_files:
         raise RuntimeError("WxTCmd produced no CSV output")

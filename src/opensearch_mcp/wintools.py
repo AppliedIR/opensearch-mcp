@@ -51,8 +51,10 @@ def run_windows_tool(
     purpose: str,
     input_files: list[str] | None = None,
     timeout: int = 300,
+    produced_by: list[str] | None = None,
 ) -> dict:
-    """Call run_windows_command on wintools-mcp via gateway REST API."""
+    """Call run_windows_command on wintools-mcp via gateway REST API.
+    ``produced_by``: the ids of the steps that wrote the inputs (the staging)."""
     arguments: dict = {
         "command": command,
         "purpose": purpose,
@@ -61,6 +63,8 @@ def run_windows_tool(
     }
     if input_files:
         arguments["input_files"] = input_files
+    if produced_by:
+        arguments["produced_by"] = produced_by
     try:
         return call_tool("run_windows_command", arguments, timeout=timeout + 30)
     except Exception as e:
@@ -78,6 +82,7 @@ def run_tool_and_get_csv(
     purpose: str = "",
     hostname: str = "",
     produced_by: list | None = None,
+    link: list[str] | None = None,
 ) -> list[Path]:
     """Run an EZ tool on Windows and return paths to CSV output files.
 
@@ -86,8 +91,9 @@ def run_tool_and_get_csv(
     Converts all paths to UNC for Windows accessibility.
 
     ``produced_by`` gets the ids of what produced the CSVs: the staging step
-    (which records the copy) and the
-    wintools call's audit id.
+    (which records the copy, before the call that names it) and the wintools
+    call's audit id. ``link``: the ids of a staging the caller recorded
+    itself; the call names them with this function's own.
     """
     import shutil
 
@@ -128,6 +134,10 @@ def run_tool_and_get_csv(
         else:
             shutil.copy2(str(evidence), str(staging / evidence.name))
             copied = [(evidence, staging / evidence.name)]
+        from opensearch_mcp import ops
+
+        # recorded before the run that reads the copy, which names it
+        staged = [ops.staging_step(copied, tool_binary)]
         # Convert staged path to UNC
         rel = str(staging.relative_to(case_dir))
         unc_evidence = _to_unc_path(rel)
@@ -135,6 +145,7 @@ def run_tool_and_get_csv(
         # Already under case dir — convert to UNC
         rel = str(evidence.resolve().relative_to(case_dir.resolve()))
         unc_evidence = _to_unc_path(rel)
+        staged = []
 
     cmd = [tool_binary, input_flag, unc_evidence]
     if output_dir:
@@ -142,16 +153,13 @@ def run_tool_and_get_csv(
     if extra_args:
         cmd.extend(extra_args)
 
-    if needs_staging:  # recorded before the call: the copy it reads comes first
-        from opensearch_mcp import ops
-
-        staged = ops.staging_step(copied, tool_binary)
-        if produced_by is not None:
-            produced_by.append(staged)
+    if produced_by is not None:  # before the call: the copy it reads comes first
+        produced_by.extend(staged)
     result = run_windows_tool(
         command=cmd,
         purpose=purpose or f"Run {tool_binary}",
         input_files=[unc_evidence],
+        produced_by=[*(link or []), *staged],
     )
     called = str(result.get("audit_id") or "") if isinstance(result, dict) else ""
     if produced_by is not None and called:

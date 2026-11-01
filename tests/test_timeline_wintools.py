@@ -18,7 +18,7 @@ from unittest.mock import MagicMock
 import pytest
 from _helpers import make_windows_tree
 from sift_common.audit import AuditWriter
-from test_ingest_steps import C12, _fake_wintools, case  # noqa: F401
+from test_ingest_steps import C12, _entries, _fake_wintools, case  # noqa: F401
 
 from opensearch_mcp import ingest
 from opensearch_mcp import write_context as wc
@@ -89,6 +89,9 @@ def test_the_database_file_reaches_f_with_its_companions_staged(case, monkeypatc
     staged = case / "extractions" / "timeline" / "RD01" / "tdungan" / "8869d58b59727812"
     assert sorted(f.name for f in staged.iterdir()) == [
         "ActivitiesCache.db", "ActivitiesCache.db-shm", "ActivitiesCache.db-wal"]  # fmt: skip
+    (step,) = [e for e in _entries(case) if e["tool"] == "stage_for_wintools"]
+    ((named, trail),) = real.sent  # the run names the staging
+    assert named == [step["audit_id"]] and step["audit_id"] in trail
 
 
 def test_without_wintools_each_database_names_why(case, monkeypatch):  # noqa: F811

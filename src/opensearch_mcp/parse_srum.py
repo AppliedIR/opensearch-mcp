@@ -143,6 +143,7 @@ def _parse_srum_wintools(
         purpose="Parse SRUM database for resource usage monitoring",
         hostname=hostname,
         produced_by=produced,
+        link=list(produced),  # the run names the staging it reads
     )
 
     if not csv_files:

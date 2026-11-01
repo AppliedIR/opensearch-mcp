@@ -329,25 +329,28 @@ def test_srum_s_plaso_fallback_step_names_the_database_and_the_jsonl_it_wrote(ca
 
 def _fake_wintools(case: Path, monkeypatch, csv_name: str = "SrumECmd_Output.csv"):
     """run_windows_command through the gateway: it writes the tool's CSV into
-    the case's extractions and answers with its own audit id."""
+    the case's extractions and answers with its own audit id. ``run.sent``: each
+    call's produced_by, with the steps already in the trail."""
     from opensearch_mcp import wintools
 
-    def run(command, purpose, input_files=None, timeout=300):
+    def run(command, purpose, input_files=None, timeout=300, produced_by=None):
+        run.sent.append((produced_by, [e["audit_id"] for e in _entries(case)]))
         out = case / "extractions" / "wintools-out"
         out.mkdir(parents=True, exist_ok=True)
         (out / csv_name).write_text("a,b\n1,2\n")
         return {"success": True, "audit_id": "wintools-steve-20261009-007",
                 "csv_output_dir": "extractions/wintools-out"}  # fmt: skip
 
+    run.sent = []
     monkeypatch.setattr(wintools, "run_windows_tool", run)
     monkeypatch.setattr(wintools, "_to_unc_path", lambda rel: f"\\\\sift\\cases\\{rel}")
     return case / "extractions" / "wintools-out" / csv_name
 
 
-def test_a_wintools_staging_copy_is_a_step_that_keeps_the_wintools_call_s_id(
+def test_a_wintools_staging_copy_is_a_step_recorded_before_the_call_that_names_it(
     case, tmp_path, monkeypatch
 ):
-    from opensearch_mcp import ops
+    from opensearch_mcp import ops, wintools
     from opensearch_mcp.wintools import run_tool_and_get_csv
 
     prefetch = tmp_path / "mnt" / "vol1" / "Prefetch"  # outside the case: staged
@@ -366,6 +369,8 @@ def test_a_wintools_staging_copy_is_a_step_that_keeps_the_wintools_call_s_id(
     copy = case / "extractions" / "Prefetch-HOST1" / "CMD.EXE-1.pf"
     assert (o["path"], o["sha256"]) == (str(copy), _sha(copy))
     assert "wintools_audit_id" not in step
+    ((named, trail),) = wintools.run_windows_tool.sent
+    assert named == [step["audit_id"]] and step["audit_id"] in trail
     assert produced == [step["audit_id"], "wintools-steve-20261009-007"]
 
 
@@ -387,9 +392,9 @@ def test_r2_the_staging_step_is_written_before_the_wintools_call(
     run = wintools.run_windows_tool
     at_call: list = []
 
-    def recording_run(command, purpose, input_files=None, timeout=300):
+    def recording_run(command, purpose, input_files=None, timeout=300, produced_by=None):
         at_call.append([e["tool"] for e in _entries(case)])
-        return run(command, purpose, input_files=input_files, timeout=timeout)
+        return run(command, purpose, input_files, timeout, produced_by)
 
     monkeypatch.setattr(wintools, "run_windows_tool", recording_run)
     evidence = prefetch if kind == "folder" else prefetch / "CMD.EXE-1.pf"
@@ -425,7 +430,7 @@ def test_r2_the_staging_step_no_run_records_is_refused_before_the_wintools_call(
 
 
 def test_srum_through_wintools_records_the_csv_its_records_come_from(case, monkeypatch):
-    from opensearch_mcp import parse_csv
+    from opensearch_mcp import parse_csv, wintools
     from opensearch_mcp.ingest import _ingest_plaso_artifact
     from opensearch_mcp.results import HostResult
 
@@ -456,6 +461,8 @@ def test_srum_through_wintools_records_the_csv_its_records_come_from(case, monke
     assert i["produced_by"] == [staged["audit_id"], "wintools-steve-20261009-007"]
     assert staged["inputs"][0]["sha256"] == _sha(srum)
     assert [Path(o["path"]).name for o in staged["outputs"]] == ["SRUDB.dat"]
+    ((named, trail),) = wintools.run_windows_tool.sent  # the run names the staging
+    assert named == [staged["audit_id"]] and staged["audit_id"] in trail
 
 
 def _memory_run(

@@ -310,9 +310,9 @@ def current_recording():
 
 def staging_step(copied: list[tuple], tool: str) -> str:
     """Record a staging copy (for a Windows tool to read over the share) as a
-    step: each original read (the registry's when registered, otherwise
-    hashed with its place) and each copy written, hashed. Raises NoEntry as
-    step_entry."""
+    step, before the tool runs: each original read (the registry's when
+    registered, otherwise hashed with its place) and each copy written,
+    hashed. Raises NoEntry as step_entry."""
     rec = getattr(_tls, "rec", None)
     if rec is None:
         raise NoEntry(f"staging for {tool}: no ingest run is recording its steps")
