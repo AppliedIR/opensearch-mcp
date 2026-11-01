@@ -133,8 +133,8 @@ def _add_investigation_hints(resp: dict, artifacts: dict, case: str) -> None:
         hints.append(
             "USN journal indexed: file creates, renames and deletes. "
             + (  # only the EZ usn index has no event time; delim-/json- copies map one
-                "It has no event time, so time windows skip it: filter on its own update "
-                "time with index=. "
+                "It has no event time, so time windows skip it: search its own index by its "
+                "update time. "
                 if "usn" in art_keys
                 else ""
             )

@@ -14,6 +14,7 @@ from opensearch_mcp import server as srv
 
 SYNTAX = re.compile(
     r"\b\w+\(\s*\w+\s*="  # a call with a keyword argument
+    r"|\b\w+="  # an argument to type, bare
     r"|\b[A-Za-z_][\w.]+\\?\*?:[\w*(\[\"<]"  # field:value (a drive letter is one character)
     r"|\[\S+ TO \S+\]|\b_exists_\b|\b(?:AND|OR|NOT)\b"  # range, exists, boolean operators
 )
@@ -71,7 +72,7 @@ def test_each_indexed_artifact_still_gets_advice_naming_its_location(run, monkey
 
 def test_control_the_syntax_check_catches_the_query_forms():
     for s in ("event.code:4624", "idx_aggregate(field='host.id', query=x)", "InUse:False",
-              "UpdateReasons:*Delete* AND ParentPath:*Prefetch*", "SI<FN:True",
+              "UpdateReasons:*Delete* AND ParentPath:*Prefetch*", "SI<FN:True", "with index=.",
               "UpdateTimestamp:[<from> TO <to>]", "FileName\\:(*.exe)"):  # fmt: skip
         assert SYNTAX.search(s), s
     for s in ("Logons (event 4624) show who signed in.", "C:\\Users\\Public\\p.exe",

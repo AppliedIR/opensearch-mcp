@@ -150,7 +150,7 @@ def test_usn_hint_says_no_event_time_only_for_the_ez_index(keys, own_field):
     first = resp["investigation_hints"][0]
     assert first.startswith(
         "USN journal indexed: file creates, renames and deletes. It has no event time, so "
-        "time windows skip it: filter on its own update time with index=. "
+        "time windows skip it: search its own index by its update time. "
         if own_field
         else "USN journal indexed: file creates, renames and deletes. suggest_tools for usn"
     )
