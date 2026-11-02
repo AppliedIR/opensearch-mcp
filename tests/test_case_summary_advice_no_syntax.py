@@ -61,6 +61,19 @@ def test_no_reply_string_outside_evidence_carries_query_or_call_syntax(run, monk
     assert not found, sorted(found)
 
 
+def test_older_intel_stamps_get_advice_without_syntax(run, monkeypatch):  # noqa: F811
+    """A case whose documents carry an older release's single threat-intel stamp:
+    the warning names the tool that clears them, and no reply string carries syntax."""
+    srv.reset_enrichment_state()
+    c = _HostsCluster(_many_hosts(monkeypatch, 2), ["evtx"])
+    c.counts = {"threat_intel.verdict": 3}
+    reply = run(c, "idx_case_summary", case="acme")
+    (warning,) = [w for w in reply.get("warnings", []) if "threat-intel stamp" in w]
+    assert warning.startswith("3 documents") and "idx_enrich_intel" in warning, warning
+    found = {m.group(0) for s in advice_strings(reply) for m in SYNTAX.finditer(s)}
+    assert not found, sorted(found)
+
+
 @pytest.mark.parametrize("artifact", ["mft", "usn", "evtx"])
 def test_each_indexed_artifact_still_gets_advice_naming_its_location(run, monkeypatch, artifact):  # noqa: F811
     given = [h for r in hinted(run, monkeypatch) for h in r.get("investigation_hints") or []]

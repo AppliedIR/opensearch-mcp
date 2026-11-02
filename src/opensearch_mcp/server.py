@@ -3216,8 +3216,8 @@ def idx_case_summary(case_id: str = "", include_fields: bool = False, offset: in
         if intel["legacy"]:
             resp.setdefault("warnings", []).append(
                 f"{intel['legacy']} documents carry an older release's single threat-intel "
-                "stamp; a forced enrichment run (idx_enrich_intel force=true) clears them and "
-                "stamps each IOC's answer"
+                "stamp; idx_enrich_intel, run with force, clears them and stamps each IOC's "
+                "answer"
             )
     except Exception as e:
         resp.setdefault("warnings", []).append(f"Intel stats query failed: {e}")
