@@ -17,6 +17,9 @@ SYNTAX = re.compile(
     r"|\b\w+="  # an argument to type, bare
     r"|\b[A-Za-z_][\w.]+\\?\*?:[\w*(\[\"<]"  # field:value (a drive letter is one character)
     r"|\[\S+ TO \S+\]|\b_exists_\b|\b(?:AND|OR|NOT)\b"  # range, exists, boolean operators
+    r"|\b\w+\(\s*(?!e?s\))[A-Za-z_]\w*\s*[,)]"  # a call, bare argument; a plural's (s) is prose
+    r"|\b\w+\"?\s*[=:]\s*(?:true|false)\b"  # a flag set on or off
+    r"|(?<![\w-])--[a-z]"  # a command-line option
 )
 
 
@@ -70,6 +73,7 @@ def test_older_intel_stamps_get_advice_without_syntax(run, monkeypatch):  # noqa
     reply = run(c, "idx_case_summary", case="acme")
     (warning,) = [w for w in reply.get("warnings", []) if "threat-intel stamp" in w]
     assert warning.startswith("3 documents") and "idx_enrich_intel" in warning, warning
+    assert "force" in warning, warning
     found = {m.group(0) for s in advice_strings(reply) for m in SYNTAX.finditer(s)}
     assert not found, sorted(found)
 
@@ -86,8 +90,11 @@ def test_each_indexed_artifact_still_gets_advice_naming_its_location(run, monkey
 def test_control_the_syntax_check_catches_the_query_forms():
     for s in ("event.code:4624", "idx_aggregate(field='host.id', query=x)", "InUse:False",
               "UpdateReasons:*Delete* AND ParentPath:*Prefetch*", "SI<FN:True", "with index=.",
-              "UpdateTimestamp:[<from> TO <to>]", "FileName\\:(*.exe)"):  # fmt: skip
+              "UpdateTimestamp:[<from> TO <to>]", "FileName\\:(*.exe)", "force = true",
+              "force: true", "--force", '{"force": true}', "idx_enrich_intel(force)"):  # fmt: skip
         assert SYNTAX.search(s), s
     for s in ("Logons (event 4624) show who signed in.", "C:\\Users\\Public\\p.exe",
-              "See suggest_tools for usn: its investigation patterns."):  # fmt: skip
+              "See suggest_tools for usn: its investigation patterns.",
+              "3 document(s) in 2 index(es); idx_enrich_intel, run with force, clears them -- "
+              "a forced run"):  # fmt: skip
         assert not SYNTAX.search(s), s
