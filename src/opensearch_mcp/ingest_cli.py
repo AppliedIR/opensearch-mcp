@@ -1760,9 +1760,8 @@ def cmd_scan(args: argparse.Namespace) -> None:
             )
         except ShardCapacityExhausted as _sce:
             # Circuit-breaker trip mid-run. Write a terminal status so
-            # idx_ingest_status surfaces the halt reason via the
-            # error-prefix convention (replaces pre-0.6.2 halt-state
-            # taxonomy; portal startswith()-renders the prefix).
+            # idx_ingest_status surfaces the halt reason by its error
+            # prefix (the portal renders it with startswith()).
             write_status(
                 case_id=case_id,
                 pid=os.getpid(),
@@ -1827,7 +1826,7 @@ def cmd_scan(args: argparse.Namespace) -> None:
                 ingest_bulk_reason = get_last_bulk_reason()
 
                 hayabusa_started = datetime.now(timezone.utc).isoformat()
-                # BUG-4 fix: preserve full host/artifact checklist, append hayabusa
+                # Keep the full host/artifact checklist and append hayabusa
                 existing_hosts = [_rebuilt_status_host(h) for h in result.hosts]
                 hosts_complete = sum(
                     1
@@ -1882,11 +1881,9 @@ def cmd_scan(args: argparse.Namespace) -> None:
                     run_id=run_id,
                 )
                 total_alerts = _sum_hayabusa_alerts(hb_results)
-                # Post-B84 visibility (UAT 2026-04-24): surface the
-                # per-host failure count alongside indexed-total so
-                # operators see that a partial-success summary actually
-                # had failures, not the silent "N alerts" post-B84-guard
-                # framing. Hayabusa failure dicts are values shaped
+                # Show the per-host failure count beside the indexed total,
+                # so a partial success doesn't read as a plain "N alerts".
+                # Hayabusa failure dicts are values shaped
                 # {"status": "failed", "error": "..."} per ingest.py:389.
                 failed_by_host = _hayabusa_failed(hb_results)
                 failed_hosts = len(failed_by_host)
@@ -2216,14 +2213,10 @@ def cmd_ingest_json(args: argparse.Namespace, examiner: str = "unknown") -> None
         )
     )
 
-    # Silent-zero diagnostic (UAT 2026-04-24): when an operator points
-    # the walker at a directory that yields zero matching files, the
-    # result was `Done. 0 indexed, 0 skipped, 0 bulk failed.` with no
-    # indication of WHY. Surface this explicitly — the walker is non-
-    # recursive (one level only), so a deep tree like Velociraptor's
-    # `datastore/clients/C.*/collections/F.*/` returns zero matches
-    # when pointed at `datastore/`. Operator sees the reason without
-    # having to re-read the docstring.
+    # A directory with no matching files: say why, not a bare
+    # "0 indexed". The walker reads one level only, so a deep tree like
+    # Velociraptor's `datastore/clients/C.*/collections/F.*/` matches
+    # nothing when pointed at `datastore/`.
     if input_path.is_dir() and not files:
         kept, links = members(input_path)
         subdirs = [d for d in kept if d.is_dir()]
@@ -2408,11 +2401,9 @@ def cmd_ingest_delimited(args: argparse.Namespace, examiner: str = "unknown") ->
         sys.exit(1)
 
     # Hoisted so the recursive/auto_hosts wrappers below can write a
-    # terminal "complete" status before returning. UAT 2026-04-23: Fix
-    # 3.1's atexit guard otherwise stamps `failed:
-    # process_died_unexpectedly` on clean no-op walks (empty subdirs
-    # list or auto_hosts list) because no inner call ever wrote a
-    # terminal status.
+    # terminal "complete" status before returning. Otherwise the atexit
+    # guard stamps `failed: process_died_unexpectedly` on a clean no-op
+    # walk (empty subdirs or auto_hosts list): no inner call wrote one.
     run_id = os.environ.get("VHIR_INGEST_RUN_ID", "") or None
     started_ts = datetime.now(timezone.utc).isoformat()
 
@@ -2555,11 +2546,9 @@ def cmd_ingest_delimited(args: argparse.Namespace, examiner: str = "unknown") ->
                 # path runs.
                 raise
             except Exception as e:  # noqa: BLE001 — subdir-level isolation
-                # Subdir-level resilience (UAT 2026-04-22): a crash in
-                # one subdir must not abort the walk across sibling
-                # subdirs. Per-file isolation (fix inside the
-                # non-recursive path) covers within-subdir crashes;
-                # this wrapper covers subdir-level catastrophic failure.
+                # A crash in one subdir must not abort the walk across its
+                # siblings. Per-file isolation in the non-recursive path
+                # covers crashes within a subdir; this covers the subdir.
                 _failed_subdirs.append((str(d), str(e)[:200]))
                 not_read.append(f"{d} ({str(e)[:200]})")
                 walk_files += 1
@@ -2573,9 +2562,8 @@ def cmd_ingest_delimited(args: argparse.Namespace, examiner: str = "unknown") ->
         # failure accounting is in _failed_subdirs and inner audit logs,
         # not the process-level status. Matches the non-recursive path's
         # pattern (writes "complete" even when _delim_failed_files is
-        # non-empty). This is also the defense against UAT 2026-04-23's
-        # regression where an empty-subdirs walk exits without writing
-        # any terminal status and the atexit guard mislabels it failed.
+        # non-empty). It also keeps an empty-subdirs walk from exiting
+        # with no terminal status, which the atexit guard would mark failed.
         NO_TIME_FIELD[:] = list(dict.fromkeys(walk_missed))
         TIME_NOT_UNDERSTOOD[:] = walk_not_understood
         _no_rows[:] = walk_no_rows
@@ -2768,13 +2756,10 @@ def cmd_ingest_delimited(args: argparse.Namespace, examiner: str = "unknown") ->
                 # whole walk must halt when cluster capacity is gone.
                 raise
             except Exception as e:  # noqa: BLE001 — per-file isolation
-                # Walker resilience (UAT 2026-04-22): one bad file
-                # must not abort the walk. TypeError from _doc_id on
-                # prose-shaped content was the original crash; broad
-                # Exception covers that class + OSError + anything
-                # else. Failed files accumulate in _delim_failed_files
-                # (tracked below) so operators see "N skipped" in the
-                # summary, not silent data loss.
+                # One bad file must not abort the walk: a broad Exception
+                # covers a TypeError from _doc_id on prose-shaped content,
+                # OSError and anything else. Failed files go to
+                # _delim_failed_files, so the summary shows "N skipped".
                 _delim_failed_files.append((str(f), str(e)[:200]))
                 print(f"skipped ({e})" if aid else f"  {f.name}: skipped ({e})")
                 if aid:
@@ -3457,9 +3442,8 @@ def cmd_ingest_memory(args: argparse.Namespace, examiner: str = "unknown") -> No
     except ShardCapacityExhausted as e:
         # Distinct status so monitoring can differentiate capacity
         # failures from generic errors. The _write_mem_status helper
-        # wraps write_status — the prefixed error string carries the
-        # halt reason (error-prefix convention replaces pre-0.6.2
-        # halt-state taxonomy).
+        # wraps write_status; the error string's prefix carries the
+        # halt reason.
         from opensearch_mcp.ingest_status import HALT_CIRCUIT_BREAKER
 
         _write_mem_status("failed", error=f"{HALT_CIRCUIT_BREAKER}: {e}")
