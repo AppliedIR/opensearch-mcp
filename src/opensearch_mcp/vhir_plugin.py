@@ -103,7 +103,7 @@ def register(subparsers, registered: set) -> None:
 
     if "enrich-intel" not in registered:
         p = subparsers.add_parser(
-            "enrich-intel", help="Enrich indexed data with OpenCTI threat intel"
+            "enrich-intel", help="Enrich indexed data from each configured threat intel platform"
         )
         p.add_argument("--case", help="Case ID (default: active case)")
         p.add_argument(

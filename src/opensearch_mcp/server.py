@@ -309,7 +309,7 @@ def _get_os():
             _client = None
             raise RuntimeError(
                 f"OpenSearch not running or not reachable: {e}\n"
-                "Run 'opensearch-setup' to start OpenSearch."
+                "Run scripts/setup-opensearch.sh (in opensearch-mcp) to start OpenSearch."
             ) from e
     _install_templates(_client)
     return _client

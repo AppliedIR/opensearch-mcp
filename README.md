@@ -22,13 +22,13 @@ opensearch-mcp solves this by **parsing evidence programmatically and indexing i
 
 ### Ingest
 
-16 parsers cover the forensic evidence spectrum:
+16 parsers cover the forensic evidence spectrum (some rows below group more than one):
 
 | Parser | Artifacts | Source |
 |--------|-----------|--------|
 | evtx | Windows Event Logs | pyevtx-rs (ECS-aligned) |
-| EZ Tools | Shimcache, Amcache, MFT, USN, Registry (system hives, and each user's NTUSER.DAT and UsrClass.dat), Shellbags, Jumplists, LNK, Recyclebin, Timeline | Eric Zimmerman tools via wintools-mcp |
-| Volatility 3 | Memory forensics (26 plugins, 3 tiers) | vol3 subprocess |
+| EZ Tools | Shimcache, Amcache, MFT, USN, Registry (system hives, and each user's NTUSER.DAT and UsrClass.dat), Shellbags, Jumplists, LNK, Recyclebin, Timeline | Eric Zimmerman tools run on SIFT; Windows Timeline (WxTCmd) runs through wintools-mcp |
+| Volatility 3 | Memory forensics (24 plugins, 3 tiers) | vol3 subprocess |
 | JSON/JSONL | Suricata EVE, tshark, Velociraptor, any JSON | Auto-detect format |
 | Delimited | CSV, TSV, Zeek TSV, bodyfile, L2T supertimelines | Auto-detect delimiter |
 | Access logs | Apache/Nginx combined/common format | Regex parser |
@@ -42,7 +42,7 @@ opensearch-mcp solves this by **parsing evidence programmatically and indexing i
 | Plaso | Linux and macOS volumes (the OS preset); on Windows, Chromium history, WebCache and SetupAPI | Plaso, into `case-*-plaso-*` (see [Plaso: known gaps](#plaso-fallback-known-gaps)) |
 
 Every parser produces:
-- Deterministic content-based document IDs (re-ingest = zero duplicates)
+- Deterministic document IDs: re-ingesting the same file adds no duplicates (evtx IDs come from the file, record number and time, not the content, so another copy of the same log adds documents)
 - Full provenance: `host.name`, `host.id`, `vhir.source_file`, `vhir.ingest_audit_id`, `vhir.content_hash`, `vhir.parse_method`, `pipeline_version`, and `vhir.original.path` and `vhir.original.sha256` when the ingest started from registered evidence
 - Proper `@timestamp` with timezone handling (local-time artifacts require `--source-timezone`)
 
@@ -68,6 +68,8 @@ The LLM gets these tools via the MCP protocol:
 | `idx_field_values` | Enumerate unique values in a field |
 | `idx_get_event` | Retrieve a single document by ID |
 | `idx_status` | Index inventory: names, doc counts, sizes |
+| `idx_shard_status` | Shard usage and capacity headroom; check before large ingests |
+| `idx_install_pipelines` | Install or verify the winlog ingest pipeline and the index templates |
 | `idx_ingest` | Full disk artifact ingest pipeline |
 | `idx_ingest_memory` | Volatility 3 memory analysis |
 | `idx_ingest_json` | Generic JSON/JSONL ingest |
@@ -76,14 +78,15 @@ The LLM gets these tools via the MCP protocol:
 | `idx_ingest_status` | Monitor running ingest operations |
 | `idx_enrich_triage` | Baseline enrichment via windows-triage-mcp |
 | `idx_enrich_intel` | Threat intel enrichment via lookup_ioc (threat intel) |
-| `idx_list_detections` | Hayabusa detection alerts (count and query) |
+| `idx_list_detections` | Security Analytics findings, or, where those are unavailable (OpenSearch 3.5), the Hayabusa alert count and a query for them |
 | `idx_host_inventory` | A case's machines (`host.id`), the names and evidence units behind each, and ingests awaiting host confirmation |
+| `case_host_fix` | Suggest that a host name belongs to another machine; changes no document (the examiner decides in the Hosts tab) |
 
 ### Enrich
 
 Two post-ingest enrichment pipelines add context without LLM token cost:
 
-**Triage baseline** — Checks indexed filenames and services against the Windows baseline database (via windows-triage-mcp, part of the [sift-mcp](https://github.com/AppliedIR/sift-mcp) monorepo). Stamps documents with `triage.verdict` (EXPECTED, SUSPICIOUS, UNKNOWN, EXPECTED_LOLBIN). Includes 14 registry persistence detection rules (IFEO, Winlogon, LSA, Print Monitors, etc.) that run as direct OpenSearch queries — no external calls needed.
+**Triage baseline** — Checks indexed filenames and services against the Windows baseline database (via windows-triage-mcp, part of the [sift-mcp](https://github.com/AppliedIR/sift-mcp) monorepo). Stamps documents with `triage.verdict` (EXPECTED, SUSPICIOUS, UNKNOWN, EXPECTED_LOLBIN). Includes 17 registry persistence detection rules (IFEO, Winlogon, LSA, Print Monitors, etc.): 15 run as direct OpenSearch queries with no external calls, and 2 (Active Setup StubPath, NetSh helper DLLs) check the files they name through the gateway.
 
 **Threat intel** — Extracts unique external IPs, hashes, and domains from indexed data, looks each up with `lookup_ioc` (threat intel) via the gateway, and stamps every document carrying it with an entry in `threat_intel.iocs`: the outcome (MATCH, NO_MATCH, or UNAVAILABLE when it couldn't be asked) and each platform's own records. No verdict is computed. 200 unique IOCs checked in ~10 seconds vs. 100K inline lookups that would take 83 minutes.
 
@@ -95,10 +98,10 @@ Both enrichments are programmatic — zero LLM tokens consumed.
 Evidence (disk images, triage packages, memory dumps, logs)
     |
     v
-opensearch-mcp parsers (15 types, programmatic, deterministic)
+opensearch-mcp parsers (16 parsers, programmatic, deterministic)
     |
     v
-OpenSearch (Docker, single-node, 4-12GB heap)
+OpenSearch (Docker, single-node, 4 GB heap, container limit 6 GB)
     |
     v
 MCP tools <-- LLM queries here (structured, ~500 tokens each)
@@ -109,7 +112,7 @@ Enrichment (triage baseline + threat intel, programmatic)
 
 opensearch-mcp runs as:
 - **stdio MCP server** — default, connects via gateway or Claude Code
-- **HTTP server** — `python -m opensearch_mcp --http --port 4625` for remote deployment
+- **HTTP server** — `python -m opensearch_mcp --http --port 4625` for local clients: it accepts only `localhost` and `127.0.0.1` as the request's Host and adds no authentication
 - **CLI** — `opensearch-ingest` for direct command-line use
 - **vhir plugin** — `vhir ingest` when installed alongside Valhuntir
 
@@ -122,7 +125,7 @@ cd opensearch-mcp
 ./scripts/setup-opensearch.sh
 ```
 
-This starts a Docker container with OpenSearch 3.5, registers all 16 index templates (including Hayabusa and Plaso), and creates the GeoIP enrichment pipeline. Detection is handled by Hayabusa (3,700+ Sigma-based rules) which runs automatically after evtx ingest if installed.
+This starts a Docker container with OpenSearch 3.5 and creates the GeoIP enrichment pipeline. The 16 index templates (including Hayabusa and Plaso) are installed by opensearch-mcp at its first verified connection (see [First-run ordering note](#first-run-ordering-note-cold-clusters)). Detection is handled by Hayabusa (3,700+ Sigma-based rules) which runs automatically after evtx ingest if installed.
 
 ### 2. Ingest evidence
 
@@ -160,7 +163,7 @@ idx_case_summary(case_id="incident-001")
 # Returns: hosts, artifact types, doc counts, field names per type, enrichment status
 
 # Then query with full context
-idx_search(query="event.code:4688 AND process.parent.name:cmd.exe", index="case-incident-001-evtx-*")
+idx_search(query="event.code:4688 AND process.parent.name:cmd.exe", case_id="incident-001")
 idx_aggregate(field="process.name", query="triage.verdict:SUSPICIOUS")
 idx_timeline(query="threat_intel.iocs.outcome:MATCH", interval="1h")
 ```
@@ -183,15 +186,14 @@ opensearch-ingest enrich-intel --case incident-001
 
 ## Index Naming
 
-All indices follow: `case-{case_id}-{artifact_type}-{hostname}`
+Every write goes to `case-<c12>-<artifact_type>-0`, where `<c12>` is the case's identity (from its `CASE.yaml`). Index names carry no host: each record carries its machine in `host.id` (and the name as found in `host.name`), so filter by `host.id`.
 
 Examples:
-- `case-incident-001-evtx-server01`
-- `case-incident-001-shimcache-dc01`
-- `case-incident-001-zeek-conn-fw01`
-- `case-incident-001-vol-pslist-dc01`
+- `case-3f2a9c1b7d04-evtx-0`
+- `case-3f2a9c1b7d04-shimcache-0`
+- `case-3f2a9c1b7d04-zeek-conn-0`
 
-Wildcard queries across a case: `idx_search(query="...", index="case-incident-001-*")`
+Searches without an index read the active case's own indices; `case_id` names another case's indices from its case folder: `idx_search(query="...", case_id="incident-001")`. A case from before 0.6.4 keeps its per-host indices (`case-{case_id}-{artifact_type}-{hostname}`), and they are read too.
 
 ## Configuration
 
@@ -208,15 +210,15 @@ verify_certs: false
 
 ### Gateway (for enrichment + wintools)
 
-`~/.vhir/gateway.yaml` — configured by `vhir setup client`:
+`~/.vhir/gateway.yaml`, written by `setup-sift.sh`:
 
 ```yaml
 gateway:
   port: 4508
 api_keys:
   vhir_gw_<token>:
-    examiner: steve
-    role: examiner
+    examiner: <examiner>
+    role: lead
 ```
 
 ### Operator environment variables (ingest resilience)

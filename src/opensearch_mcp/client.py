@@ -22,7 +22,7 @@ def get_client(config_path: Path | None = None) -> OpenSearch:
     if not path.exists():
         raise FileNotFoundError(
             f"OpenSearch config not found: {path}\n"
-            "Run 'opensearch-setup' or 'vhir setup opensearch' first."
+            "Run scripts/setup-opensearch.sh (in opensearch-mcp) first."
         )
     config = yaml.safe_load(path.read_text()) or {}
     host_url = config.get("host", "https://localhost:9200")
@@ -31,7 +31,7 @@ def get_client(config_path: Path | None = None) -> OpenSearch:
     if not user or not password:
         raise ValueError(
             f"OpenSearch config missing 'user' or 'password': {path}\n"
-            "Re-run 'opensearch-setup' to regenerate."
+            "Re-run scripts/setup-opensearch.sh (in opensearch-mcp) to regenerate it."
         )
     return OpenSearch(
         hosts=[host_url],
