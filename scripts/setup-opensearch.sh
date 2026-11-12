@@ -439,7 +439,7 @@ echo ""
 echo "NOTE: Existing indexed data does not have GeoIP. Re-ingest to enrich."
 echo ""
 echo "Next steps:"
-echo "  opensearch-ingest /path/to/evtx/ --hostname SERVER01 --case incident-001"
+echo "  opensearch-ingest scan /path/to/triage/ --hostname SERVER01 --case incident-001"
 echo "========================================="
 
 # Snapshots are the one part a backup needs: say so last, and exit 3 (not 1),

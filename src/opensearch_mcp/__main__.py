@@ -10,7 +10,7 @@ def main():
     parser.add_argument(
         "--host",
         default="127.0.0.1",
-        help="HTTP bind address (use 0.0.0.0 for remote access)",
+        help="HTTP bind address (local clients only: localhost Host headers, no auth)",
     )
     args = parser.parse_args()
 

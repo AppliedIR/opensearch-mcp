@@ -1219,7 +1219,7 @@ def _validate_path(path: str) -> str | None:
     if not any(p.is_relative_to(a) for a in allowed) and not _registered_original(p):
         return (
             f"Path not in allowed locations "
-            f"(~/, /mnt/, /media/, /evidence/, /cases/, /tmp/): {path} "
+            f"(~/, /mnt/, /media/, /run/media/, /evidence/, /cases/, /tmp/): {path} "
             f"(resolved target: {p}). The target must be under one of these; copy it in, "
             "or mount or bind it under /mnt, /media or /evidence, or register it where it "
             "lies (a link in the case's evidence/ folder) and ingest it then."
@@ -2418,9 +2418,9 @@ def idx_install_pipelines() -> dict:
     evtx template.
 
     Idempotent. Runs collision detection against operator-installed
-    templates; simulates the pipeline against all 3 expected input
-    shapes (object/string/list) BEFORE PUT so a broken new pipeline
-    cannot overwrite a working one. Writes an audit entry.
+    templates; simulates the pipeline against all 5 expected input
+    shapes (nested object/string/list, flat-dotted object/string) BEFORE PUT
+    so a broken new pipeline cannot overwrite a working one. Writes an audit entry.
 
     Returns status="ok" on success, status="error" with actionable
     reason otherwise.
@@ -2997,8 +2997,8 @@ def idx_ingest(
     files (VHDX, E01, VMDK, 7z, raw). Containers are auto-detected and
     mounted by the CLI backend.
 
-    Triage enrichment runs automatically during ingest when the Windows
-    baseline database is available (local SQLite or remote via gateway).
+    Triage enrichment runs automatically at the end of the ingest, through
+    the gateway's windows-triage-mcp.
     Use idx_enrich_triage to re-run on already-indexed data.
 
     Args:
@@ -4615,7 +4615,8 @@ def idx_list_detections(
     limit: int = 50,
     offset: int = 0,
 ) -> dict:
-    """Hayabusa detection alerts: the count, and an idx_search call for high and critical ones.
+    """Security Analytics findings; where those are unavailable (OpenSearch 3.5),
+    the Hayabusa alert count and an idx_search call for high and critical ones.
 
     Args:
         severity: Filter by severity (critical, high, medium, low).
