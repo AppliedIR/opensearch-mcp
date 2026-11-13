@@ -190,7 +190,10 @@ class TestTheStatusSaysWhatWasStored:
         )
         for f in ingest_status._STATUS_DIR.glob("*.json"):
             f.unlink()
-        assert _delimited(case, tmp_path, monkeypatch, "count-4") == "0 new, 0 stored"
+        assert (
+            _delimited(case, tmp_path, monkeypatch, "count-4")
+            == "0 new, 0 stored; 0 rows skipped, 0 files not read"
+        )
 
 
 def test_counting_never_fails_the_ingest(capsys):
@@ -247,7 +250,7 @@ class TestSubRunCountsAreSummed:
         )
         # Each host's sub-run reads its own file; the final status sums both
         # sub-runs' stored counts.
-        assert detail == "5 new, 5 stored", detail
+        assert detail == "5 new, 5 stored; 0 rows skipped, 0 files not read", detail
 
     def test_recursive(self, case, tmp_path, monkeypatch):
         top = tmp_path / "Output"
@@ -257,7 +260,7 @@ class TestSubRunCountsAreSummed:
         detail = _wrapper(
             case, monkeypatch, "count-rec", path=str(top), hostname="", recursive=True
         )
-        assert detail == "7 new, 7 stored", detail
+        assert detail == "7 new, 7 stored; 0 rows skipped, 0 files not read", detail
 
     def test_a_run_of_two_files_counts_both_files_ids(self, case, tmp_path, monkeypatch):
         """Each file has its own audit id; the run's count covers them all."""
@@ -266,7 +269,7 @@ class TestSubRunCountsAreSummed:
         _rows(folder / "Netstat-a.csv", 3, "h1")
         _rows(folder / "Netstat-b.csv", 2, "h1")
         detail = _wrapper(case, monkeypatch, "count-two", path=str(folder), hostname="h1")
-        assert detail == "5 new, 5 stored", detail
+        assert detail == "5 new, 5 stored; 0 rows skipped, 0 files not read", detail
 
     def test_no_partial_total_when_a_sub_run_has_no_counts(self, case, tmp_path, monkeypatch):
         top = tmp_path / "Output"
@@ -284,4 +287,4 @@ class TestSubRunCountsAreSummed:
         detail = _wrapper(
             case, monkeypatch, "count-mix", path=str(top), hostname="", recursive=True
         )
-        assert detail == "4 new", detail
+        assert detail == "4 new; 0 rows skipped, 0 files not read", detail
