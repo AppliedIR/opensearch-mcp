@@ -249,13 +249,15 @@ def _case_leads(client, cid: str, scope, names=()) -> dict:
         top = {"terms": {"field": field, "size": 3}, **({"aggs": inner} if inner else {})}
         aggs = {"h": {"terms": {"field": "host.id", "size": 1000}, "aggs": {"v": top}}}
         found = ask(index, query, aggs, into).get("h", {}).get("buckets", [])
-        return [(h["key"], h.get("v", {}).get("buckets", [])) for h in found]
+        return [
+            (h["key"], h.get("doc_count", 0), h.get("v", {}).get("buckets", [])) for h in found
+        ]
 
     hosts: dict = {}
     why = {"r": {"top_hits": {"size": 1, "_source": ["triage.reason"]}},
            "a": {"terms": {"field": "_index", "size": 3}}}  # fmt: skip
     judged = {"term": {"triage.verdict": "SUSPICIOUS"}}
-    for host, values in per_host(_index(cid), judged, "triage.value", why):
+    for host, _, values in per_host(_index(cid), judged, "triage.value", why):
         for v in values:
             hit = (v["r"]["hits"]["hits"] or [{}])[0].get("_source", {})
             where = sorted({artifact_type(a["key"], scope) for a in v["a"]["buckets"]})
@@ -263,8 +265,10 @@ def _case_leads(client, cid: str, scope, names=()) -> dict:
             hosts.setdefault(host, {}).setdefault("suspicious", []).append(row)
     top = {"query_string": {"query": _HAYABUSA_TOP_QUERY}}
     rules_ix = _hayabusa_index(case_id=cid, client=client)
-    for host, rules in per_host(rules_ix, top, "RuleTitle", into=dark):
+    alerts: dict = {}  # each host's alerts high and above, more than its top 3 rules can hold
+    for host, n, rules in per_host(rules_ix, top, "RuleTitle", into=dark):
         if rules:
+            alerts[host] = n
             hosts.setdefault(host, {})["rules"] = [[b["key"], b["doc_count"]] for b in rules]
     unvalued = {"bool": {"filter": [judged], "must_not": [{"exists": {"field": "triage.value"}}]}}
     stamped = ask(_index(cid), unvalued, {"a": {"terms": {"field": "_index", "size": 1000}}})
@@ -275,7 +279,7 @@ def _case_leads(client, cid: str, scope, names=()) -> dict:
     named = [(a, advice) for a, advice in named if a]
     if not hosts and not named:
         return {}
-    order = sorted(hosts, key=lambda h: (-sum(n for _, n in hosts[h].get("rules", [])), h))
+    order = sorted(hosts, key=lambda h: (-alerts.get(h, 0), h))
     size = lambda r: len(json.dumps(r)) * 4  # noqa: E731 (fit_reply holds the whole reply's limit)
 
     def note(m: int) -> dict:  # the first m artifacts of each
