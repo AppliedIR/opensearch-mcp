@@ -222,7 +222,13 @@ def _cut(summary):
 def test_a_cut_host_list_says_how_many_documents_it_left_out(tools, case, hosts, cut):
     tag, _ = tools
     summary = srv.idx_case_summary(case_id=f"{tag}-{case}")
-    assert len(summary["hosts"]) == hosts
+    if hosts < 5000:
+        assert len(summary["hosts"]) == hosts
+    else:  # no type fits with 5000 hosts: the list is left out, with its count and where it is
+        assert "hosts" not in summary
+        note = summary["hosts_note"]
+        assert int(re.match(r"(\d+) hosts", note).group(1)) == hosts
+        assert "idx_host_inventory" in note
     assert _cut(summary) == cut
 
 
