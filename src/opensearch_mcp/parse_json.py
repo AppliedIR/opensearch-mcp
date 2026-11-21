@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import json
-import re
 import sys
 from datetime import datetime
 from pathlib import Path
@@ -23,7 +22,6 @@ from opensearch_mcp.paths import (
 # Velociraptor's epoch-number time column. JSON only: in a CSV the same name
 # holds a string, which OpenSearch would read as epoch milliseconds (1970).
 _JSON_TIME_FIELDS = ("Timestamp",)
-_EPOCH_TEXT = re.compile(r"-?[0-9]+(\.[0-9]+)?")
 
 _JSON_VOLATILE = {
     "host.name",

@@ -194,33 +194,6 @@ def _iter_delimited(path: Path, fmt: dict, delimiter: str | None = None, dropped
                 yield dict(row)
 
 
-# An epoch written as text (Zeek's ts, a CSV column): the integer part's width,
-# leading zeros aside, says the unit (10 digits: seconds from 2001; 13: ms; 16:
-# µs). Digits of any other width (20230129, 202301292357) get no @timestamp and
-# are counted; zero is no time and isn't counted.
-_EPOCH_TEXT = re.compile(r"(\d+)(\.\d+)?")
-_EPOCH_DIVISOR = {9: 1, 10: 1, 13: 1e3, 16: 1e6}
-
-
-def _epoch_text(val: str) -> str | None:
-    """The UTC ISO time of a seconds, milliseconds or microseconds epoch
-    written as text, or None."""
-    m = _EPOCH_TEXT.fullmatch(val.strip())
-    divisor = _EPOCH_DIVISOR.get(len(m.group(1).lstrip("0"))) if m else None
-    if divisor is None:
-        return None
-    try:
-        when = datetime.fromtimestamp(float(m.group(0)) / divisor, tz=timezone.utc)
-    except (OverflowError, OSError, ValueError):
-        return None
-    return when.isoformat()
-
-
-def _is_a_number_not_zero(val: str) -> bool:
-    """Digit text that isn't zero (00000000 is no time, as 0 isn't)."""
-    return float(val.strip()) != 0
-
-
 # A volume of a VHD/VMDK is mounted as its nbd device's partition (nbd3p2)
 _NBD_SLOT = re.compile(r"^nbd\d+(p\d+)$")
 

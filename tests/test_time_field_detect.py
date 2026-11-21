@@ -470,7 +470,7 @@ def test_leading_zeros_don_t_count_toward_the_width(tmp_path, fresh_notes, value
     data, (doc,) = _json_ingest(tmp_path, [{"Timestamp": value}])
     assert doc["@timestamp"].startswith(want), doc
     assert _counted(data) == 0
-    assert parse_delimited._epoch_text(value).startswith(want)
+    assert paths._epoch_text(value).startswith(want)
 
 
 @pytest.mark.parametrize("path", ["json", "delimited"])
