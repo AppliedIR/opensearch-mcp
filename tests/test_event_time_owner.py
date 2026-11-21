@@ -235,6 +235,19 @@ def test_no_time_is_neither_written_nor_counted(parser, tmp_path, monkeypatch, v
     assert (stamp, counted) == (None, 0)
 
 
+SIGNED_DIGITS = [
+    ("-123", "1969-12-31T23:57:57+00:00"),
+    ("0", None),
+    ("1675036674123", "2023-01-29T23:57:54.123000+00:00"),
+]
+
+
+@pytest.mark.parametrize("value, expected", SIGNED_DIGITS, ids=["negative", "zero", "13 digits"])
+def test_digit_text_is_read_like_the_number_it_is(parser, tmp_path, monkeypatch, value, expected):
+    stamp, counted, _ = _ingest(parser, tmp_path, monkeypatch, value)
+    assert (stamp, counted) == (expected, 0)
+
+
 @pytest.fixture
 def local_zone():
     """set(name): the process's local zone for the test; put back after."""

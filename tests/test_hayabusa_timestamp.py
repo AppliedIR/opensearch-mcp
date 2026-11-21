@@ -145,19 +145,23 @@ def test_hayabusa_jsonl_alerts_have_their_time_in_utc(tmp_path):
 
 
 def test_other_time_strings_are_left_as_they_were(tmp_path):
+    """A time the index reads is written as it is; any other text stays in
+    its own field and gets no @timestamp, which the index would drop."""
     data = tmp_path / "events.csv"
     data.write_text("when,what\n2026-01-01T00:00:00Z,a\nnot a time,b\n")
     client = _Client()
     parse_delimited.ingest_delimited(data, client, "case-x-delim-h", "h", time_field="when")
-    assert sorted(doc["@timestamp"] for _, doc in client.sent) == [
-        "2026-01-01T00:00:00Z",
-        "not a time",
-    ]
+    got = {doc["what"]: (doc.get("@timestamp"), doc["when"]) for _, doc in client.sent}
+    assert got == {
+        "a": ("2026-01-01T00:00:00Z", "2026-01-01T00:00:00Z"),
+        "b": (None, "not a time"),
+    }
 
 
 def test_a_time_out_of_range_in_utc_keeps_its_raw_value(tmp_path):
     """9999-12-31 23:59:59 at -01:00 is past the year 9999 in UTC: that row
-    keeps its text and the others are still converted, not the file aborted."""
+    keeps its text in its own field with no @timestamp, and the others are
+    still converted, not the file aborted."""
     data = tmp_path / "alerts.csv"
     data.write_text(
         "Timestamp,RuleTitle\n"
@@ -169,9 +173,9 @@ def test_a_time_out_of_range_in_utc_keeps_its_raw_value(tmp_path):
     parse_delimited.ingest_delimited(
         data, client, "case-x-hayabusa-h", "h", time_field="Timestamp"
     )
-    got = {doc["RuleTitle"]: doc["@timestamp"] for _, doc in client.sent}
+    got = {doc["RuleTitle"]: (doc.get("@timestamp"), doc["Timestamp"]) for _, doc in client.sent}
     assert got == {
-        "a": "2022-11-28T18:48:24.526000+00:00",
-        "b": "9999-12-31 23:59:59.999 -01:00",
-        "c": "2022-11-28T23:49:29.033000+00:00",
+        "a": ("2022-11-28T18:48:24.526000+00:00", "2022-11-28 18:48:24.526 +00:00"),
+        "b": (None, "9999-12-31 23:59:59.999 -01:00"),
+        "c": ("2022-11-28T23:49:29.033000+00:00", "2022-11-28 18:49:29.033 -05:00"),
     }

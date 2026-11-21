@@ -5,16 +5,20 @@ from __future__ import annotations
 import json
 import re
 import sys
-from datetime import datetime, timezone
+from datetime import datetime
 from pathlib import Path
 
 from opensearchpy import OpenSearch
 
 from opensearch_mcp.bulk import OLD_RID_KEY, flush_bulk
 from opensearch_mcp.parse_csv import _doc_id
-from opensearch_mcp.parse_delimited import _EPOCH_TEXT as _DIGITS
-from opensearch_mcp.parse_delimited import _epoch_text, _is_a_number_not_zero
-from opensearch_mcp.paths import NO_TIME_FIELD, TIME_NOT_UNDERSTOOD, auto_detect_time_field
+from opensearch_mcp.paths import (
+    NO_TIME_FIELD,
+    TIME_NOT_UNDERSTOOD,
+    auto_detect_time_field,
+    event_time,
+    window_time,
+)
 
 # Velociraptor's epoch-number time column. JSON only: in a CSV the same name
 # holds a string, which OpenSearch would read as epoch milliseconds (1970).
@@ -180,7 +184,7 @@ def ingest_json(
         raise ValueError(f"Cannot detect JSON format in {path.name}")
 
     count = skipped = bulk_failed = host_renamed = 0
-    not_understood = 0  # digit text of no epoch width
+    not_understood = 0  # time values the index wouldn't read as a date
     actions: list[dict] = []
     ts_field = time_field
 
@@ -198,57 +202,14 @@ def ingest_json(
         if ts_field is None and not time_field:
             ts_field = auto_detect_time_field(record, extra=_JSON_TIME_FIELDS)
 
-        if ts_field and ts_field != "@timestamp" and record.get(ts_field):
-            val = record[ts_field]
-            if isinstance(val, str) and _DIGITS.fullmatch(val.strip()):
-                # Digit text: converted only at an epoch's width, as the
-                # delimited path does; any other (20230129) would read as
-                # seconds, in 1970, so it stays in its own field and is counted
-                epoch = _epoch_text(val)
-                if epoch:
-                    record["@timestamp"] = epoch
-                else:
-                    not_understood += _is_a_number_not_zero(val)
-                val = None
-            elif isinstance(val, str) and _EPOCH_TEXT.fullmatch(val):  # signed, as before
-                try:  # an epoch written as text: read like the number (0 skipped, as 0 is)
-                    val = (float(val) if "." in val else int(val)) or None
-                except ValueError:  # more digits than int() reads: not a time
-                    val = None
-            if isinstance(val, (int, float)):
-                try:
-                    if val > 1e15:
-                        val = val / 1e6
-                    elif val > 1e12:
-                        val = val / 1000.0
-                    record["@timestamp"] = datetime.fromtimestamp(val, tz=timezone.utc).isoformat()
-                except (ValueError, OverflowError, OSError):
-                    pass  # not an epoch we can read (ns, 10**400): the raw value stays
-            elif val is not None:
-                try:  # Hayabusa's "2022-08-31 17:46:07.886 +00:00", read as parse_delimited does
-                    fmt_ = "%Y-%m-%d %H:%M:%S.%f %z"
-                    val = datetime.strptime(val, fmt_).astimezone(timezone.utc).isoformat()
-                except (ValueError, TypeError, OverflowError):  # not text, or out of range in UTC
-                    pass
-                record["@timestamp"] = val
-
-        if (time_from or time_to) and record.get("@timestamp"):
-            ts_val = record["@timestamp"]
-            try:
-                if isinstance(ts_val, (int, float)):
-                    if ts_val > 1e12:
-                        ts_val = ts_val / 1000.0
-                    ts = datetime.fromtimestamp(ts_val, tz=timezone.utc)
-                else:
-                    ts = datetime.fromisoformat(str(ts_val).replace("Z", "+00:00"))
-                if time_from and ts < time_from:
-                    skipped += 1
-                    continue
-                if time_to and ts > time_to:
-                    skipped += 1
-                    continue
-            except (ValueError, TypeError, OSError):
-                pass
+        stamp, unread = event_time(record, ts_field)
+        if stamp is not None:
+            record["@timestamp"] = stamp
+        not_understood += unread
+        if (time_from or time_to) and (ts := window_time(record.get("@timestamp"))):
+            if (time_from and ts < time_from) or (time_to and ts > time_to):
+                skipped += 1
+                continue
 
         # Resolve field conflicts: source data with 'host' (string) conflicts
         # with 'host.name' (object.keyword). Rename source field before provenance.

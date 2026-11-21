@@ -13,7 +13,13 @@ from opensearchpy import OpenSearch
 from opensearch_mcp.bulk import OLD_RID_KEY, flush_bulk
 from opensearch_mcp.hostname import extract_host_from_record
 from opensearch_mcp.parse_csv import _detect_encoding, _doc_id
-from opensearch_mcp.paths import NO_TIME_FIELD, TIME_NOT_UNDERSTOOD, auto_detect_time_field
+from opensearch_mcp.paths import (
+    NO_TIME_FIELD,
+    TIME_NOT_UNDERSTOOD,
+    auto_detect_time_field,
+    event_time,
+    window_time,
+)
 
 csv.field_size_limit(10 * 1024 * 1024)  # 10 MB — L2T CSV can have >131 KB fields
 
@@ -279,7 +285,7 @@ def ingest_delimited(
 
     format_name = fmt.get("format", "csv")
     count = skipped = bulk_failed = host_renamed = 0
-    not_understood = 0  # digit-only time values of no epoch width
+    not_understood = 0  # time values the index wouldn't read as a date
     actions: list[dict] = []
     ts_field = time_field
     if format_name == "bodyfile" and not ts_field:
@@ -291,47 +297,14 @@ def ingest_delimited(
         if ts_field is None:
             ts_field = auto_detect_time_field(record)
 
-        if ts_field and ts_field != "@timestamp" and record.get(ts_field):
-            val = record[ts_field]
-            if isinstance(val, (int, float)):
-                if val > 1e15:
-                    val = val / 1e6  # microseconds
-                elif val > 1e12:
-                    val = val / 1e3  # milliseconds
-                record["@timestamp"] = datetime.fromtimestamp(val, tz=timezone.utc).isoformat()
-            elif isinstance(val, str) and (epoch := _epoch_text(val)):
-                record["@timestamp"] = epoch
-            elif isinstance(val, str) and _EPOCH_TEXT.fullmatch(val.strip()):
-                # Not an epoch's width: as @timestamp OpenSearch would read
-                # epoch milliseconds (20230129 → 1970). Kept in its own field.
-                not_understood += _is_a_number_not_zero(val)
-            else:
-                # Hayabusa writes local time as "2022-11-28 18:48:24.526 +00:00",
-                # a form @timestamp rejects; as UTC ISO it's accepted.
-                try:
-                    fmt_ = "%Y-%m-%d %H:%M:%S.%f %z"
-                    val = datetime.strptime(val, fmt_).astimezone(timezone.utc).isoformat()
-                except (ValueError, TypeError, OverflowError):  # out of range in UTC
-                    pass
-                record["@timestamp"] = val
-
-        if (time_from or time_to) and record.get("@timestamp"):
-            ts_val = record["@timestamp"]
-            try:
-                if isinstance(ts_val, (int, float)):
-                    if ts_val > 1e12:
-                        ts_val = ts_val / 1000.0
-                    ts = datetime.fromtimestamp(ts_val, tz=timezone.utc)
-                else:
-                    ts = datetime.fromisoformat(str(ts_val).replace("Z", "+00:00"))
-                if time_from and ts < time_from:
-                    skipped += 1
-                    continue
-                if time_to and ts > time_to:
-                    skipped += 1
-                    continue
-            except (ValueError, TypeError, OSError):
-                pass
+        stamp, unread = event_time(record, ts_field)
+        if stamp is not None:
+            record["@timestamp"] = stamp
+        not_understood += unread
+        if (time_from or time_to) and (ts := window_time(record.get("@timestamp"))):
+            if (time_from and ts < time_from) or (time_to and ts > time_to):
+                skipped += 1
+                continue
 
         # Resolve field conflicts: 'host' (string) conflicts with 'host.name' (object)
         if "host" in record and not isinstance(record["host"], dict):

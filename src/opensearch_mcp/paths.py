@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import os
+import re
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 
@@ -275,18 +277,186 @@ _TIMESTAMP_CANDIDATES = [
 NO_TIME_FIELD: list[str] = []
 
 
+# A log2timeline/psort CSV's time is three columns, date (MM/DD/YYYY), time
+# (HH:MM:SS) and timezone; its record is known by those and MACB
+L2T_TIME = "date+time"
+_L2T_COLUMNS = ("date", "time", "timezone", "MACB")
+_L2T_DATE = re.compile(r"(\d{2})/(\d{2})/(\d{4})", re.ASCII)
+_L2T_CLOCK = re.compile(r"(\d{2}):(\d{2}):(\d{2})", re.ASCII)
+
+
 def auto_detect_time_field(sample: dict, extra: tuple[str, ...] = ()) -> str | None:
     """Find the timestamp field from a sample record; `extra` are candidates
-    one parser alone may use."""
+    one parser alone may use. A log2timeline CSV's record gives L2T_TIME,
+    which event_time reads from its three time columns."""
+    if "@timestamp" not in sample and all(c in sample for c in _L2T_COLUMNS):
+        return L2T_TIME
     for candidate in (*_TIMESTAMP_CANDIDATES, *extra):
         if candidate in sample:
             return candidate
     return None
 
 
-# (file, time field, count) of this run's time values that are digits of a
-# width no epoch has (20230129, 202301292357): not used as @timestamp, which
-# OpenSearch would read as epoch milliseconds (1970, 1976)
+# What OpenSearch's default date format reads, strict_date_optional_time:
+# yyyy[-MM[-dd[THH[:mm[:ss[.f]]][zone]]]], 1 to 9 fraction digits, the zone
+# Z or ±HH[[:]mm]. Never fromisoformat: 3.10's rejects a 9-digit fraction,
+# Z, +0000 and 2023-01, which the index reads.
+_INDEX_TIME = re.compile(
+    r"(\d{4})(?:-(\d\d)(?:-(\d\d)(?:T(\d\d)(?::(\d\d)(?::(\d\d)(?:\.(\d{1,9}))?)?)?"
+    r"(Z|[+-]\d\d(?::?\d\d)?)?)?)?)?",
+    re.ASCII,
+)
+# An epoch written as text (Zeek's ts, a CSV column): the integer part's width,
+# leading zeros aside, says the unit (10 digits: seconds from 2001; 13: ms; 16:
+# µs). Digits of any other width (20230129, 202301292357) get no @timestamp and
+# are counted; zero is no time and isn't counted.
+_EPOCH_TEXT = re.compile(r"(\d+)(\.\d+)?")
+_EPOCH_DIVISOR = {9: 1, 10: 1, 13: 1e3, 16: 1e6}
+_SIGNED_EPOCH_TEXT = re.compile(r"-\d+(\.\d+)?", re.ASCII)  # read like the number it is
+_EPOCH_MILLIS = re.compile(r"-?\d+(\.\d+)?", re.ASCII)  # what the index reads as epoch_millis
+# Hayabusa writes local time as "2022-11-28 18:48:24.526 +00:00", which the
+# index doesn't read; as UTC ISO it does
+_HAYABUSA = "%Y-%m-%d %H:%M:%S.%f %z"
+_NO_TIME = ("", "-")
+
+
+def _epoch_text(val: str) -> str | None:
+    """The UTC ISO time of a seconds, milliseconds or microseconds epoch
+    written as text, or None."""
+    m = _EPOCH_TEXT.fullmatch(val.strip())
+    divisor = _EPOCH_DIVISOR.get(len(m.group(1).lstrip("0"))) if m else None
+    if divisor is None:
+        return None
+    try:
+        when = datetime.fromtimestamp(float(m.group(0)) / divisor, tz=timezone.utc)
+    except (OverflowError, OSError, ValueError):
+        return None
+    return when.isoformat()
+
+
+def _index_time(val: str) -> datetime | None:
+    """`val` as the index reads it (strict_date_optional_time), or None. With
+    no zone it's UTC, as the index reads it: never astimezone(), which would
+    read it in this box's zone."""
+    m = _INDEX_TIME.fullmatch(val)
+    if not m:
+        return None
+    year, month, day, hour, minute, second, fraction, zone = m.groups()
+    try:
+        offset = timezone.utc
+        if zone and zone != "Z":
+            sign = -1 if zone[0] == "-" else 1
+            minutes = int(zone[3:].lstrip(":") or 0)
+            offset = timezone(sign * timedelta(hours=int(zone[1:3]), minutes=minutes))
+        micro = int((fraction or "").ljust(6, "0")[:6])
+        return datetime(
+            int(year), int(month or 1), int(day or 1),
+            int(hour or 0), int(minute or 0), int(second or 0), micro, tzinfo=offset,
+        )  # fmt: skip
+    except ValueError:  # no such day, hour or offset
+        return None
+
+
+def _epoch_number(val: float) -> tuple[str | None, bool]:
+    """A number's time, by its size (µs, ms, else seconds), and whether it's
+    counted as not understood."""
+    try:
+        if val > 1e15:
+            val = val / 1e6
+        elif val > 1e12:
+            val = val / 1e3
+        return datetime.fromtimestamp(val, tz=timezone.utc).isoformat(), False
+    except (ValueError, OverflowError, OSError):  # ns, 10**400: no epoch we can read
+        return None, True
+
+
+def _value_time(val) -> tuple[str | None, bool]:
+    """A time field's value as @timestamp, and whether it's counted."""
+    if isinstance(val, bool) or not isinstance(val, (int, float, str)):
+        return None, True
+    if not isinstance(val, str):
+        return _epoch_number(val)
+    text = val.strip()
+    if text in _NO_TIME:
+        return None, False
+    if _EPOCH_TEXT.fullmatch(text):
+        epoch = _epoch_text(text)
+        return (epoch, False) if epoch else (None, float(text) != 0)
+    if _SIGNED_EPOCH_TEXT.fullmatch(text):
+        try:
+            number = float(text) if "." in text else int(text)
+        except ValueError:  # more digits than int() reads
+            return None, True
+        return _epoch_number(number) if number else (None, False)
+    if _index_time(val) is not None:
+        return val, False  # read by the index as it is: written unchanged
+    try:
+        return datetime.strptime(val, _HAYABUSA).astimezone(timezone.utc).isoformat(), False
+    except (ValueError, OverflowError):  # not Hayabusa's form, or out of range in UTC
+        return None, True
+
+
+def _l2t_time(record: dict) -> tuple[str | None, bool]:
+    """A log2timeline row's date and time in its zone, as UTC. A local time a
+    DST change makes ambiguous is taken at its first occurrence (fold=0)."""
+    from dateutil.tz import gettz
+
+    date, clock = (str(record.get(c) or "").strip() for c in ("date", "time"))
+    if date in _NO_TIME and clock in _NO_TIME:
+        return None, False
+    zone = record.get("timezone")
+    zone = resolve_timezone(zone) if isinstance(zone, str) else None
+    d, t = _L2T_DATE.fullmatch(date), _L2T_CLOCK.fullmatch(clock)
+    if not (d and t and zone):
+        return None, True
+    (month, day, year), (hour, minute, second) = map(int, d.groups()), map(int, t.groups())
+    try:
+        local = datetime(year, month, day, hour, minute, second, tzinfo=gettz(zone))
+        return local.astimezone(timezone.utc).isoformat(), False
+    except (ValueError, OverflowError):
+        return None, True
+
+
+def event_time(record: dict, field: str | None) -> tuple[str | None, bool]:
+    """A record's event time from its time field (the caller's time_field, or
+    auto_detect_time_field's): (the @timestamp to write, or None to write
+    none; True when the value is counted in TIME_NOT_UNDERSTOOD).
+
+    @timestamp is written only as the index reads it: an epoch (a number, or
+    digit text of an epoch's width) and Hayabusa's form as UTC ISO; a value
+    the index reads as a date, unchanged. Any other value is counted, never
+    written, since the index would drop it with no error. Empty, `-` and
+    zero are no time, neither written nor counted. A row's own @timestamp is
+    left as it is, and counted if the index wouldn't read it."""
+    if field == L2T_TIME:
+        return _l2t_time(record)
+    val = record.get(field) if field else None
+    if not val or (isinstance(val, str) and val.strip() in _NO_TIME):
+        return None, False
+    if field == "@timestamp":
+        if isinstance(val, str):
+            return None, not (_EPOCH_MILLIS.fullmatch(val) or _index_time(val))
+        return None, isinstance(val, bool) or not isinstance(val, (int, float))
+    return _value_time(val)
+
+
+def window_time(val) -> datetime | None:
+    """The UTC time a time window filters a record's @timestamp by, or None
+    (the row is kept): a number by its size (ms, else seconds), text as the
+    index reads it."""
+    try:
+        if isinstance(val, (int, float)) and not isinstance(val, bool):
+            return datetime.fromtimestamp(val / 1e3 if val > 1e12 else val, tz=timezone.utc)
+        when = _index_time(val) if isinstance(val, str) else None
+        return when.astimezone(timezone.utc) if when else None
+    except (ValueError, OverflowError, OSError):
+        return None
+
+
+# (file, time field, count) of this run's time values the index wouldn't read
+# as a date (a time of day, free text, digits of no epoch's width such as
+# 20230129, which it would read as epoch milliseconds in 1970): not used as
+# @timestamp, and named in the note
 TIME_NOT_UNDERSTOOD: list[tuple[str, str, int]] = []
 
 
