@@ -23,7 +23,7 @@ from test_hayabusa_timestamp import ROWS as HAYABUSA_ROWS
 from test_hayabusa_timestamp import _csv as hayabusa_csv
 
 from opensearch_mcp import parse_delimited, parse_json
-from opensearch_mcp.paths import NO_TIME_FIELD, TIME_NOT_UNDERSTOOD, no_time_field_note
+from opensearch_mcp.paths import L2T_TIME, NO_TIME_FIELD, TIME_NOT_UNDERSTOOD, no_time_field_note
 
 L2T_HEADER = [
     "date",
@@ -115,27 +115,27 @@ def _counted(field: str) -> int:
     return sum(n for _, f, n in TIME_NOT_UNDERSTOOD if f == field)
 
 
-def _ingest(parser, tmp_path, monkeypatch, value, **kw):
-    """One row with `value` in its `timestamp` column (CSV) or key (JSON).
+def _ingest(parser, tmp_path, monkeypatch, value, column="timestamp", **kw):
+    """One row with `value` in its `column` column (CSV) or key (JSON).
     Returns (@timestamp or None, values counted not understood, what the
     parser returned)."""
     if parser == "csv":
         sent = _captured(monkeypatch, parse_delimited)
         path = tmp_path / "events.csv"
         buf = io.StringIO()
-        csv.writer(buf, lineterminator="\n").writerows([["timestamp", "note"], [value, "x"]])
+        csv.writer(buf, lineterminator="\n").writerows([[column, "note"], [value, "x"]])
         path.write_text(buf.getvalue())
         result = parse_delimited.ingest_delimited(path, None, "case-x-delim-h", "h", **kw)
     else:
         sent = _captured(monkeypatch, parse_json)
         path = tmp_path / "events.jsonl"
-        path.write_text(json.dumps({"timestamp": value, "note": "x"}) + "\n")
+        path.write_text(json.dumps({column: value, "note": "x"}) + "\n")
         result = parse_json.ingest_json(path, None, "case-x-json-h", "h", **kw)
     docs = [a["_source"] for a in sent]
     for doc in docs:
-        assert doc["timestamp"] == value  # the raw column is never changed
+        assert doc[column] == value  # the raw column is never changed
     stamp = docs[0].get("@timestamp") if docs else None
-    return stamp, _counted("timestamp"), result
+    return stamp, _counted(column), result
 
 
 @pytest.fixture(params=["csv", "json"])
@@ -176,6 +176,24 @@ def test_an_l2t_zone_is_read_at_its_offset_and_an_unknown_one_is_counted(tmp_pat
     assert got == ["2023-07-15T10:00:00+00:00", "2023-01-15T11:00:00+00:00", None]
     assert f"1 {L2T_NOTE}" in no_time_field_note()
     assert sent[2]["_source"]["timezone"] == "Mars/Base"  # its own column, left alone
+
+
+def test_an_l2t_row_with_no_date_and_time_is_not_counted_and_one_with_no_such_day_is(
+    tmp_path, monkeypatch
+):
+    sent = _captured(monkeypatch, parse_delimited)
+    when = datetime(2023, 3, 14, 15, 9, 26, tzinfo=timezone.utc)
+    rows = [_l2t_row(i, when) for i in range(4)]
+    rows[1][:2] = ["", ""]
+    rows[2][:2] = ["-", "-"]
+    rows[3][:2] = ["02/30/2023", "12:00:00"]
+    path = tmp_path / "supertimeline.csv"
+    write_l2t(path, rows)
+    parse_delimited.ingest_delimited(path, None, "case-x-delim-supertimeline", "h")
+    got = [a["_source"].get("@timestamp") for a in sent]
+    assert got == [when.isoformat(), None, None, None]
+    assert _counted(L2T_TIME) == 1
+    assert [a["_source"]["date"] for a in sent] == [r[0] for r in rows]  # raw kept
 
 
 # -- both parsers, one value per row
@@ -246,6 +264,78 @@ SIGNED_DIGITS = [
 def test_digit_text_is_read_like_the_number_it_is(parser, tmp_path, monkeypatch, value, expected):
     stamp, counted, _ = _ingest(parser, tmp_path, monkeypatch, value)
     assert (stamp, counted) == (expected, 0)
+
+
+@pytest.mark.parametrize(
+    "value, expected",
+    [
+        ("9999999999", "2286-11-20T17:46:39"),
+        ("9999999999999", "2286-11-20T17:46:39"),
+        ("9999999999999999", "2286-11-20T17:46:"),
+    ],
+    ids=["10 digits", "13 digits", "16 digits"],
+)
+def test_the_widest_epoch_of_each_unit_is_read(parser, tmp_path, monkeypatch, value, expected):
+    stamp, counted, _ = _ingest(parser, tmp_path, monkeypatch, value)
+    assert stamp.startswith(expected) and stamp.endswith("+00:00")
+    assert counted == 0
+
+
+NO_SUCH_TIME = ["2023-02-30", "2023-01-29T25:00:00Z", "-" + "1" * 5000]
+
+
+@pytest.mark.parametrize("value", NO_SUCH_TIME, ids=["no such day", "no such hour", "too long"])
+def test_a_date_that_does_not_exist_or_digits_too_long_to_read_are_counted(
+    parser, tmp_path, monkeypatch, value
+):
+    stamp, counted, _ = _ingest(parser, tmp_path, monkeypatch, value)
+    assert (stamp, counted) == (None, 1)
+
+
+@pytest.mark.parametrize("value", [True, {"a": 1}, [1]], ids=["bool", "object", "list"])
+def test_a_json_value_that_is_not_text_or_a_number_is_counted(tmp_path, monkeypatch, value):
+    stamp, counted, _ = _ingest("json", tmp_path, monkeypatch, value)
+    assert (stamp, counted) == (None, 1)
+
+
+OWN_STAMP = [
+    ("23:57:54", 1),
+    ("not a time", 1),
+    ("2023-01-29T23:57:54Z", 0),
+    ("1675036674123", 0),
+    ("-", 0),
+]
+
+
+@pytest.mark.parametrize(
+    "value, counted", OWN_STAMP, ids=["time of day", "free text", "iso", "epoch millis", "dash"]
+)
+def test_a_rows_own_timestamp_is_left_as_it_is_and_counted_if_the_index_cannot_read_it(
+    parser, tmp_path, monkeypatch, value, counted
+):
+    got = _ingest(parser, tmp_path, monkeypatch, value, column="@timestamp")
+    assert got[:2] == (value, counted)
+
+
+@pytest.mark.parametrize("value, counted", [(1675036674123, 0), (True, 1)], ids=["number", "bool"])
+def test_a_json_rows_own_timestamp_that_is_not_text_is_counted_unless_a_number(
+    tmp_path, monkeypatch, value, counted
+):
+    got = _ingest("json", tmp_path, monkeypatch, value, column="@timestamp")
+    assert got[:2] == (value, counted)
+
+
+@pytest.mark.parametrize(
+    "value, kept", [(1675036674123, 0), (1e300, 1)], ids=["epoch millis", "past any year"]
+)
+def test_a_json_rows_own_number_is_windowed_by_its_size_and_kept_if_no_time(
+    tmp_path, monkeypatch, value, kept
+):
+    before = datetime(2023, 1, 1, tzinfo=timezone.utc)
+    _, _, result = _ingest(
+        "json", tmp_path, monkeypatch, value, column="@timestamp", time_to=before
+    )
+    assert (result[0], result[1]) == (kept, 1 - kept)
 
 
 @pytest.fixture

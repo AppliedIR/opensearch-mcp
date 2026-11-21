@@ -327,11 +327,7 @@ def _epoch_text(val: str) -> str | None:
     divisor = _EPOCH_DIVISOR.get(len(m.group(1).lstrip("0"))) if m else None
     if divisor is None:
         return None
-    try:
-        when = datetime.fromtimestamp(float(m.group(0)) / divisor, tz=timezone.utc)
-    except (OverflowError, OSError, ValueError):
-        return None
-    return when.isoformat()
+    return datetime.fromtimestamp(float(m.group(0)) / divisor, tz=timezone.utc).isoformat()
 
 
 def _index_time(val: str) -> datetime | None:
@@ -377,8 +373,6 @@ def _value_time(val) -> tuple[str | None, bool]:
     if not isinstance(val, str):
         return _epoch_number(val)
     text = val.strip()
-    if text in _NO_TIME:
-        return None, False
     if _EPOCH_TEXT.fullmatch(text):
         epoch = _epoch_text(text)
         return (epoch, False) if epoch else (None, float(text) != 0)
