@@ -135,23 +135,24 @@ def _counted(field: str) -> int:
     return sum(n for _, f, n in TIME_NOT_UNDERSTOOD if f == field)
 
 
-def _ingest(parser, tmp_path, monkeypatch, value, column="timestamp", **kw):
+def _ingest(parser, tmp_path, monkeypatch, value, column="timestamp", sent=1, **kw):
     """One row with `value` in its `column` column (CSV) or key (JSON).
     Returns (@timestamp or None, values counted not understood, what the
-    parser returned)."""
+    parser returned). `sent`: the documents it must send (0 for a row its window skips)."""
     if parser == "csv":
-        sent = _captured(monkeypatch, parse_delimited)
+        captured = _captured(monkeypatch, parse_delimited)
         path = tmp_path / "events.csv"
         buf = io.StringIO()
         csv.writer(buf, lineterminator="\n").writerows([[column, "note"], [value, "x"]])
         path.write_text(buf.getvalue())
         result = parse_delimited.ingest_delimited(path, None, "case-x-delim-h", "h", **kw)
     else:
-        sent = _captured(monkeypatch, parse_json)
+        captured = _captured(monkeypatch, parse_json)
         path = tmp_path / "events.jsonl"
         path.write_text(json.dumps({column: value, "note": "x"}) + "\n")
         result = parse_json.ingest_json(path, None, "case-x-json-h", "h", **kw)
-    docs = [a["_source"] for a in sent]
+    docs = [a["_source"] for a in captured]
+    assert len(docs) == sent
     for doc in docs:
         assert doc[column] == value  # the raw column is never changed
     stamp = docs[0].get("@timestamp") if docs else None
@@ -568,7 +569,7 @@ def test_a_json_rows_own_number_is_windowed_by_its_size_and_kept_if_no_time(
 ):
     before = datetime(2023, 1, 1, tzinfo=timezone.utc)
     _, _, result = _ingest(
-        "json", tmp_path, monkeypatch, value, column="@timestamp", time_to=before
+        "json", tmp_path, monkeypatch, value, column="@timestamp", sent=kept, time_to=before
     )
     assert (result[0], result[1]) == (kept, 1 - kept)
 
@@ -604,7 +605,7 @@ def test_a_value_with_no_zone_is_read_as_utc_whatever_the_local_zone(
 def test_a_nine_digit_fraction_after_time_to_is_skipped(parser, tmp_path, monkeypatch):
     before = datetime(2023, 1, 1, tzinfo=timezone.utc)
     _, _, result = _ingest(
-        parser, tmp_path, monkeypatch, "2023-01-29T23:57:54.123456789Z", time_to=before
+        parser, tmp_path, monkeypatch, "2023-01-29T23:57:54.123456789Z", sent=0, time_to=before
     )
     count, skipped = result[0], result[1]
     assert (count, skipped) == (0, 1)
