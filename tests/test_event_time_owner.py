@@ -611,6 +611,28 @@ def test_a_nine_digit_fraction_after_time_to_is_skipped(parser, tmp_path, monkey
     assert (count, skipped) == (0, 1)
 
 
+# The index reads a comma before the fraction as it reads a point (log4j's
+# form, and ISO 8601's other separator)
+COMMA_FRACTION = "2023-01-29T23:57:54,123Z"
+
+
+@COLUMNS
+def test_a_comma_before_the_fraction_is_written_unchanged_and_not_counted(
+    parser, tmp_path, monkeypatch, column
+):
+    got = _ingest(parser, tmp_path, monkeypatch, COMMA_FRACTION, column=column)
+    assert got[:2] == (COMMA_FRACTION, 0)
+
+
+@COLUMNS
+def test_a_comma_fraction_after_time_to_is_skipped(parser, tmp_path, monkeypatch, column):
+    before = datetime(2023, 1, 1, tzinfo=timezone.utc)
+    _, _, result = _ingest(
+        parser, tmp_path, monkeypatch, COMMA_FRACTION, column=column, sent=0, time_to=before
+    )
+    assert (result[0], result[1]) == (0, 1)
+
+
 ALL_VALUES = [v for v, _ in ACCEPTED] + NOT_UNDERSTOOD + NO_TIME + ["2023-01-29T23:57:54"]
 
 
