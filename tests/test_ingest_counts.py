@@ -142,9 +142,11 @@ class TestTheStatusSaysWhatWasStored:
 
     def test_an_unparsed_time(self, case, tmp_path, monkeypatch):
         detail = _delimited(case, tmp_path, monkeypatch, "count-1")
-        # The source column is a date in the mapping too, so it's ignored there as well.
+        # A time the index can't read is no longer copied to @timestamp, so the one field
+        # ignored and named is the source column, which the mapping also reads as a date.
         assert detail.startswith("3 new, 3 stored; 1 doc with unparsed fields (e.g. ")
-        assert "@timestamp ×1" in detail, detail
+        assert "when ×1" in detail, detail
+        assert "@timestamp" not in detail, detail
 
     def test_the_unparsed_total_is_exact_and_the_names_are_examples(
         self, case, tmp_path, monkeypatch
