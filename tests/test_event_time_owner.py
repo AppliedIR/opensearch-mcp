@@ -633,6 +633,21 @@ def test_a_comma_fraction_after_time_to_is_skipped(parser, tmp_path, monkeypatch
     assert (result[0], result[1]) == (0, 1)
 
 
+# time_to keeps a row at or before it: a millisecond either side of the comma
+# row's own instant decides, so a reader that dropped the fraction keeps both
+@COLUMNS
+@pytest.mark.parametrize("shift_ms, kept", [(-1, 0), (1, 1)], ids=["before", "after"])
+def test_a_comma_fraction_is_kept_or_skipped_by_its_millisecond(
+    parser, tmp_path, monkeypatch, column, shift_ms, kept
+):
+    instant = datetime(2023, 1, 29, 23, 57, 54, 123000, tzinfo=timezone.utc)
+    time_to = instant + timedelta(milliseconds=shift_ms)
+    _, _, result = _ingest(
+        parser, tmp_path, monkeypatch, COMMA_FRACTION, column=column, sent=kept, time_to=time_to
+    )
+    assert (result[0], result[1]) == (kept, 1 - kept)
+
+
 ALL_VALUES = [v for v, _ in ACCEPTED] + NOT_UNDERSTOOD + NO_TIME + ["2023-01-29T23:57:54"]
 
 
