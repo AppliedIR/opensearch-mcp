@@ -1,0 +1,307 @@
+"""A row's time becomes @timestamp in one place, the same way in both parsers.
+
+A delimited and a JSON file each turned a time column into @timestamp with
+their own code. A value neither understood (a time of day alone, free text, a
+US date) went to @timestamp as it was; OpenSearch ignores a malformed date, so
+the document was stored without a time and no note said so. A log2timeline
+CSV's `time` column (HH:MM:SS) was taken as its time field, so a supertimeline
+had no time at all. These rows run the real parsers with only the bulk send
+captured; every value is synthetic.
+"""
+
+from __future__ import annotations
+
+import csv
+import io
+import json
+import os
+import time
+from datetime import datetime, timedelta, timezone
+
+import pytest
+from test_hayabusa_timestamp import ROWS as HAYABUSA_ROWS
+from test_hayabusa_timestamp import _csv as hayabusa_csv
+
+from opensearch_mcp import parse_delimited, parse_json
+from opensearch_mcp.paths import NO_TIME_FIELD, TIME_NOT_UNDERSTOOD, no_time_field_note
+
+L2T_HEADER = [
+    "date",
+    "time",
+    "timezone",
+    "MACB",
+    "source",
+    "sourcetype",
+    "type",
+    "user",
+    "host",
+    "short",
+    "desc",
+    "version",
+    "filename",
+    "inode",
+    "notes",
+    "format",
+    "extra",
+]
+L2T_NOTE = "values in date+time not understood; not used as the timestamp"
+
+
+def _l2t_row(i: int, when: datetime, zone: str = "UTC") -> list[str]:
+    """One supertimeline row in one of the three shapes psort writes most
+    (an event log record, a registry key, a bodyfile entry)."""
+    date, clock = when.strftime("%m/%d/%Y"), when.strftime("%H:%M:%S")
+    kind = i % 10
+    if kind < 7:
+        eid = 7000 + i
+        short = f"[{eid} / 0x{eid:04x}] Source Name: Synthetic-Svc Strings: ['svc{i}'  'x']"
+        desc = (
+            f"[{eid} / 0x{eid:04x}] Provider identifier: {{00000000-0000-0000-0000-{i:012d}}} "
+            f'Source Name: Synthetic-Svc Message string: "row {i}", stopped, again '
+            f"Strings: ['svc{i}'  'x'] Computer Name: HOST-A Record Number: {i}"
+        )
+        mid = ["...B", "EVT", "WinEVTX", "Creation Time", "-", "HOST-A", short, desc, "2"]
+        tail = [f"OS:C:/Synthetic/Logs/System{i % 3}.evtx", "-", "-", "winevtx", "-"]
+    elif kind < 9:
+        key = f"HKEY_LOCAL_MACHINE\\Software\\Synthetic\\Key{i}"
+        mid = ["M...", "REG", "Registry Key", "Content Modification Time", "-", "HOST-A"]
+        mid += [f"[{key}] Value{i}: [REG_SZ] x", f"[{key}] Value{i}: [REG_SZ] x", "2"]
+        tail = ["OS:C:/Synthetic/Hive/SOFTWARE", "-", "-", "winreg/winreg_default", "-"]
+    else:
+        mid = ["M...", "FILE", "Bodyfile", "Content Modification Time", "-", "HOST-A"]
+        mid += [f"/synthetic/file{i}", f"/synthetic/file{i}", "2"]
+        tail = [
+            "OS:/synthetic/bodyfile",
+            str(1000 + i),
+            "-",
+            "bodyfile",
+            "md5: 0 mode: r/rrwxrwxrwx",
+        ]
+    return [date, clock, zone, *mid, *tail]
+
+
+def l2t_rows(n: int = 200) -> list[tuple[list[str], datetime]]:
+    """n rows over 2023, every month and days past 12 (so MM/DD order counts)."""
+    start = datetime(2023, 1, 1, 0, 0, 37, tzinfo=timezone.utc)
+    out = []
+    for i in range(n):
+        when = start + timedelta(days=i * 1.83, seconds=i * 397)
+        out.append((_l2t_row(i, when), when))
+    return out
+
+
+def write_l2t(path, rows) -> None:
+    buf = io.StringIO()
+    w = csv.writer(buf, lineterminator="\n")
+    w.writerow(L2T_HEADER)
+    w.writerows(rows)
+    path.write_text(buf.getvalue())
+
+
+def _captured(monkeypatch, module) -> list[dict]:
+    sent: list[dict] = []
+
+    def capture(client, actions, **kw):
+        sent.extend(actions)
+        return len(actions), 0
+
+    monkeypatch.setattr(module, "flush_bulk", capture)
+    NO_TIME_FIELD.clear()  # this run's notes only, as the CLI starts each run
+    TIME_NOT_UNDERSTOOD.clear()
+    return sent
+
+
+def _counted(field: str) -> int:
+    return sum(n for _, f, n in TIME_NOT_UNDERSTOOD if f == field)
+
+
+def _ingest(parser, tmp_path, monkeypatch, value, **kw):
+    """One row with `value` in its `timestamp` column (CSV) or key (JSON).
+    Returns (@timestamp or None, values counted not understood, what the
+    parser returned)."""
+    if parser == "csv":
+        sent = _captured(monkeypatch, parse_delimited)
+        path = tmp_path / "events.csv"
+        buf = io.StringIO()
+        csv.writer(buf, lineterminator="\n").writerows([["timestamp", "note"], [value, "x"]])
+        path.write_text(buf.getvalue())
+        result = parse_delimited.ingest_delimited(path, None, "case-x-delim-h", "h", **kw)
+    else:
+        sent = _captured(monkeypatch, parse_json)
+        path = tmp_path / "events.jsonl"
+        path.write_text(json.dumps({"timestamp": value, "note": "x"}) + "\n")
+        result = parse_json.ingest_json(path, None, "case-x-json-h", "h", **kw)
+    docs = [a["_source"] for a in sent]
+    for doc in docs:
+        assert doc["timestamp"] == value  # the raw column is never changed
+    stamp = docs[0].get("@timestamp") if docs else None
+    return stamp, _counted("timestamp"), result
+
+
+@pytest.fixture(params=["csv", "json"])
+def parser(request):
+    return request.param
+
+
+# -- l2t / psort CSV
+
+
+def test_every_l2t_row_gets_its_date_and_time_in_utc(tmp_path, monkeypatch):
+    sent = _captured(monkeypatch, parse_delimited)
+    rows = l2t_rows()
+    path = tmp_path / "supertimeline.csv"
+    write_l2t(path, [r for r, _ in rows])
+    count, *_ = parse_delimited.ingest_delimited(path, None, "case-x-delim-supertimeline", "h")
+    assert count == 200
+    got = [a["_source"].get("@timestamp") for a in sent]
+    want = [when.isoformat() for _, when in rows]
+    right = sum(g == w for g, w in zip(got, want))
+    assert right == 200, f"{right} of 200 right; first: {got[0]!r}, want {want[0]!r}"
+    assert [a["_source"]["time"] for a in sent] == [r[1] for r, _ in rows]  # raw kept
+
+
+def test_an_l2t_zone_is_read_at_its_offset_and_an_unknown_one_is_counted(tmp_path, monkeypatch):
+    sent = _captured(monkeypatch, parse_delimited)
+    summer = datetime(2023, 7, 15, 12, 0, 0)
+    winter = datetime(2023, 1, 15, 12, 0, 0)
+    rows = [
+        _l2t_row(0, summer, "Europe/Amsterdam"),
+        _l2t_row(7, winter, "Europe/Amsterdam"),
+        _l2t_row(9, winter, "Mars/Base"),
+    ]
+    path = tmp_path / "supertimeline.csv"
+    write_l2t(path, rows)
+    parse_delimited.ingest_delimited(path, None, "case-x-delim-supertimeline", "h")
+    got = [a["_source"].get("@timestamp") for a in sent]
+    assert got == ["2023-07-15T10:00:00+00:00", "2023-01-15T11:00:00+00:00", None]
+    assert f"1 {L2T_NOTE}" in no_time_field_note()
+    assert sent[2]["_source"]["timezone"] == "Mars/Base"  # its own column, left alone
+
+
+# -- both parsers, one value per row
+
+ACCEPTED = [
+    ("2023-01-29T23:57:54Z", "2023-01-29T23:57:54Z"),
+    ("2023-01-29T23:57:54+01:00", "2023-01-29T23:57:54+01:00"),
+    ("2023-01-29T23:57:54.123456789Z", "2023-01-29T23:57:54.123456789Z"),
+    *[(f"2023-01-29T23:57:54.{'123456789'[:n]}Z",) * 2 for n in (1, 2, 4, 5, 7, 8)],
+    ("2023-01-29T23:57:54+0000", "2023-01-29T23:57:54+0000"),
+    ("2023-01", "2023-01"),
+    ("2023-01-29", "2023-01-29"),
+    ("1675036674", "2023-01-29T23:57:54+00:00"),
+    ("1675036674123", "2023-01-29T23:57:54.123000+00:00"),
+    ("1675036674123456", "2023-01-29T23:57:54.123456+00:00"),
+    ("2023-01-29 23:57:54.123 +00:00", "2023-01-29T23:57:54.123000+00:00"),
+]
+ACCEPTED_IDS = [
+    "iso z",
+    "iso offset",
+    "nine-digit fraction",
+    *[f"{n}-digit fraction" for n in (1, 2, 4, 5, 7, 8)],
+    "offset without colon",
+    "year and month",
+    "date only",
+    "epoch seconds",
+    "epoch millis",
+    "epoch micros",
+    "hayabusa",
+]
+NOT_UNDERSTOOD = ["23:57:54", "not a time", "01/29/2023", "01/29/2023 11:57:54 PM"]
+NO_TIME = ["", "-"]
+
+
+@pytest.mark.parametrize("value, expected", ACCEPTED, ids=ACCEPTED_IDS)
+def test_a_value_the_index_reads_is_written_as_today(
+    parser, tmp_path, monkeypatch, value, expected
+):
+    stamp, counted, _ = _ingest(parser, tmp_path, monkeypatch, value)
+    assert (stamp, counted) == (expected, 0)
+
+
+NOT_UNDERSTOOD_IDS = ["time of day", "free text", "us date", "us text"]
+
+
+@pytest.mark.parametrize("value", NOT_UNDERSTOOD, ids=NOT_UNDERSTOOD_IDS)
+def test_a_value_the_index_cannot_read_is_counted_not_written(
+    parser, tmp_path, monkeypatch, value
+):
+    stamp, counted, _ = _ingest(parser, tmp_path, monkeypatch, value)
+    assert (stamp, counted) == (None, 1)
+
+
+@pytest.mark.parametrize("value", NO_TIME, ids=["empty", "dash"])
+def test_no_time_is_neither_written_nor_counted(parser, tmp_path, monkeypatch, value):
+    stamp, counted, _ = _ingest(parser, tmp_path, monkeypatch, value)
+    assert (stamp, counted) == (None, 0)
+
+
+@pytest.fixture
+def local_zone():
+    """set(name): the process's local zone for the test; put back after."""
+    before = os.environ.get("TZ")
+
+    def set_zone(name: str) -> None:
+        os.environ["TZ"] = name
+        time.tzset()
+
+    yield set_zone
+    if before is None:
+        os.environ.pop("TZ", None)
+    else:
+        os.environ["TZ"] = before
+    time.tzset()
+
+
+def test_a_value_with_no_zone_is_read_as_utc_whatever_the_local_zone(
+    parser, tmp_path, monkeypatch, local_zone
+):
+    local_zone("UTC")
+    in_utc, _, _ = _ingest(parser, tmp_path, monkeypatch, "2023-01-29T23:57:54")
+    local_zone("America/New_York")
+    in_new_york, _, _ = _ingest(parser, tmp_path, monkeypatch, "2023-01-29T23:57:54")
+    assert in_utc is not None
+    assert in_new_york == in_utc
+
+
+def test_a_nine_digit_fraction_after_time_to_is_skipped(parser, tmp_path, monkeypatch):
+    before = datetime(2023, 1, 1, tzinfo=timezone.utc)
+    _, _, result = _ingest(
+        parser, tmp_path, monkeypatch, "2023-01-29T23:57:54.123456789Z", time_to=before
+    )
+    count, skipped = result[0], result[1]
+    assert (count, skipped) == (0, 1)
+
+
+ALL_VALUES = [v for v, _ in ACCEPTED] + NOT_UNDERSTOOD + NO_TIME + ["2023-01-29T23:57:54"]
+
+
+def test_both_parsers_give_the_same_result_on_every_value(tmp_path, monkeypatch):
+    differ = {}
+    for i, value in enumerate(ALL_VALUES):
+        got = []
+        for parser in ("csv", "json"):
+            d = tmp_path / f"{parser}{i}"
+            d.mkdir()
+            got.append(_ingest(parser, d, monkeypatch, value)[:2])
+        if got[0] != got[1]:
+            differ[value] = got
+    assert differ == {}
+
+
+# -- a file whose times were right already
+
+
+@pytest.mark.parametrize("offset,shift", [("+00:00", 0), ("-05:00", -5)], ids=["UTC", "UTC-5"])
+def test_hayabusa_alerts_keep_the_times_they_had(tmp_path, monkeypatch, offset, shift):
+    sent = _captured(monkeypatch, parse_delimited)
+    path = tmp_path / "alerts.csv"
+    path.write_text(hayabusa_csv(offset, shift))
+    parse_delimited.ingest_delimited(  # as the Hayabusa batch calls it
+        path, None, "case-x-hayabusa-h", "h", time_field="Timestamp"
+    )
+    assert len(sent) == len(HAYABUSA_ROWS)
+    assert sorted(a["_source"]["@timestamp"] for a in sent) == [
+        "2022-11-28T18:48:24.526000+00:00",
+        "2022-11-28T18:49:29.033000+00:00",
+        "2022-11-28T18:50:01+00:00",
+    ]
