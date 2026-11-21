@@ -494,12 +494,17 @@ def test_a_json_value_that_is_not_text_or_a_number_is_counted(tmp_path, monkeypa
     assert (stamp, counted) == (None, 1)
 
 
+# A time field's value, and a row's own @timestamp (left as it is, so its stamp is the value)
+COLUMNS = pytest.mark.parametrize("column", ["timestamp", "@timestamp"], ids=["field", "own"])
+
+
+@COLUMNS
 @pytest.mark.parametrize("value", [False, {}, []], ids=["false", "empty object", "empty list"])
 def test_a_json_false_or_empty_object_or_list_is_counted_not_taken_as_no_time(
-    tmp_path, monkeypatch, value
+    tmp_path, monkeypatch, value, column
 ):
-    stamp, counted, _ = _ingest("json", tmp_path, monkeypatch, value)
-    assert (stamp, counted) == (None, 1)
+    stamp, counted, _ = _ingest("json", tmp_path, monkeypatch, value, column=column)
+    assert (stamp, counted) == (value if column == "@timestamp" else None, 1)
 
 
 OFFSETS = [
@@ -511,16 +516,17 @@ OFFSETS = [
 ]
 
 
+@COLUMNS
 @pytest.mark.parametrize(
     "value, expected, counted",
     OFFSETS,
     ids=["plus 18 h", "minus 18 h", "past 18 h", "past 18 h, no colon", "minute 60"],
 )
 def test_an_offset_past_18_hours_or_minute_59_is_counted_not_written(
-    parser, tmp_path, monkeypatch, value, expected, counted
+    parser, tmp_path, monkeypatch, value, expected, counted, column
 ):
-    stamp, got, _ = _ingest(parser, tmp_path, monkeypatch, value)
-    assert (stamp, got) == (expected, counted)
+    stamp, got, _ = _ingest(parser, tmp_path, monkeypatch, value, column=column)
+    assert (stamp, got) == (value if column == "@timestamp" else expected, counted)
 
 
 OWN_STAMP = [
