@@ -310,11 +310,11 @@ def auto_detect_time_field(sample: dict, extra: tuple[str, ...] = ()) -> str | N
 
 
 # What OpenSearch's default date format reads, strict_date_optional_time:
-# yyyy[-MM[-dd[THH[:mm[:ss[.f]]][zone]]]], 1 to 9 fraction digits, the zone
-# Z or ±HH[[:]mm]. Never fromisoformat: 3.10's rejects a 9-digit fraction,
-# Z, +0000 and 2023-01, which the index reads.
+# yyyy[-MM[-dd[THH[:mm[:ss[.f]]][zone]]]], 1 to 9 fraction digits after a
+# point or a comma, the zone Z or ±HH[[:]mm]. Never fromisoformat: 3.10's
+# rejects a 9-digit fraction, Z, +0000 and 2023-01, which the index reads.
 _INDEX_TIME = re.compile(
-    r"(\d{4})(?:-(\d\d)(?:-(\d\d)(?:T(\d\d)(?::(\d\d)(?::(\d\d)(?:\.(\d{1,9}))?)?)?"
+    r"(\d{4})(?:-(\d\d)(?:-(\d\d)(?:T(\d\d)(?::(\d\d)(?::(\d\d)(?:[.,](\d{1,9}))?)?)?"
     r"(Z|[+-]\d\d(?::?\d\d)?)?)?)?)?",
     re.ASCII,
 )
