@@ -153,16 +153,19 @@ class TestTheStatusSaysWhatWasStored:
     ):
         """The names come from a 20-document sample; one late document
         ignores a field the sample may never see."""
-        rows = [f"not a time,a{i},2026-01-01T00:00:00Z" for i in range(30)]
-        rows.append("2026-01-01T00:00:00Z,z,not a time either")
+        # mtime and ctime are dates the index ignores when malformed
+        # (mappings/delimited_template.json:14-15); every when is valid.
+        t = "2026-01-01T00:00:00Z"
+        rows = [f"{t},a{i},not a time,{t}" for i in range(30)]
+        rows.append(f"{t},z,{t},not a time either")
         data = tmp_path / "late.csv"
-        data.write_text("when,what,mtime\n" + "\n".join(rows) + "\n")
+        data.write_text("when,what,mtime,ctime\n" + "\n".join(rows) + "\n")
         monkeypatch.setenv("VHIR_INGEST_RUN_ID", "count-late")
         args = argparse.Namespace(path=str(data), case=case, hostname="h1", time_field="when")
         cli.cmd_ingest_delimited(args)
         detail = _detail(case, "delimited")
         assert detail.startswith("31 new, 31 stored; 31 docs with unparsed fields (e.g. ")
-        assert "@timestamp ×30" in detail, detail
+        assert "mtime ×30" in detail, detail
         assert "ignore_above" in _status(case)["counts_note"]
 
     def test_only_this_runs_documents_count(self, case, tmp_path, monkeypatch):
