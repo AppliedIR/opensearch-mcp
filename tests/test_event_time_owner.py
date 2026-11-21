@@ -499,12 +499,16 @@ COLUMNS = pytest.mark.parametrize("column", ["timestamp", "@timestamp"], ids=["f
 
 
 @COLUMNS
-@pytest.mark.parametrize("value", [False, {}, []], ids=["false", "empty object", "empty list"])
-def test_a_json_false_or_empty_object_or_list_is_counted_not_taken_as_no_time(
-    tmp_path, monkeypatch, value, column
+@pytest.mark.parametrize(
+    "value, counted",
+    [(None, 0), (False, 1), ({}, 1), ([], 1)],
+    ids=["null", "false", "empty object", "empty list"],
+)
+def test_a_json_null_is_no_time_and_false_or_empty_object_or_list_is_counted(
+    tmp_path, monkeypatch, value, counted, column
 ):
-    stamp, counted, _ = _ingest("json", tmp_path, monkeypatch, value, column=column)
-    assert (stamp, counted) == (value if column == "@timestamp" else None, 1)
+    stamp, got, _ = _ingest("json", tmp_path, monkeypatch, value, column=column)
+    assert (stamp, got) == (value if column == "@timestamp" else None, counted)
 
 
 OFFSETS = [
