@@ -7,23 +7,43 @@ the document was stored without a time and no note said so. A log2timeline
 CSV's `time` column (HH:MM:SS) was taken as its time field, so a supertimeline
 had no time at all. These rows run the real parsers with only the bulk send
 captured; every value is synthetic.
+
+A zone name that doesn't start with a letter or has ".." in it (an l2t
+row's, the registry's or the examiner's) is no zone: a file's path, even to a
+zone file, is never read, and the POSIX form "<+03>-3" is counted.
 """
 
 from __future__ import annotations
 
+import argparse
 import csv
 import io
 import json
 import os
+import struct
 import time
 from datetime import datetime, timedelta, timezone
 
+import dateutil.tz
 import pytest
 from test_hayabusa_timestamp import ROWS as HAYABUSA_ROWS
 from test_hayabusa_timestamp import _csv as hayabusa_csv
 
-from opensearch_mcp import parse_delimited, parse_json
-from opensearch_mcp.paths import L2T_TIME, NO_TIME_FIELD, TIME_NOT_UNDERSTOOD, no_time_field_note
+from opensearch_mcp import (
+    discover,
+    ingest_cli,
+    parse_delimited,
+    parse_json,
+    parse_transcripts,
+    reduced,
+)
+from opensearch_mcp.paths import (
+    L2T_TIME,
+    NO_TIME_FIELD,
+    TIME_NOT_UNDERSTOOD,
+    no_time_field_note,
+    resolve_timezone,
+)
 
 L2T_HEADER = [
     "date",
@@ -178,6 +198,177 @@ def test_an_l2t_zone_is_read_at_its_offset_and_an_unknown_one_is_counted(tmp_pat
     assert sent[2]["_source"]["timezone"] == "Mars/Base"  # its own column, left alone
 
 
+# The smallest zone file dateutil reads: the header, one zone type (UTC, no offset), its name
+_TZIF = b"TZif" + bytes(16) + struct.pack(">6l", 0, 0, 0, 0, 1, 4) + struct.pack(">lbb", 0, 0, 0)
+_TZIF += b"UTC\0"
+
+
+def _zone_file(tmp_path, kind: str) -> str:
+    """An absolute path as a zone name: a real zone file, a file that isn't
+    one, or one nobody can read."""
+    path = tmp_path / ("zone-" + kind.replace(" ", "-"))  # no space: that alone makes no zone
+    path.write_bytes(_TZIF if kind == "a zone file" else b"not a zone file\n")
+    if kind == "unreadable":
+        path.chmod(0)
+    return str(path)
+
+
+_UP = "../" * 12  # out of any zone folder, to the root
+
+# A zone name that is no zone: (what leads, the file it leads to or None)
+NO_ZONE = [
+    pytest.param(":", "a zone file", id="colon-zone-file"),
+    pytest.param(":", "not a zone file", id="colon-not-zone-file"),
+    pytest.param(":", "unreadable", id="colon-unreadable"),
+    pytest.param("", "a zone file", id="path-zone-file"),
+    pytest.param("", "not a zone file", id="path-not-zone-file"),
+    pytest.param("", "unreadable", id="path-unreadable"),
+    pytest.param(_UP, "a zone file", id="up-zone-file"),
+    pytest.param("Europe/../../x", None, id="dots-inside"),
+    pytest.param("<+03>-3", None, id="posix-bracket"),
+]
+
+# A zone's name and what 2023-07-14 15:09:26 there is in UTC; None: the
+# offset dateutil gives ("UTC+3" has the sign dateutil chooses)
+ZONES = [
+    pytest.param("Europe/Berlin", "2023-07-14T13:09:26+00:00", id="iana"),
+    pytest.param("EST5EDT", "2023-07-14T19:09:26+00:00", id="posix"),
+    pytest.param("UTC+3", None, id="posix-offset"),
+    pytest.param("EST5EDT,M3.2.0,M11.1.0", "2023-07-14T19:09:26+00:00", id="posix-rules"),
+]
+_LOCAL = datetime(2023, 7, 14, 15, 9, 26)
+
+
+def _no_zone(tmp_path, lead: str, kind: str | None) -> str:
+    if kind is None:
+        return lead
+    path = _zone_file(tmp_path, kind)
+    return lead + (path.lstrip("/") if lead == _UP else path)
+
+
+def _l2t_with_zone(tmp_path, monkeypatch, zone: str) -> list:
+    """Three l2t rows, the middle one in `zone`: their @timestamps."""
+    sent = _captured(monkeypatch, parse_delimited)
+    rows = [_l2t_row(i, _LOCAL) for i in range(3)]
+    rows[1][2] = zone
+    path = tmp_path / "supertimeline.csv"
+    write_l2t(path, rows)
+    parse_delimited.ingest_delimited(path, None, "case-x-delim-supertimeline", "h")
+    return [a["_source"].get("@timestamp") for a in sent]
+
+
+def _registry_zone(tmp_path, monkeypatch, zone: str) -> tuple:
+    vr = tmp_path / "C"
+    (vr / "Windows/System32/config").mkdir(parents=True)
+    (vr / "Windows/System32/config/SYSTEM").write_bytes(b"")
+    monkeypatch.setattr(parse_transcripts, "_read_transcript_config", lambda v: (None, zone))
+    host = discover.make_host("HOST1", vr)
+    return host.system_timezone, host.timezone_source
+
+
+def _scan_zone_warning(tmp_path, monkeypatch, capsys, zone: str) -> str:
+    """What the scan prints to stderr once its zone is settled."""
+
+    class Stop(Exception):
+        pass
+
+    def stop():
+        raise Stop  # the zone is settled before the logs are chosen: the scan ends here
+
+    monkeypatch.setattr(ingest_cli, "_resolve_case_id", lambda c: "c1")
+    monkeypatch.setattr(ingest_cli, "_ensure_case_active", lambda c: None)
+    monkeypatch.setattr(reduced, "load_reduced_logs", stop)
+    args = argparse.Namespace(path=str(tmp_path), case="c1", dry_run=True, source_timezone=zone)
+    with pytest.raises(Stop):
+        ingest_cli.cmd_scan(args)
+    return capsys.readouterr().err
+
+
+@pytest.mark.parametrize("lead,kind", NO_ZONE)
+def test_an_l2t_zone_that_is_no_zone_is_counted_and_the_rest_of_the_file_is_sent(
+    tmp_path, monkeypatch, lead, kind
+):
+    got = _l2t_with_zone(tmp_path, monkeypatch, _no_zone(tmp_path, lead, kind))
+    utc = _LOCAL.replace(tzinfo=timezone.utc).isoformat()
+    assert got == [utc, None, utc]
+    assert _counted(L2T_TIME) == 1
+
+
+@pytest.mark.parametrize("zone,want", ZONES)
+def test_an_l2t_zone_by_name_is_read(tmp_path, monkeypatch, zone, want):
+    if want is None:
+        want = _LOCAL.replace(tzinfo=dateutil.tz.gettz(zone)).astimezone(timezone.utc)
+        want = want.isoformat()
+    got = _l2t_with_zone(tmp_path, monkeypatch, zone)
+    utc = _LOCAL.replace(tzinfo=timezone.utc).isoformat()
+    assert got == [utc, want, utc]
+    assert _counted(L2T_TIME) == 0
+
+
+@pytest.mark.parametrize("lead,kind", NO_ZONE)
+def test_a_registry_zone_that_is_no_zone_is_none(tmp_path, monkeypatch, lead, kind):
+    zone = _no_zone(tmp_path, lead, kind)
+    assert _registry_zone(tmp_path, monkeypatch, zone) == (None, "")
+
+
+@pytest.mark.parametrize("zone,want", ZONES)
+def test_a_registry_zone_by_name_is_kept(tmp_path, monkeypatch, zone, want):
+    assert _registry_zone(tmp_path, monkeypatch, zone) == (zone, "registry")
+
+
+@pytest.mark.parametrize("lead,kind", NO_ZONE)
+def test_a_source_timezone_that_is_no_zone_is_an_unknown_zone(
+    tmp_path, monkeypatch, capsys, lead, kind
+):
+    zone = _no_zone(tmp_path, lead, kind)
+    err = _scan_zone_warning(tmp_path, monkeypatch, capsys, zone)
+    assert f"WARNING: Unknown timezone '{zone}'" in err
+
+
+@pytest.mark.parametrize("zone,want", ZONES)
+def test_a_source_timezone_by_name_is_taken(tmp_path, monkeypatch, capsys, zone, want):
+    err = _scan_zone_warning(tmp_path, monkeypatch, capsys, zone)
+    assert "WARNING: Unknown timezone" not in err
+
+
+def _ask_spy(monkeypatch) -> list:
+    asked: list = []
+
+    def gettz(name):
+        asked.append(name)
+        return timezone.utc
+
+    monkeypatch.setattr(dateutil.tz, "gettz", gettz)
+    return asked
+
+
+# Each fails one clause of the owner's check: a first character that isn't a
+# letter (":", "/", ".", "<"), one that isn't ASCII, or ".." after a letter
+NOT_ASKED = [":/x", "/x", "../x", "<+03>-3", "Éurope/Berlin", "Europe/../x"]
+
+
+@pytest.mark.parametrize("name", NOT_ASKED)
+def test_a_name_that_is_no_zone_never_reaches_dateutil(monkeypatch, name):
+    asked = _ask_spy(monkeypatch)
+    assert resolve_timezone(name) is None
+    assert asked == []
+
+
+def test_a_zones_name_reaches_dateutil(monkeypatch):
+    asked = _ask_spy(monkeypatch)
+    assert resolve_timezone("Europe/Berlin") == "Europe/Berlin"
+    assert asked == ["Europe/Berlin"]
+
+
+@pytest.mark.parametrize("error", [ValueError, OSError])
+def test_a_zone_name_dateutil_raises_on_is_no_zone(monkeypatch, error):
+    def gettz(name):
+        raise error(name)
+
+    monkeypatch.setattr(dateutil.tz, "gettz", gettz)
+    assert resolve_timezone("Mars/Base") is None
+
+
 def test_an_l2t_row_with_no_date_and_time_is_not_counted_and_one_with_no_such_day_is(
     tmp_path, monkeypatch
 ):
@@ -253,6 +444,11 @@ def test_no_time_is_neither_written_nor_counted(parser, tmp_path, monkeypatch, v
     assert (stamp, counted) == (None, 0)
 
 
+def test_a_dash_with_spaces_around_it_is_no_time_like_a_dash(parser, tmp_path, monkeypatch):
+    stamp, counted, _ = _ingest(parser, tmp_path, monkeypatch, " - ")
+    assert (stamp, counted) == (None, 0)
+
+
 SIGNED_DIGITS = [
     ("-123", "1969-12-31T23:57:57+00:00"),
     ("0", None),
@@ -296,6 +492,35 @@ def test_a_date_that_does_not_exist_or_digits_too_long_to_read_are_counted(
 def test_a_json_value_that_is_not_text_or_a_number_is_counted(tmp_path, monkeypatch, value):
     stamp, counted, _ = _ingest("json", tmp_path, monkeypatch, value)
     assert (stamp, counted) == (None, 1)
+
+
+@pytest.mark.parametrize("value", [False, {}, []], ids=["false", "empty object", "empty list"])
+def test_a_json_false_or_empty_object_or_list_is_counted_not_taken_as_no_time(
+    tmp_path, monkeypatch, value
+):
+    stamp, counted, _ = _ingest("json", tmp_path, monkeypatch, value)
+    assert (stamp, counted) == (None, 1)
+
+
+OFFSETS = [
+    ("2023-01-29T23:57:54+18:00", "2023-01-29T23:57:54+18:00", 0),
+    ("2023-01-29T23:57:54-18:00", "2023-01-29T23:57:54-18:00", 0),
+    ("2023-01-29T23:57:54+18:01", None, 1),
+    ("2023-01-29T23:57:54-1801", None, 1),
+    ("2023-01-29T23:57:54+05:60", None, 1),
+]
+
+
+@pytest.mark.parametrize(
+    "value, expected, counted",
+    OFFSETS,
+    ids=["plus 18 h", "minus 18 h", "past 18 h", "past 18 h, no colon", "minute 60"],
+)
+def test_an_offset_past_18_hours_or_minute_59_is_counted_not_written(
+    parser, tmp_path, monkeypatch, value, expected, counted
+):
+    stamp, got, _ = _ingest(parser, tmp_path, monkeypatch, value)
+    assert (stamp, got) == (expected, counted)
 
 
 OWN_STAMP = [

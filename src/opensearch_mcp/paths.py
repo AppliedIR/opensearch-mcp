@@ -237,6 +237,10 @@ def resolve_timezone(tz_name: str | None) -> str | None:
       in any case, with a NUL tail or outer spaces cut
     - IANA names passed through ("America/New_York" → "America/New_York")
     - None, or a name with a space that isn't a Windows id → None
+    - a name that doesn't start with an ASCII letter, or has "..", → None: a path
+      ("/x", ":/x", "../x", "Europe/../x") is never opened, and the POSIX form
+      "<+03>-3" is not read, so it is counted
+    - any name dateutil raises on → None
     """
     if not tz_name:
         return None
@@ -246,15 +250,23 @@ def resolve_timezone(tz_name: str | None) -> str | None:
     # A registry value can carry a NUL tail and stray spaces
     name = tz_name.split("\x00", 1)[0].strip()
 
-    # The map first: dateutil reads a Windows id such as "Russia Time Zone 3"
-    # as a POSIX string, at the wrong offset
-    iana = _WIN_TZ_LOWER.get(name.lower())
-    if iana is not None:
-        return iana if gettz(iana) is not None else None
+    try:
+        # The map first: dateutil reads a Windows id such as "Russia Time Zone 3"
+        # as a POSIX string, at the wrong offset
+        iana = _WIN_TZ_LOWER.get(name.lower())
+        if iana is not None:
+            return iana if gettz(iana) is not None else None
 
-    # No IANA or POSIX name has whitespace: an unknown Windows-style name stays unknown
-    if name and not any(c.isspace() for c in name) and gettz(name) is not None:
-        return name
+        # dateutil opens the file a name leads to: only a zone's name reaches it
+        first = name[:1]
+        if not (first.isascii() and first.isalpha()) or ".." in name:
+            return None
+
+        # No IANA or POSIX name has whitespace: an unknown Windows-style name stays unknown
+        if not any(c.isspace() for c in name) and gettz(name) is not None:
+            return name
+    except Exception:  # dateutil raises on a file it can't read as a zone: no zone
+        return None
 
     return None
 
@@ -306,6 +318,8 @@ _INDEX_TIME = re.compile(
     r"(Z|[+-]\d\d(?::?\d\d)?)?)?)?)?",
     re.ASCII,
 )
+# The widest offset the index reads (Java's ZoneOffset); Python's timezone takes up to 24 h
+_MAX_OFFSET = timedelta(hours=18)
 # An epoch written as text (Zeek's ts, a CSV column): the integer part's width,
 # leading zeros aside, says the unit (10 digits: seconds from 2001; 13: ms; 16:
 # µs). Digits of any other width (20230129, 202301292357) get no @timestamp and
@@ -342,8 +356,10 @@ def _index_time(val: str) -> datetime | None:
         offset = timezone.utc
         if zone and zone != "Z":
             sign = -1 if zone[0] == "-" else 1
-            minutes = int(zone[3:].lstrip(":") or 0)
-            offset = timezone(sign * timedelta(hours=int(zone[1:3]), minutes=minutes))
+            hours, minutes = int(zone[1:3]), int(zone[3:].lstrip(":") or 0)
+            if minutes > 59 or timedelta(hours=hours, minutes=minutes) > _MAX_OFFSET:
+                return None
+            offset = timezone(sign * timedelta(hours=hours, minutes=minutes))
         micro = int((fraction or "").ljust(6, "0")[:6])
         return datetime(
             int(year), int(month or 1), int(day or 1),
@@ -419,18 +435,21 @@ def event_time(record: dict, field: str | None) -> tuple[str | None, bool]:
     @timestamp is written only as the index reads it: an epoch (a number, or
     digit text of an epoch's width) and Hayabusa's form as UTC ISO; a value
     the index reads as a date, unchanged. Any other value is counted, never
-    written, since the index would drop it with no error. Empty, `-` and
-    zero are no time, neither written nor counted. A row's own @timestamp is
+    written, since the index would drop it with no error. No value (missing
+    or null), empty text, `-` and zero are no time, neither written nor
+    counted; false, {} and [] are counted. A row's own @timestamp is
     left as it is, and counted if the index wouldn't read it."""
     if field == L2T_TIME:
         return _l2t_time(record)
     val = record.get(field) if field else None
-    if not val or (isinstance(val, str) and val.strip() in _NO_TIME):
+    no_number = isinstance(val, bool) or not isinstance(val, (int, float))
+    text = val.strip() if isinstance(val, str) else None
+    if val is None or text in _NO_TIME or (not no_number and val == 0):
         return None, False
     if field == "@timestamp":
         if isinstance(val, str):
             return None, not (_EPOCH_MILLIS.fullmatch(val) or _index_time(val))
-        return None, isinstance(val, bool) or not isinstance(val, (int, float))
+        return None, no_number
     return _value_time(val)
 
 
