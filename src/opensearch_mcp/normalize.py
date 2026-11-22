@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import ipaddress
 import ntpath
+import uuid
 from pathlib import Path
 
 _INVALID_IPS = {"", "-", "LOCAL", "::"}
@@ -99,6 +100,88 @@ def _split(value) -> tuple[str, str]:
     return (domain, name) if sep else ("", domain)
 
 
+def _guid(value) -> str | None:
+    """A GUID braced and in upper case, as the Windows event viewer shows it
+    (pyevtx-rs gives the System block's unbraced); a value that isn't a GUID
+    is kept as it is."""
+    text = str(value).strip()
+    try:
+        return "{" + str(uuid.UUID(text)).upper() + "}"
+    except ValueError:
+        return text or None
+
+
+def _kv(key: str, value) -> str | None:
+    """The value of `key` in a block of Key=Value lines, the shape PowerShell
+    writes its host and context details in."""
+    for line in str(value).splitlines():
+        name, sep, found = line.partition("=")
+        if sep and name.strip() == key:
+            return found.strip() or None
+    return None
+
+
+def _hash(algo: str, value) -> str | None:
+    """One algorithm's digest, in lower case, from a comma list of ALGO=hex
+    pairs (Sysmon's Hashes field)."""
+    for pair in str(value).split(","):
+        name, sep, digest = pair.partition("=")
+        if sep and name.strip().upper() == algo.upper():
+            return digest.strip().lower() or None
+    return None
+
+
+def _realm(value) -> tuple[str, str]:
+    """A Kerberos name@REALM as (name, realm); a value without @ is a name."""
+    name, sep, realm = str(value).rpartition("@")
+    return (name, realm) if sep else (realm, "")
+
+
+def _split_args(value) -> list[str] | None:
+    """A Windows command line as its arguments, by the Microsoft C startup
+    rules ("Parsing C command-line arguments", Microsoft Learn): the program
+    name ends at the first space or tab outside quotes, its quotes removed;
+    after it, backslashes escape only a quote, and "" inside quotes is a quote."""
+    text, i, args = str(value), 0, []
+    n = len(text)
+    while i < n and text[i] in " \t":
+        i += 1
+    if i == n:
+        return None
+    start, quoted = i, False
+    while i < n and (quoted or text[i] not in " \t"):
+        quoted ^= text[i] == '"'
+        i += 1
+    args.append(text[start:i].replace('"', ""))
+    while True:
+        while i < n and text[i] in " \t":
+            i += 1
+        if i == n:
+            return args
+        arg, quoted = [], False
+        while i < n and (quoted or text[i] not in " \t"):
+            if text[i] == "\\":
+                j = i
+                while j < n and text[j] == "\\":
+                    j += 1
+                if j < n and text[j] == '"':
+                    arg.append("\\" * ((j - i) // 2) + '"' * ((j - i) % 2))
+                    i = j + (j - i) % 2
+                else:
+                    arg.append(text[i:j])
+                    i = j
+            elif text[i] == '"' and quoted and text[i + 1 : i + 2] == '"':
+                arg.append('"')
+                i += 2
+            elif text[i] == '"':
+                quoted = not quoted
+                i += 1
+            else:
+                arg.append(text[i])
+                i += 1
+        args.append("".join(arg))
+
+
 # What a row's transform makes of a source value; None means no value
 _TRANSFORMS = {
     "none": lambda v: v,
@@ -109,17 +192,35 @@ _TRANSFORMS = {
     "ip": lambda v: _clean_ip(str(v)),
     "name": lambda v: _split(v)[1] or None,
     "domain": lambda v: _split(v)[0] or None,
-    "const": None,  # the row's sources are the value
+    "realm_name": lambda v: _realm(v)[0] or None,
+    "realm_domain": lambda v: _realm(v)[1] or None,
+    "guid": _guid,
+    "split_args": _split_args,
+    "list": lambda v: [v],
+    "const": None,  # the row's sources are the value, always a list
 }
+# The transforms a row names with a parameter, as name:parameter
+_PARAMETERISED = {"kv": _kv, "hashes": _hash}
+
+
+def _transform(name: str):
+    """The function a row's transform cell names, or None for const; raises
+    KeyError on a name that isn't one."""
+    if name in _TRANSFORMS:
+        return _TRANSFORMS[name]
+    kind, sep, param = name.partition(":")
+    if not sep or not param.strip() or kind not in _PARAMETERISED:
+        raise KeyError(name)
+    return lambda v: _PARAMETERISED[kind](param, v)
 
 
 def load_fields_table(path) -> dict[tuple, list[tuple]]:
     """The evtx fields table: for each (channel, provider, event id), its rows
-    (target, sources, values to skip, transform) in file order. A row's event
-    id may be a comma list, one row for each id; a const row's sources are its
-    value, an array when there are several. Raises ValueError on a table it
-    can't trust, never returning an empty one: an empty table would silently
-    give every event the generic fields again."""
+    (target, sources, values to skip, transform function) in file order. A
+    row's event id may be a comma list, one row for each id; a const row's
+    sources are its value, always an array (its function is None). Raises
+    ValueError on a table it can't trust, never returning an empty one: an
+    empty table would silently give every event the generic fields again."""
     lines = [line for line in Path(path).read_text(encoding="utf-8").splitlines() if line]
     if not lines or lines[0].split("\t") != _FIELDS_HEADER:
         raise ValueError(f"{path}: the header isn't {_FIELDS_HEADER}")
@@ -130,13 +231,17 @@ def load_fields_table(path) -> dict[tuple, list[tuple]]:
             raise ValueError(f"{path}:{n}: {len(cells)} cells, not {len(_FIELDS_HEADER)}")
         channel, provider, eids, target, sources, skip, transform, cite = cells
         ids = eids.split(",")
-        if transform not in _TRANSFORMS or not cite.strip() or not all(i.isdigit() for i in ids):
-            raise ValueError(f"{path}:{n}: transform, cite or event id not valid: {cells}")
+        try:
+            function = _transform(transform)
+        except KeyError:
+            raise ValueError(f"{path}:{n}: transform not valid: {cells}") from None
+        if not cite.strip() or not all(i.isdigit() for i in ids):
+            raise ValueError(f"{path}:{n}: cite or event id not valid: {cells}")
         for eid in ids:
             rows = table.setdefault((channel, provider, int(eid)), [])
             if any(row[0] == target for row in rows):
                 raise ValueError(f"{path}:{n}: {target} repeated for its key")
-            rows.append((target, sources.split(","), set(skip.split(",")) | {""}, transform))
+            rows.append((target, sources.split(","), set(skip.split(",")) | {""}, function))
     if not table:
         raise ValueError(f"{path}: no rows")
     return table
@@ -224,15 +329,15 @@ def _header(system: dict, provider_name: str) -> dict:
         "event.outcome": outcome,
         "event.action": task,
         "winlog.task": task,
-        "winlog.provider_guid": _attrs(system.get("Provider")).get("Guid") or None,
+        "winlog.provider_guid": _guid(_attrs(system.get("Provider")).get("Guid") or ""),
         "winlog.record_id": str(record_id) if record_id else None,
         "winlog.computer_name": system.get("Computer"),
         "winlog.version": _long(system.get("Version")) or None,
         "winlog.opcode": None if opcode is None else _OPCODES.get(_num(opcode)),
         "winlog.keywords": [name for bit, name in _KEYWORDS.items() if keywords & bit] or None,
         "log.level": _LEVELS.get(_num(system.get("Level")) or 0),
-        "winlog.activity_id": correlation.get("ActivityID") or None,
-        "winlog.related_activity_id": correlation.get("RelatedActivityID") or None,
+        "winlog.activity_id": _guid(correlation.get("ActivityID") or ""),
+        "winlog.related_activity_id": _guid(correlation.get("RelatedActivityID") or ""),
         "winlog.process.pid": _long(execution.get("ProcessID")) or None,
         "winlog.process.thread.id": _long(execution.get("ThreadID")) or None,
     }
@@ -377,20 +482,21 @@ def normalize_event(data: dict) -> dict:
 
     # A key the table has rows for takes every field the table names only from
     # its rows: the first source present, not None, not a value to skip and
-    # that its transform makes a value of. A const row's sources are its value.
+    # that its transform makes a value of. A const row's sources are its value:
+    # a list, as ECS defines every field a const row writes (the table test).
     rows = _FIELDS.get((system.get("Channel"), provider_name, eid))
     if rows:
         for target in FIELDS_TARGETS:
             doc.pop(target, None)
-        for target, sources, skip, transform in rows:
-            if transform == "const":
-                doc[target] = sources[0] if len(sources) == 1 else sources
+        for target, sources, skip, function in rows:
+            if function is None:
+                doc[target] = list(sources)
                 continue
             for source in sources:
                 value = payload.get(source)
                 if value is None or str(value) in skip:
                     continue
-                value = _TRANSFORMS[transform](value)
+                value = function(value)
                 if value is not None:
                     doc[target] = value
                     break

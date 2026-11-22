@@ -146,8 +146,8 @@ ROWS = [
     ("d-ppid", "R688D", "process.parent.pid", 0x4F0),
     ("d-pexe", "R688D", "process.parent.executable", "C:\\Windows\\explorer.exe"),
     ("d-pname", "R688D", "process.parent.name", "explorer.exe"),
-    ("d-cat", "R688D", "event.category", "process"),
-    ("d-type", "R688D", "event.type", "start"),
+    ("d-cat", "R688D", "event.category", ["process"]),
+    ("d-type", "R688D", "event.type", ["start"]),
     ("t-name", "R688T", "user.name", "WS01$"),
     ("t-eff", "R688T", "user.effective.name", "bob"),
     ("t-effdom", "R688T", "user.effective.domain", "WS01"),
@@ -210,23 +210,23 @@ ROWS = [
     ("m-groupid", "F4732", "group.id", f"{DOM}-1003"),
     ("m-member", "F4732", "user.target.id", f"{DOM}-1004"),
     # the constants
-    ("c-auth", "F4624", "event.category", "authentication"),
-    ("c-iam", "F4672", "event.category", "iam"),
-    ("c-config", "F4697", "event.category", "configuration"),
+    ("c-auth", "F4624", "event.category", ["authentication"]),
+    ("c-iam", "F4672", "event.category", ["iam"]),
+    ("c-config", "F4697", "event.category", ["configuration"]),
     ("c-share", "F5140", "event.category", ["network", "file"]),
-    ("c-cleared", "U1102", "event.category", "configuration"),
-    ("c-start", "F4768", "event.type", "start"),
-    ("c-end", "F4647", "event.type", "end"),
-    ("c-admin", "F4672", "event.type", "admin"),
-    ("c-change", "F4719", "event.type", "change"),
-    ("c-install", "F4697", "event.type", "installation"),
+    ("c-cleared", "U1102", "event.category", ["configuration"]),
+    ("c-start", "F4768", "event.type", ["start"]),
+    ("c-end", "F4647", "event.type", ["end"]),
+    ("c-admin", "F4672", "event.type", ["admin"]),
+    ("c-change", "F4719", "event.type", ["change"]),
+    ("c-install", "F4697", "event.type", ["installation"]),
     ("c-create", "F4720", "event.type", ["user", "creation"]),
     ("c-uchange", "F4725", "event.type", ["user", "change"]),
     ("c-delete", "F4726", "event.type", ["user", "deletion"]),
     ("c-gchange", "F4756", "event.type", ["group", "change"]),
     ("c-uinfo", "F4798", "event.type", ["user", "info"]),
-    ("c-access", "F5379", "event.type", "access"),
-    ("c-deletion", "U1102", "event.type", "deletion"),
+    ("c-access", "F5379", "event.type", ["access"]),
+    ("c-deletion", "U1102", "event.type", ["deletion"]),
 ]  # fmt: skip
 
 
@@ -288,6 +288,24 @@ def test_table_covered():
     assert uncovered == []
 
 
+def _names_a_transform(name):
+    try:
+        normalize._transform(name)
+    except KeyError:
+        return False
+    return True
+
+
+# the fields ECS defines as arrays that a const row may write: the event
+# categorisation fields (ECS "Event Fields": event.category, event.type)
+ECS_ARRAYS = {"event.category", "event.type"}
+
+
+def test_a_const_row_writes_a_field_ecs_defines_as_a_list():
+    rows = _table_rows()[1:]
+    assert sorted({c[3] for c in rows if c[6] == "const"} - ECS_ARRAYS) == []
+
+
 def test_table_valid():
     rows = _table_rows()
     problems = ["no table"] if rows is None else []
@@ -298,7 +316,7 @@ def test_table_valid():
             if len(cells) != 8:
                 problems.append(f"line {n}: {len(cells)} cells")
             elif (
-                cells[6] not in normalize._TRANSFORMS
+                not _names_a_transform(cells[6])
                 or not cells[7].strip()
                 or not all(i.isdigit() for i in cells[2].split(","))
             ):
@@ -329,12 +347,46 @@ TRANSFORMS = [
     ("ip", "not-an-ip", "not-an-ip"), ("name", "EXAMPLE\\jdoe", "jdoe"),
     ("name", "jdoe", "jdoe"), ("name", "EXAMPLE\\", None),
     ("domain", "EXAMPLE\\jdoe", "EXAMPLE"), ("domain", "jdoe", None),
+    ("realm_name", "HOST01$@EXAMPLE.TEST", "HOST01$"), ("realm_name", "jdoe", "jdoe"),
+    ("realm_name", "@EXAMPLE.TEST", None),
+    ("realm_domain", "HOST01$@EXAMPLE.TEST", "EXAMPLE.TEST"),
+    ("realm_domain", "jdoe", None), ("realm_domain", "a@b@EXAMPLE.TEST", "EXAMPLE.TEST"),
+    ("guid", "a0c1853b-5c40-4b15-8766-3cf1c58f985a", "{A0C1853B-5C40-4B15-8766-3CF1C58F985A}"),
+    ("guid", "{4cd97b22-0e9a-63b3-1d00-000000001300}", "{4CD97B22-0E9A-63B3-1D00-000000001300}"),
+    ("guid", "not-a-guid", "not-a-guid"), ("guid", " ", None),
+    ("list", "Get-Date", ["Get-Date"]),
+    ("kv:HostName", "\tHostName=ConsoleHost\r\n\tHostVersion=5.1\r\n", "ConsoleHost"),
+    ("kv:Host Name", "        Host Name = ConsoleHost\r\n        Host ID = 7\r\n", "ConsoleHost"),
+    ("kv:HostName", "\tHostVersion=5.1\r\n", None), ("kv:HostName", "\tHostName=\r\n", None),
+    ("hashes:md5", "MD5=12BBD805189F0097AC8014343A02BCEF,SHA256=AA",
+     "12bbd805189f0097ac8014343a02bcef"),
+    ("hashes:SHA256", "MD5=12,SHA256=AB", "ab"), ("hashes:imphash", "SHA1=12,IMPHASH=CD", "cd"),
+    ("hashes:sha1", "MD5=12,SHA256=AB", None),
 ]  # fmt: skip
+# the Microsoft Learn page's examples ("Parsing C command-line arguments"),
+# after a program name, and the program name's own rule
+ARGS = [
+    ('"C:\\Program Files\\a.exe" x', ["C:\\Program Files\\a.exe", "x"]),
+    ('C:\\a\\"b c"\\d.exe', ["C:\\a\\b c\\d.exe"]),
+    ('p "a b c" d e', ["p", "a b c", "d", "e"]),
+    ('p "ab\\"c" "\\\\" d', ["p", 'ab"c', "\\", "d"]),
+    ('p a\\\\\\b d"e f"g h', ["p", "a\\\\\\b", "de fg", "h"]),
+    ('p a\\\\\\"b c d', ["p", 'a\\"b', "c", "d"]),
+    ('p a\\\\\\\\"b c" d e', ["p", "a\\\\b c", "d", "e"]),
+    ('p a"b"" c d', ["p", 'ab" c d']),
+    ("\tsvchost.exe  -k\tnetsvcs ", ["svchost.exe", "-k", "netsvcs"]),
+    (" \t", None),
+]  # fmt: skip
+
+
+@pytest.mark.parametrize("value, want", ARGS)
+def test_a_command_line_splits_by_the_microsoft_rules(value, want):
+    assert normalize._transform("split_args")(value) == want
 
 
 @pytest.mark.parametrize("name, value, want", TRANSFORMS)
 def test_each_transform(name, value, want):
-    assert normalize._TRANSFORMS[name](value) == want
+    assert normalize._transform(name)(value) == want
 
 
 # --- the loader refuses a bad table rather than run without one ---------------
@@ -349,6 +401,8 @@ BAD = {
     "bad-header": GOOD.replace("\ttarget\t", "\ttargets\t", 1),
     "short-row": GOOD.replace("\tnone\tMSL4688", "\tnone"),
     "transform": GOOD.replace("\tnone\t", "\tupper\t"),
+    "unknown-parameterised": GOOD.replace("\tnone\t", "\tupper:x\t"),
+    "parameter-missing": GOOD.replace("\tnone\t", "\tkv:\t"),
     "no-cite": GOOD.replace("MSL4688", ""),
     "eid-not-int": GOOD.replace("\t4688\t", "\t46x8\t"),
     "eid-list-not-int": GOOD.replace("\t4688\t", "\t4688,x\t"),

@@ -155,6 +155,11 @@ def test_every_field_written_is_declared_with_its_type(rec):
     assert types == want
 
 
+@pytest.mark.parametrize("field", [r[2] for r in ROWS], ids=IDS)
+def test_the_field_is_declared_with_its_type(field):
+    assert TPROPS.get(field, {}).get("type") == TYPES.get(field, "keyword")
+
+
 CONSTANTS = ["levels", "opcodes", "keywords", "security_tasks", "modules"]
 
 
