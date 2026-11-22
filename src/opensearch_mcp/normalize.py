@@ -406,7 +406,7 @@ def normalize_event(data: dict) -> dict:
     # Store both for searchability
     stored_data = event_data if event_data else (flat_user_data if flat_user_data else {})
 
-    # Extract top-level ECS fields from ORIGINAL uncoerced payload first
+    # The record header's fields; the table's rows write the payload's below
     doc = {
         "event.code": eid,
         "winlog.event_id": eid,
@@ -415,15 +415,6 @@ def normalize_event(data: dict) -> dict:
         "@timestamp": tc,
         "winlog.provider_name": provider_name,
         "winlog.user.identifier": _header_sid(system),
-        "user.name": payload.get("TargetUserName") or payload.get("User"),
-        "user.effective.name": payload.get("SubjectUserName"),
-        "source.ip": _clean_ip(payload.get("IpAddress") or payload.get("Address")),
-        "winlog.logon.type": payload.get("LogonType"),
-        "process.executable": payload.get("Image", payload.get("NewProcessName")),
-        "process.command_line": payload.get("CommandLine"),
-        "process.parent.executable": payload.get("ParentImage", payload.get("ParentProcessName")),
-        "file.path": payload.get("TargetFilename"),
-        "script_block_text": payload.get("ScriptBlockText"),
         **_header(system, provider_name),
     }
     if ud_name:
