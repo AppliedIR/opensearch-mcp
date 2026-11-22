@@ -1,0 +1,7 @@
+code	text	cite
+0	information	NET-LEVEL
+1	critical	WES-LEVEL NET-LEVEL
+2	error	WES-LEVEL NET-LEVEL
+3	warning	WES-LEVEL NET-LEVEL
+4	information	WES-LEVEL NET-LEVEL
+5	verbose	WES-LEVEL NET-LEVEL

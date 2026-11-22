@@ -1,0 +1,20 @@
+code	text	cite
+12288	Security State Change	MSL4608 MSL4616
+12289	Security System Extension	MSL4610 MSL4611 MSL4697
+12544	Logon	MSL4624 MSL4648
+12545	Logoff	MSL4634 MSL4647
+12548	Special Logon	MSL4672
+12551	Other Logon/Logoff Events	MSL4778 MSL4779
+12801	Registry	MSL4657
+12804	Other Object Access Events	MSL4698
+12808	File Share	MSL5140
+12811	Detailed File Share	MSL5145
+13312	Process Creation	MSL4688
+13313	Process Termination	MSL4689
+13568	Policy Change	MSL4719
+13570	Authorization Policy Change	MSL4703
+13824	User Account Management	MSL4720
+13826	Security Group Management	MSL4732
+14336	Credential Validation	MSL4776
+14337	Kerberos Service Ticket Operations	MSL4769 MSL4770
+14339	Kerberos Authentication Service	MSL4768 MSL4771

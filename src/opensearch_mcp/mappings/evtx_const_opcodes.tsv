@@ -1,0 +1,11 @@
+code	text	cite
+0	Info	WES-OPCODE
+1	Start	WES-OPCODE
+2	Stop	WES-OPCODE
+3	DCStart	WES-OPCODE
+4	DCStop	WES-OPCODE
+5	Extension	WES-OPCODE
+6	Reply	WES-OPCODE
+7	Resume	WES-OPCODE
+8	Suspend	WES-OPCODE
+9	Send	WES-OPCODE

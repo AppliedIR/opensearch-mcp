@@ -1,0 +1,5 @@
+code	text	cite
+Security	security	ECS-E
+Microsoft-Windows-Sysmon/Operational	sysmon	ECS-E
+Microsoft-Windows-PowerShell/Operational	powershell	ECS-E
+Windows PowerShell	powershell	ECS-E

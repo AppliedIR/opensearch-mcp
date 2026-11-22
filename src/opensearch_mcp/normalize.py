@@ -202,7 +202,51 @@ def load_fields_table(path) -> dict[tuple, list[tuple]]:
     return table
 
 
-_FIELDS = load_fields_table(Path(__file__).resolve().parent / "mappings" / "evtx_fields.tsv")
+_CONSTANT_HEADER = ["code", "text", "cite"]
+
+
+def _code(code: str) -> int:
+    """A constant table's numeric code: decimal, or hex with 0x."""
+    return int(code, 0)
+
+
+def load_constant_table(path, parse) -> dict:
+    """A cited constant table (code, text, cite): each code, as `parse` makes
+    it, to its text, in file order. Raises ValueError on a table it can't
+    trust, never returning an empty one."""
+    lines = [line for line in Path(path).read_text(encoding="utf-8").splitlines() if line]
+    if not lines or lines[0].split("\t") != _CONSTANT_HEADER:
+        raise ValueError(f"{path}: the header isn't {_CONSTANT_HEADER}")
+    table: dict = {}
+    for n, line in enumerate(lines[1:], 2):
+        cells = line.split("\t")
+        if len(cells) != len(_CONSTANT_HEADER) or not all(c.strip() for c in cells):
+            raise ValueError(f"{path}:{n}: not a code, a text and a cite: {cells}")
+        code, text, _cite = cells
+        try:
+            key = parse(code)
+        except ValueError:
+            raise ValueError(f"{path}:{n}: code {code!r} isn't valid") from None
+        if key in table:
+            raise ValueError(f"{path}:{n}: code {code!r} repeated")
+        table[key] = text
+    if not table:
+        raise ValueError(f"{path}: no rows")
+    return table
+
+
+_MAPPINGS = Path(__file__).resolve().parent / "mappings"
+_FIELDS = load_fields_table(_MAPPINGS / "evtx_fields.tsv")
+# The standard keyword bits, levels and opcodes every provider shares, the
+# Security-Auditing task numbers (the audit subcategory each Microsoft event
+# page names, without its leading "Audit ") and each channel's module
+_KEYWORD_NAMES = load_constant_table(_MAPPINGS / "evtx_const_keywords.tsv", _code)
+_LEVEL_NAMES = load_constant_table(_MAPPINGS / "evtx_const_levels.tsv", _code)
+_OPCODE_NAMES = load_constant_table(_MAPPINGS / "evtx_const_opcodes.tsv", _code)
+_TASK_NAMES = load_constant_table(_MAPPINGS / "evtx_const_security_tasks.tsv", _code)
+_MODULES = load_constant_table(_MAPPINGS / "evtx_const_modules.tsv", str)
+_KEYWORD_BITS = {text: bit for bit, text in _KEYWORD_NAMES.items()}
+_FAILURE_BIT, _SUCCESS_BIT = _KEYWORD_BITS["Audit Failure"], _KEYWORD_BITS["Audit Success"]
 # every field the table names, in the order it first names them
 FIELDS_TARGETS = list(dict.fromkeys(row[0] for rows in _FIELDS.values() for row in rows))
 
@@ -286,12 +330,12 @@ def _header(system: dict, provider_name: str) -> dict:
     an absent or zero number is left out, and so is a code with no name."""
     keywords = _num(system.get("Keywords")) or 0
     opcode = system.get("Opcode")
-    task = _TASKS.get(_num(system.get("Task"))) if provider_name == _AUDITING else None
+    task = _TASK_NAMES.get(_num(system.get("Task"))) if provider_name == _AUDITING else None
     correlation, execution = _attrs(system.get("Correlation")), _attrs(system.get("Execution"))
-    if keywords & _AUDIT_FAILURE:
+    if keywords & _FAILURE_BIT:
         outcome = "failure"
     else:
-        outcome = "success" if keywords & _AUDIT_SUCCESS else None
+        outcome = "success" if keywords & _SUCCESS_BIT else None
     record_id = system.get("EventRecordID")
     return {
         "event.provider": provider_name or None,
@@ -303,9 +347,9 @@ def _header(system: dict, provider_name: str) -> dict:
         "winlog.record_id": str(record_id) if record_id else None,
         "winlog.computer_name": system.get("Computer"),
         "winlog.version": _long(system.get("Version")) or None,
-        "winlog.opcode": None if opcode is None else _OPCODES.get(_num(opcode)),
-        "winlog.keywords": [name for bit, name in _KEYWORDS.items() if keywords & bit] or None,
-        "log.level": _LEVELS.get(_num(system.get("Level")) or 0),
+        "winlog.opcode": None if opcode is None else _OPCODE_NAMES.get(_num(opcode)),
+        "winlog.keywords": [n for bit, n in _KEYWORD_NAMES.items() if keywords & bit] or None,
+        "log.level": _LEVEL_NAMES.get(_num(system.get("Level")) or 0),
         "winlog.activity_id": _guid(correlation.get("ActivityID") or ""),
         "winlog.related_activity_id": _guid(correlation.get("RelatedActivityID") or ""),
         "winlog.process.pid": _long(execution.get("ProcessID")) or None,
