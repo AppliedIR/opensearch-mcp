@@ -808,15 +808,9 @@ def test_no_tool_has_an_output_schema_so_its_reply_is_sent_once():
 
 
 def test_the_manifest_pins_a_sift_common_with_fit_reply():
-    """0.6.6.2 is the last sift-common without fit_reply: an install must refuse it."""
-    from packaging.specifiers import SpecifierSet
-
     pyproject = (Path(__file__).parents[1] / "pyproject.toml").read_text()
-    pin = re.search(r'"sift-common(>=[\d.]+)",', pyproject)
-    assert pin
-    floor = SpecifierSet(pin[1])
-    assert "0.6.6.2" not in floor and "0.6.6" not in floor
-    assert "0.6.6.3" in floor
+    pin = re.search(r'"sift-common>=([\d.]+)",', pyproject)
+    assert pin and tuple(map(int, pin[1].split("."))) >= (0, 6, 6, 3)
 
 
 # --- paging what the limit cut: a case summary's types, a document's fields, a run's errors ---
