@@ -440,6 +440,92 @@ def timeline_scan(tmp_path):
     return _csv(tmp_path, "WxTCmd_Activity", WXTCMD, "timeline", "timeline")
 
 
+# LECmd, JLECmd, RBCmd and MFTECmd $J: stand-in headers (the mapped columns and their
+# neighbours) until a real run's line 1 replaces them. Each CSV has a row with the key
+# column and a row without it.
+LECMD_HEADER = (
+    "SourceFile,SourceCreated,SourceModified,SourceAccessed,TargetCreated,TargetModified,"
+    "TargetAccessed,FileSize,RelativePath,WorkingDirectory,FileAttributes,HeaderFlags,"
+    "DriveType,VolumeSerialNumber,VolumeLabel,LocalPath,NetworkPath,CommonPath,Arguments,"
+    "TargetIDAbsolutePath,Name"
+)
+JLECMD_HEADER = (
+    "SourceFile,SourceCreated,SourceModified,SourceAccessed,AppId,AppIdDescription,EntryNumber,"
+    "Path,Pinned,CreationTime,LastModified,Hostname,MacAddress,TargetCreated,TargetModified,"
+    "TargetAccessed,FileSize,RelativePath,WorkingDirectory,FileAttributes,LocalPath,CommonPath,"
+    "TargetIDAbsolutePath,Arguments"
+)
+RBCMD_HEADER = "SourceName,FileType,FileName,FileSize,DeletedOn,Removed"
+USN_HEADER = (
+    "Name,Extension,EntryNumber,SequenceNumber,ParentEntryNumber,ParentSequenceNumber,"
+    "ParentPath,UpdateSequenceNumber,UpdateTimestamp,UpdateReasons,FileAttributes,"
+    "OffsetToData,SourceFile"
+)
+TOOL = "C:\\Users\\jdoe\\Downloads\\tool.exe"
+TIMES = {"TargetCreated": "2023-01-25 14:30:00", "TargetModified": "2023-01-25 14:31:00",
+         "TargetAccessed": "2023-01-25 14:32:00"}  # fmt: skip
+
+
+def _tables(header, *rows):
+    return header + "\n" + "".join(_table(header, r).split("\n", 1)[1] for r in rows)
+
+
+LECMD = _tables(
+    LECMD_HEADER,
+    {"SourceFile": "C:\\Users\\jdoe\\Desktop\\tool.lnk", **TIMES, "FileSize": "73728",
+     "LocalPath": TOOL, "Name": "Tool shortcut"},
+    {"SourceFile": "C:\\Users\\jdoe\\Desktop\\plan.lnk", **TIMES, "FileSize": "2048",
+     "NetworkPath": "\\\\FS01\\share", "CommonPath": "docs\\plan.docx", "Name": "Plan"},
+)  # fmt: skip
+JLECMD = _tables(
+    JLECMD_HEADER,
+    {"SourceFile": "C:\\Users\\jdoe\\AppData\\Roaming\\Microsoft\\Windows\\Recent\\"
+     "AutomaticDestinations\\5f7b5f1e01b83767.automaticDestinations-ms", "EntryNumber": "1",
+     "Path": TOOL, **TIMES, "FileSize": "73728", "LocalPath": TOOL},
+    {"SourceFile": "C:\\Users\\jdoe\\AppData\\Roaming\\Microsoft\\Windows\\Recent\\"
+     "AutomaticDestinations\\5f7b5f1e01b83767.automaticDestinations-ms", "EntryNumber": "2",
+     "Path": "knownfolder:{374DE290-123F-4565-9164-39C4925E467B}", **TIMES, "FileSize": "0",
+     "TargetIDAbsolutePath": "Downloads"},
+)  # fmt: skip
+RBCMD = _tables(
+    RBCMD_HEADER,
+    {"SourceName": "C:\\$Recycle.Bin\\S-1-5-21-1-2-3-1001\\$IABC123.exe", "FileType": "$I",
+     "FileName": TOOL, "FileSize": "73728", "DeletedOn": "2023-01-25 14:40:00",
+     "Removed": "False"},
+    {"SourceName": "C:\\$Recycle.Bin\\S-1-5-21-1-2-3-1001\\$IDEF456", "FileType": "$I",
+     "FileSize": "4096", "DeletedOn": "2023-01-25 14:41:00", "Removed": "False"},
+)  # fmt: skip
+USN = _tables(
+    USN_HEADER,
+    {"Name": "tool.exe", "Extension": ".exe", "EntryNumber": "105432", "SequenceNumber": "3",
+     "ParentEntryNumber": "5822", "ParentSequenceNumber": "2",
+     "UpdateSequenceNumber": "123456789", "UpdateTimestamp": "2023-01-25 14:30:00.1234567",
+     "UpdateReasons": "FileCreate", "FileAttributes": "Archive", "OffsetToData": "4096",
+     "SourceFile": "C:\\$Extend\\$J"},
+    {"Extension": ".tmp", "EntryNumber": "105433", "SequenceNumber": "1",
+     "ParentEntryNumber": "5822", "ParentSequenceNumber": "2",
+     "UpdateSequenceNumber": "123456790", "UpdateTimestamp": "2023-01-25 14:30:01.1234567",
+     "UpdateReasons": "FileDelete|Close", "FileAttributes": "Archive", "OffsetToData": "4160",
+     "SourceFile": "C:\\$Extend\\$J"},
+)  # fmt: skip
+
+
+def lnk_ez(tmp_path):
+    return _csv(tmp_path, "20230125143000_LECmd_Output", LECMD, "lnk", "lnk")
+
+
+def jumplists_ez(tmp_path):
+    return _csv(tmp_path, "20230125143000_AutomaticDestinations", JLECMD, "jumplists", "jumplists")
+
+
+def recyclebin_ez(tmp_path):
+    return _csv(tmp_path, "20230125143000_RBCmd_Output", RBCMD, "recyclebin", "recyclebin")
+
+
+def usn_ez(tmp_path):
+    return _csv(tmp_path, "20230125143000_MFTECmd_$J_Output", USN, "usn", "usn")
+
+
 # --- Plaso: the prefetch and SRUM fallbacks, and the whole-volume route --------
 
 PLASO_PREFETCH = {
@@ -720,6 +806,36 @@ def test_amcache_non_file_tables_get_no_file_copies(tmp_path, route, column, val
     assert not [k for k in doc if k.startswith("file.")]
 
 
+SAME = object()  # the copy is the raw column's own value
+_TARGET = [("LocalPath", "file.path", TOOL), ("FileSize", "file.size", 73728),
+           ("TargetCreated", "file.created", SAME), ("TargetModified", "file.mtime", SAME),
+           ("TargetAccessed", "file.accessed", SAME)]  # fmt: skip
+# (route, index, key column, [(raw column, ECS field, expected)], a raw column the
+# keyless row keeps): direct column copies only, and only on a row with the key column
+EZ_FILE = [
+    (lnk_ez, "case-c1-lnk-h", "LocalPath", _TARGET, "NetworkPath"),
+    (jumplists_ez, "case-c1-jumplists-h", "LocalPath", _TARGET, "Path"),
+    (recyclebin_ez, "case-c1-recyclebin-h", "FileName",
+     [("FileName", "file.path", TOOL), ("FileSize", "file.size", 73728)], "SourceName"),
+    (usn_ez, "case-c1-usn-h", "Name",
+     [("Name", "file.name", "tool.exe"), ("Extension", "file.extension", "exe")], "Extension"),
+]  # fmt: skip
+
+
+@pytest.mark.parametrize(
+    "route,index,key,copies,kept", EZ_FILE, ids=[r[0].__name__ for r in EZ_FILE]
+)
+def test_ez_file_copies_only_with_the_key_column(tmp_path, route, index, key, copies, kept):
+    docs = route(tmp_path)
+    keyed = next(d for d in docs if d.get(key))
+    for column, field, expected in copies:
+        assert keyed.get(column), column
+        assert keyed.get(field) == (keyed[column] if expected is SAME else expected), field
+    keyless = next(d for d in docs if not d.get(key))
+    assert keyless.get(kept)
+    assert not [k for k in keyless if k.startswith("file.")]
+
+
 def test_raw_fields_stay_beside_the_copies(tmp_path):
     doc = iis(tmp_path)[0]
     assert doc["cs-method"] == "POST" and doc["sc-status"] == "302"
@@ -772,7 +888,11 @@ NUMBERS = {
 }  # fmt: skip
 TEXT_KEYWORD = {"process.command_line", "url.original"}
 
-DECLARED = sorted({(r[1], r[3]) for r in ROWS} | {(r[1], r[2]) for r in SAME_AS})
+DECLARED = sorted(
+    {(r[1], r[3]) for r in ROWS}
+    | {(r[1], r[2]) for r in SAME_AS}
+    | {(r[1], c[1]) for r in EZ_FILE for c in r[3]}
+)
 
 
 @pytest.mark.parametrize("index,field", DECLARED, ids=[f"{i}-{f}" for i, f in DECLARED])
