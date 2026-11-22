@@ -4,3 +4,7 @@ MSL4799	Microsoft Learn	https://learn.microsoft.com/en-us/previous-versions/wind
 ECS-U	ECS	https://www.elastic.co/guide/en/ecs/current/ecs-user.html
 ECS-UU	ECS	https://www.elastic.co/guide/en/ecs/current/ecs-user-usage.html
 ECS-G	ECS	https://www.elastic.co/guide/en/ecs/current/ecs-group.html
+ECS-F	ECS	https://www.elastic.co/guide/en/ecs/current/ecs-file.html
+ECS-P	ECS	https://www.elastic.co/guide/en/ecs/current/ecs-process.html
+ECS-SRC	ECS	https://www.elastic.co/guide/en/ecs/current/ecs-source.html
+PS4104	Microsoft Learn	https://learn.microsoft.com/en-us/powershell/module/microsoft.powershell.core/about/about_logging?view=powershell-5.1
