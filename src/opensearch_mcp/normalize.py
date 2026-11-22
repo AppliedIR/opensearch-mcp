@@ -162,8 +162,10 @@ def _transform(name: str):
 def load_fields_table(path) -> dict[tuple, list[tuple]]:
     """The evtx fields table: for each (channel, provider, event id), its rows
     (target, sources, values to skip, transform function) in file order. A
-    row's event id may be a comma list, one row for each id; a const row's
-    sources are its value, always an array (its function is None). Raises
+    row's event id may be a comma list, one row for each id, or `*`: every id
+    of its channel and provider, or with a `*` channel and provider every
+    record. A const row's sources are its value, always an array (its function
+    is None). Raises
     ValueError on a table it can't trust, never returning an empty one: an
     empty table would silently give every event the generic fields again."""
     lines = [line for line in Path(path).read_text(encoding="utf-8").splitlines() if line]
@@ -176,14 +178,18 @@ def load_fields_table(path) -> dict[tuple, list[tuple]]:
             raise ValueError(f"{path}:{n}: {len(cells)} cells, not {len(_FIELDS_HEADER)}")
         channel, provider, eids, target, sources, skip, transform, cite = cells
         ids = eids.split(",")
+        if ("*" in (channel, provider) and (channel, provider, eids) != ("*", "*", "*")) or (
+            "*" in ids and ids != ["*"]
+        ):
+            raise ValueError(f"{path}:{n}: a `*` row names * alone, or * * * : {cells}")
         try:
             function = _transform(transform)
         except KeyError:
             raise ValueError(f"{path}:{n}: transform not valid: {cells}") from None
-        if not cite.strip() or not all(i.isdigit() for i in ids):
+        if not cite.strip() or not all(i.isdigit() or i == "*" for i in ids):
             raise ValueError(f"{path}:{n}: cite or event id not valid: {cells}")
         for eid in ids:
-            rows = table.setdefault((channel, provider, int(eid)), [])
+            rows = table.setdefault((channel, provider, eid if eid == "*" else int(eid)), [])
             if any(row[0] == target for row in rows):
                 raise ValueError(f"{path}:{n}: {target} repeated for its key")
             rows.append((target, sources.split(","), set(skip.split(",")) | {""}, function))
@@ -426,25 +432,33 @@ def normalize_event(data: dict) -> dict:
             doc["winlog.user_data"] = {**pairs, "xml_name": ud_name}
 
     # A key the table has rows for takes every field the table names only from
-    # its rows: the first source present, not None, not a value to skip and
-    # that its transform makes a value of. A const row's sources are its value:
-    # a list, as ECS defines every field a const row writes (the table test).
-    rows = _FIELDS.get((system.get("Channel"), provider_name, eid))
-    if rows:
-        for target in FIELDS_TARGETS:
-            doc.pop(target, None)
-        for target, sources, skip, function in rows:
-            if function is None:
-                doc[target] = list(sources)
+    # its rows. A record with none takes each field from the most specific `*`
+    # row naming it: its channel and provider's, else every record's. A row
+    # writes the first source present, not None, not a value to skip and that
+    # its transform makes a value of. A const row's sources are its value: a
+    # list, as ECS defines every field a const row writes (the table test).
+    channel = system.get("Channel")
+    rows = _FIELDS.get((channel, provider_name, eid))
+    claimed = FIELDS_TARGETS
+    if not rows:
+        rows = _FIELDS.get((channel, provider_name, "*"), [])
+        own = {row[0] for row in rows}
+        rows = rows + [row for row in _FIELDS.get(("*", "*", "*"), []) if row[0] not in own]
+        claimed = [row[0] for row in rows]
+    for target in claimed:
+        doc.pop(target, None)
+    for target, sources, skip, function in rows:
+        if function is None:
+            doc[target] = list(sources)
+            continue
+        for source in sources:
+            value = payload.get(source)
+            if value is None or str(value) in skip:
                 continue
-            for source in sources:
-                value = payload.get(source)
-                if value is None or str(value) in skip:
-                    continue
-                value = function(value)
-                if value is not None:
-                    doc[target] = value
-                    break
+            value = function(value)
+            if value is not None:
+                doc[target] = value
+                break
     _derive(doc)
 
     # Unnamed <Data> values join the stored event data as paramN; a named
