@@ -11,62 +11,6 @@ from opensearch_mcp.winsplit import _argv, _realm, _split
 
 _INVALID_IPS = {"", "-", "LOCAL", "::"}
 _AUDITING = "Microsoft-Windows-Security-Auditing"
-_AUDIT_FAILURE, _AUDIT_SUCCESS = 0x10000000000000, 0x20000000000000
-# The standard keyword bits, levels and opcodes every provider shares: OSS
-# Winlogbeat's defaultWinMeta (sys/winevent/winmeta.go, Apache-2.0), from the
-# Windows SDK's winmeta.xml.
-_KEYWORDS = {
-    0x1000000000000: "Response Time",
-    0x4000000000000: "WDI Diag",
-    0x8000000000000: "SQM",
-    _AUDIT_FAILURE: "Audit Failure",
-    _AUDIT_SUCCESS: "Audit Success",
-    0x40000000000000: "Correlation Hint",
-    0x80000000000000: "Classic",
-}
-_LEVELS = {
-    0: "information",
-    1: "critical",
-    2: "error",
-    3: "warning",
-    4: "information",
-    5: "verbose",
-}
-_OPCODES = {
-    0: "Info",
-    1: "Start",
-    2: "Stop",
-    3: "DCStart",
-    4: "DCStop",
-    5: "Extension",
-    6: "Reply",
-    7: "Resume",
-    8: "Suspend",
-    9: "Send",
-}
-# Security-Auditing task numbers: the audit subcategory each Microsoft event
-# page names, without its leading "Audit "
-_TASKS = {
-    12288: "Security State Change",
-    12289: "Security System Extension",
-    12544: "Logon",
-    12545: "Logoff",
-    12548: "Special Logon",
-    12551: "Other Logon/Logoff Events",
-    12801: "Registry",
-    12804: "Other Object Access Events",
-    12808: "File Share",
-    12811: "Detailed File Share",
-    13312: "Process Creation",
-    13313: "Process Termination",
-    13568: "Policy Change",
-    13570: "Authorization Policy Change",
-    13824: "User Account Management",
-    13826: "Security Group Management",
-    14336: "Credential Validation",
-    14337: "Kerberos Service Ticket Operations",
-    14339: "Kerberos Authentication Service",
-}
 _FIELDS_HEADER = [
     "channel",
     "provider",
