@@ -182,6 +182,7 @@ def test_a_field_two_owners_write_is_a_fault(monkeypatch):
     assert _owner_faults(_sysmon(1, {"Image": "C:\\a.exe"})) == {"event.code": 2}
 
 
+@pytest.mark.parametrize("rec", [r[1] for r in ROWS], ids=IDS)
 def test_every_field_written_is_declared_with_its_type(rec):
     doc = normalize_event(rec)
     types = {f: TPROPS.get(f, {}).get("type") for f in doc if f not in RAW}
