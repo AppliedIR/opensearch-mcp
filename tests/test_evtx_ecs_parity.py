@@ -203,6 +203,15 @@ def test_every_cite_the_fields_table_names_is_in_the_cites_file():
     assert sorted(named - cites) == []
 
 
+def test_every_cite_a_generic_row_names_has_its_source_and_page():
+    lines = (SRC / "evtx_fields.tsv").read_text().splitlines()[1:]
+    cells = [line.split("\t") for line in lines if line]
+    named = {c for r in cells if r[:3] == ["*", "*", "*"] for c in r[7].split()}
+    rows = [line.split("\t") for line in (SRC / "evtx_fields_cites.tsv").read_text().splitlines()]
+    full = {r[0] for r in rows if len(r) == 3 and r[1] and r[2].startswith("https://")}
+    assert sorted(named - full) == []
+
+
 CONSTANTS = ["levels", "opcodes", "keywords", "security_tasks", "modules"]
 
 
