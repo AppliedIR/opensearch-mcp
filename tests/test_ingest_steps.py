@@ -369,6 +369,61 @@ def test_a_wintools_staging_copy_is_a_step_that_keeps_the_wintools_call_s_id(
     assert produced == [step["audit_id"], "wintools-steve-20261009-007"]
 
 
+# RED: the staging step is in the audit before the Windows
+# call starts (the tracer's "earlier" rule), with no back-link to the call; a
+# folder staged as a whole, and one file staged
+@pytest.mark.parametrize("kind", ["folder", "file"])
+def test_r2_the_staging_step_is_written_before_the_wintools_call(
+    case, tmp_path, monkeypatch, kind
+):
+    from opensearch_mcp import ops, wintools
+    from opensearch_mcp.wintools import run_tool_and_get_csv
+
+    prefetch = tmp_path / "mnt" / "vol1" / "Prefetch"  # outside the case: staged
+    (prefetch / "sub").mkdir(parents=True)
+    (prefetch / "CMD.EXE-1.pf").write_bytes(b"pf1")
+    (prefetch / "sub" / "NOTEPAD.EXE-2.pf").write_bytes(b"pf2")
+    _fake_wintools(case, monkeypatch, "PECmd_Output.csv")
+    run = wintools.run_windows_tool
+    at_call: list = []
+
+    def recording_run(command, purpose, input_files=None, timeout=300):
+        at_call.append([e["tool"] for e in _entries(case)])
+        return run(command, purpose, input_files=input_files, timeout=timeout)
+
+    monkeypatch.setattr(wintools, "run_windows_tool", recording_run)
+    evidence = prefetch if kind == "folder" else prefetch / "CMD.EXE-1.pf"
+    produced: list = []
+    with ops.recording(AuditWriter(mcp_name="opensearch-ingest-1"), case, "ingest_prefetch", {}):
+        run_tool_and_get_csv("PECmd.exe", "-d", str(evidence), hostname="HOST1",
+                             produced_by=produced)  # fmt: skip
+    assert at_call == [["stage_for_wintools"]]
+    (step,) = [e for e in _entries(case) if e["tool"] == "stage_for_wintools"]
+    assert "wintools_audit_id" not in step
+    assert len(step["outputs"]) == (2 if kind == "folder" else 1)
+    assert produced == [step["audit_id"], "wintools-steve-20261009-007"]
+
+
+# RED: with no ingest run recording, the staging can't be a step: refused
+# before the Windows call, so the tool never runs unrecorded
+def test_r2_the_staging_step_no_run_records_is_refused_before_the_wintools_call(
+    case, tmp_path, monkeypatch
+):
+    from opensearch_mcp import ops, wintools
+    from opensearch_mcp.wintools import run_tool_and_get_csv
+
+    prefetch = tmp_path / "mnt" / "vol1" / "Prefetch"  # outside the case: staged
+    prefetch.mkdir(parents=True)
+    (prefetch / "CMD.EXE-1.pf").write_bytes(b"pf1")
+    _fake_wintools(case, monkeypatch, "PECmd_Output.csv")
+    calls: list = []
+    monkeypatch.setattr(wintools, "run_windows_tool", lambda *a, **k: calls.append(a) or {})
+    with pytest.raises(ops.NoEntry):
+        run_tool_and_get_csv("PECmd.exe", "-d", str(prefetch), hostname="HOST1")
+    assert calls == []
+    assert [e for e in _entries(case) if e["tool"] == "stage_for_wintools"] == []
+
+
 def test_srum_through_wintools_records_the_csv_its_records_come_from(case, monkeypatch):
     from opensearch_mcp import parse_csv
     from opensearch_mcp.ingest import _ingest_plaso_artifact
