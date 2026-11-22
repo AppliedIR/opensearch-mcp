@@ -96,6 +96,11 @@ ROWS = [
      "user.name", "SYSTEM"),
     ("sysmon-user-domain", _sysmon(1, {"User": "NT AUTHORITY\\SYSTEM"}), "user.domain",
      "NT AUTHORITY"),
+    # a name without a domain stays the name, and gives no domain
+    ("user-name-alone", _sysmon(1, {"User": "SYSTEM"}), "user.name", "SYSTEM"),
+    ("user-domain-alone", _sysmon(1, {"User": "SYSTEM"}), "user.domain", None),
+    ("target-name-alone", _rec(1, "Application", "Example", {"TargetUserName": "alice"}),
+     "user.name", "alice"),
     ("entity-id", _sysmon(1, {"ProcessGuid": _PGUID}), "process.entity_id", _PGUID),
     ("pid", _sysmon(1, {"ProcessId": "12732"}), "process.pid", 12732),
     ("md5", _sysmon(1, {"Hashes": "MD5=12BBD805189F0097AC8014343A02BCEF,SHA256=AA"}),
