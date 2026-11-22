@@ -207,6 +207,21 @@ _FIELDS = load_fields_table(Path(__file__).resolve().parent / "mappings" / "evtx
 FIELDS_TARGETS = list(dict.fromkeys(row[0] for rows in _FIELDS.values() for row in rows))
 
 
+def _rows_for(channel, provider, eid) -> tuple[list, list]:
+    """The rows a record's channel, provider and event id take, and the
+    fields it takes only from them. A key the table has rows for takes every
+    field the table names only from its rows. A record with none takes each
+    field from the most specific `*` row naming it: its channel and
+    provider's, else every record's."""
+    rows = _FIELDS.get((channel, provider, eid))
+    if rows:
+        return rows, FIELDS_TARGETS
+    rows = _FIELDS.get((channel, provider, "*"), [])
+    own = {row[0] for row in rows}
+    rows = rows + [row for row in _FIELDS.get(("*", "*", "*"), []) if row[0] not in own]
+    return rows, [row[0] for row in rows]
+
+
 def _coerce_list_item(item):
     """Coerce a list element: recurse dicts, stringify scalars."""
     if isinstance(item, dict):
@@ -426,20 +441,11 @@ def normalize_event(data: dict) -> dict:
         if pairs:
             doc["winlog.user_data"] = {**pairs, "xml_name": ud_name}
 
-    # A key the table has rows for takes every field the table names only from
-    # its rows. A record with none takes each field from the most specific `*`
-    # row naming it: its channel and provider's, else every record's. A row
-    # writes the first source present, not None, not a value to skip and that
-    # its transform makes a value of. A const row's sources are its value: a
-    # list, as ECS defines every field a const row writes (the table test).
-    channel = system.get("Channel")
-    rows = _FIELDS.get((channel, provider_name, eid))
-    claimed = FIELDS_TARGETS
-    if not rows:
-        rows = _FIELDS.get((channel, provider_name, "*"), [])
-        own = {row[0] for row in rows}
-        rows = rows + [row for row in _FIELDS.get(("*", "*", "*"), []) if row[0] not in own]
-        claimed = [row[0] for row in rows]
+    # The record's rows (`_rows_for`). A row writes the first source present,
+    # not None, not a value to skip and that its transform makes a value of. A
+    # const row's sources are its value: a list, as ECS defines every field a
+    # const row writes (the table test).
+    rows, claimed = _rows_for(system.get("Channel"), provider_name, eid)
     for target in claimed:
         doc.pop(target, None)
     for target, sources, skip, function in rows:
