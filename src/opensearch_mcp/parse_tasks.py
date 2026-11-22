@@ -39,6 +39,9 @@ def _ecs_copies(doc: dict) -> None:
     """The ECS copies of a task's action and principal. The action's Command is
     the program as written, so the arguments are split after it, not with it."""
     command, arguments = doc.get("task.command"), doc.get("task.arguments")
+    # a Command written in quotes: the program is inside them (task.command keeps them)
+    if command and len(command) > 2 and command[0] == command[-1] == '"':
+        command = command[1:-1]
     if command:
         doc["process.executable"] = command
         doc["process.args"] = [command] + (_argv("x " + arguments)[1:] if arguments else [])
