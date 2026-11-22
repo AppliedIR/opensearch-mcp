@@ -42,7 +42,10 @@ def _ecs_copies(doc: dict) -> None:
     if command:
         doc["process.executable"] = command
         doc["process.args"] = [command] + (_argv("x " + arguments)[1:] if arguments else [])
-        doc["process.command_line"] = f"{command} {arguments}" if arguments else command
+        # a program path with a space is quoted, so the line splits back to these args
+        quoted = any(c.isspace() for c in command) and not command.startswith('"')
+        program = f'"{command}"' if quoted else command
+        doc["process.command_line"] = f"{program} {arguments}" if arguments else program
     user = doc.get("task.user_id")
     if user and _SID.fullmatch(user):
         doc["user.id"] = user
