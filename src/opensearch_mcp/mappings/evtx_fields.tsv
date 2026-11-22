@@ -67,7 +67,6 @@ Security	Microsoft-Windows-Security-Auditing	5140,5379	event.type	access	-	const
 Security	Microsoft-Windows-Eventlog	1102	event.type	deletion	-	const	MSL1102 ECM
 Security	Microsoft-Windows-Security-Auditing	4624,4625,4634	winlog.logon.type	LogonType		none	MSL4624 MSL4625 MSL4634
 Security	Microsoft-Windows-Security-Auditing	4697,4768,4769,4770,4771	service.name	ServiceName	-	none	MSL4697 MSL4768 MSL4769 MSL4770 MSL4771 ECS-SVC
-Security	Microsoft-Windows-Security-Auditing	*	service.name	ServiceName	-	none	ECS-SVC
 *	*	*	user.name	TargetUserName,User		name	ECS-U
 *	*	*	user.domain	User		domain	ECS-U
 *	*	*	user.effective.name	SubjectUserName		none	ECS-UU
