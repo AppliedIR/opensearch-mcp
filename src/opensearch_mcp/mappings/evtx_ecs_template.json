@@ -261,6 +261,8 @@
         "user.target.name": {"type": "keyword"},
         "user.target.domain": {"type": "keyword"},
         "user.target.id": {"type": "keyword"},
+        "winlog.logon.id": {"type": "keyword"},
+        "service.name": {"type": "keyword"},
         "process.pid": {"type": "long"},
         "process.executable": {"type": "keyword"},
         "process.parent.pid": {"type": "long"},

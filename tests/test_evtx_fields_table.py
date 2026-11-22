@@ -302,15 +302,21 @@ def _table_rows():
 def test_table_covered():
     """Every row of the table has a row above that expects a value from it."""
     rows = _table_rows()
+    assert rows is not None
+    keyed = {(c[0], c[1], int(i)) for c in rows[1:] if len(c) > 3 and c[2] != "*"
+             for i in c[2].split(",")}  # fmt: skip
     expected = set()
     for _, rec, field, want in ROWS:
         system = ALL[rec]["Event"]["System"]
         if want is not ABSENT:
             provider = system["Provider"]["#attributes"]["Name"]
-            expected.add((system["Channel"], provider, system["EventID"], field))
+            key = (system["Channel"], provider, system["EventID"])
+            expected.add((*key, field))
+            # an id without rows of its own takes its channel and provider's `*` rows
+            if key not in keyed:
+                expected.add((*key[:2], "*", field))
     # the rows every record without rows of its own takes: the generic test
     expected |= {("*", "*", "*", f) for f, w in zip(O2_FIELDS, _WANT) if w is not ABSENT}
-    assert rows is not None
     uncovered = [
         c for c in rows[1:]
         if len(c) > 3
@@ -566,7 +572,7 @@ ECS_NEW = [
     "process.pid", "process.executable", "process.parent.pid", "process.parent.executable",
     "source.port", "source.domain", "destination.domain", "event.category", "event.type",
     "related.user", "related.ip", "related.hash", "file.name", "file.directory",
-    "file.extension",
+    "file.extension", "winlog.logon.id", "service.name",
 ]  # fmt: skip
 
 
