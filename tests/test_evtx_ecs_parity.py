@@ -168,6 +168,19 @@ ROWS = [
     # holds on the code before this change: the rows above are not vacuous
     ("process-name", _sec(4688, {"NewProcessName": "C:\\x.exe"}), "process.name", "x.exe"),
 ]  # fmt: skip
+# the Sysmon ids whose Microsoft page names ProcessGuid and ProcessId: the process
+# that acted; its image and its account still come from the rows for every channel
+_ACTED = {"ProcessGuid": _PGUID, "ProcessId": "12732", "Image": "C:\\Windows\\a.exe",
+          "User": "EXAMPLE\\alice"}  # fmt: skip
+ROWS += [
+    (f"sysmon-{eid}-{name}", _sysmon(eid, _ACTED), field, want)
+    for eid in (3, 5, 9)
+    for name, field, want in (("entity-id", "process.entity_id", _PGUID),
+                              ("pid", "process.pid", 12732),
+                              ("executable", "process.executable", "C:\\Windows\\a.exe"),
+                              ("user-name", "user.name", "alice"),
+                              ("user-domain", "user.domain", "EXAMPLE"))
+]  # fmt: skip
 IDS = [r[0] for r in ROWS]
 
 
