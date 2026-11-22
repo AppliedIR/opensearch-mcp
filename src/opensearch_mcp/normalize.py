@@ -135,8 +135,9 @@ _TRANSFORMS = {
     "bool": lambda v: {"true": True, "false": False}.get(str(v).strip().lower()),
     "lower": lambda v: str(v).lower(),
     "ip": lambda v: _clean_ip(str(v)),
-    "name": lambda v: _split(v)[1] or None,
-    "domain": lambda v: _split(v)[0] or None,
+    # a DOMAIN\name split splits a string; any other value is the name as given
+    "name": lambda v: (_split(v)[1] or None) if isinstance(v, str) else v,
+    "domain": lambda v: (_split(v)[0] or None) if isinstance(v, str) else None,
     "realm_name": lambda v: _realm(v)[0] or None,
     "realm_domain": lambda v: _realm(v)[1] or None,
     "guid": _guid,
