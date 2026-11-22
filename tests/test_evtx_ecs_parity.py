@@ -43,8 +43,9 @@ DERIVED = {"process.name", "process.parent.name", "dll.name", "file.name", "file
            "network.direction", "network.protocol", "network.community_id", "dns.answers",
            "dns.resolved_ip", "related.user", "related.ip", "related.hash",
            "related.hosts"}  # fmt: skip
-# the fields a cited constant table gives, per channel or event id
-CONSTANT = {"event.module", "event.category", "event.type"}
+# the fields a cited constant table gives and no table row writes (a const
+# row's field is the row's: the guard below keeps the two apart)
+CONSTANT = {"event.module"}
 RAW = {"winlog.event_data", "winlog.user_data"}
 # the ECS type each of these fields has
 TYPES = {"source.ip": "ip", "destination.ip": "ip", "destination.port": "long",
@@ -135,22 +136,52 @@ def test_the_ecs_field(rec, field, want):
 
 
 def _row_targets(system) -> set[str]:
-    """The targets of the table's rows for a record's channel, provider and id."""
-    key = (system["Channel"], system["Provider"]["#attributes"]["Name"])
-    eid = str(system["EventID"])
-    lines = (SRC / "evtx_fields.tsv").read_text().splitlines()[1:]
-    cells = [line.split("\t") for line in lines if line]
-    return {c[3] for c in cells if (c[0], c[1]) == key and (c[2] == "*" or eid in c[2].split(","))}
+    """The targets of the rows normalize takes for a record's channel, provider and id."""
+    provider = system["Provider"]["#attributes"]["Name"]
+    rows, _ = normalize._rows_for(system["Channel"], provider, system["EventID"])
+    return {r[0] for r in rows}
+
+
+def _owner_faults(rec) -> dict[str, int]:
+    """Each field the record's document holds that has no owner or more than one."""
+    doc = normalize_event(rec)
+    owners = (HEADER, DERIVED, CONSTANT, RAW, _row_targets(rec["Event"]["System"]))
+    counts = {f: sum(f in o for o in owners) for f in doc}
+    return {f: n for f, n in counts.items() if n != 1}
 
 
 @pytest.mark.parametrize("rec", [r[1] for r in ROWS], ids=IDS)
 def test_every_field_has_one_owner(rec):
-    doc = normalize_event(rec)
-    owned = HEADER | DERIVED | CONSTANT | RAW | _row_targets(rec["Event"]["System"])
-    assert sorted(f for f in doc if f not in owned) == []
+    assert _owner_faults(rec) == {}
 
 
-@pytest.mark.parametrize("rec", [r[1] for r in ROWS], ids=IDS)
+def test_a_constant_field_is_no_table_rows_target():
+    targets = {row[0] for rows in normalize._FIELDS.values() for row in rows}
+    assert sorted(CONSTANT & targets) == []
+
+
+def test_a_field_written_without_an_owner_is_a_fault(monkeypatch):
+    derive = normalize._derive
+
+    def planted(doc):
+        derive(doc)
+        doc["planted.field"] = "x"
+
+    monkeypatch.setattr(normalize, "_derive", planted)
+    assert _owner_faults(_sysmon(1, {"Image": "C:\\a.exe"})) == {"planted.field": 0}
+
+
+def test_a_field_two_owners_write_is_a_fault(monkeypatch):
+    rows_for = normalize._rows_for
+
+    def planted(channel, provider, eid):
+        rows, claimed = rows_for(channel, provider, eid)
+        return rows + [("event.code", ["Image"], {""}, str)], claimed
+
+    monkeypatch.setattr(normalize, "_rows_for", planted)
+    assert _owner_faults(_sysmon(1, {"Image": "C:\\a.exe"})) == {"event.code": 2}
+
+
 def test_every_field_written_is_declared_with_its_type(rec):
     doc = normalize_event(rec)
     types = {f: TPROPS.get(f, {}).get("type") for f in doc if f not in RAW}
