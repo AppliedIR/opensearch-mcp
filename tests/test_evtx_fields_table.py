@@ -406,6 +406,10 @@ BAD = {
     # a list naming an id that has its own row for the same target
     "list-repeats-single": GOOD + GOOD.split("\n", 1)[1].replace("\t4688\t", "\t4689,4688\t"),
     "no-rows": GOOD.split("\n", 1)[0] + "\n",
+    # `*` names every id, or with a `*` channel and provider every record
+    "wild-channel-only": GOOD.replace(f"{SEC}\t", "*\t", 1).replace("\t4688\t", "\t*\t"),
+    "wild-id-in-list": GOOD.replace("\t4688\t", "\t4688,*\t"),
+    "wild-all-with-id": GOOD.replace(f"{SEC}\t{AUDITING}\t", "*\t*\t", 1),
 }  # fmt: skip
 
 
@@ -593,3 +597,75 @@ def test_patch_a_refused_put_never_costs_the_header_sid():
     result, sent = _patch({IDX: _index(sid=False)}, refuse=True)
     want = {"properties": _nested(NEW)}
     assert (result["patched"], [b for _, b in sent][-1]) == ({IDX: [UD_RULE, SID]}, want)
+
+
+# --- `*` rows: a channel and provider's every id, or every record --------------
+
+O2_FIELDS = ["user.name", "user.effective.name", "source.ip", "winlog.logon.type",
+             "process.executable", "process.command_line", "process.parent.executable",
+             "file.path", "script_block_text"]  # fmt: skip
+_GENERIC = {"TargetUserName": "jdoe", "SubjectUserName": "alice", "IpAddress": "192.0.2.10",
+            "LogonType": "3", "Image": "C:\\Tools\\a.exe", "CommandLine": "a.exe -x",
+            "ParentImage": "C:\\Tools\\p.exe", "TargetFilename": "C:\\Data\\f.txt",
+            "ScriptBlockText": "Get-Date"}  # fmt: skip
+# the second source of each field that has one
+_SECOND = {"User": "jdoe", "SubjectUserName": "alice", "Address": "192.0.2.11",
+           "NewProcessName": "C:\\Tools\\a.exe",
+           "ParentProcessName": "C:\\Tools\\p.exe"}  # fmt: skip
+_WANT = ["jdoe", "alice", "192.0.2.10", "3", "C:\\Tools\\a.exe", "a.exe -x", "C:\\Tools\\p.exe",
+         "C:\\Data\\f.txt", "Get-Date"]  # fmt: skip
+_WANT2 = ["jdoe", "alice", "192.0.2.11", ABSENT, "C:\\Tools\\a.exe", ABSENT, "C:\\Tools\\p.exe",
+          ABSENT, ABSENT]  # fmt: skip
+_SYS = ("System", "Service Control Manager", 7045)
+_TASK = ("Microsoft-Windows-TaskScheduler/Operational", "Microsoft-Windows-TaskScheduler", 201)
+GENERIC = [
+    ("system", _SYS, _GENERIC, _WANT), ("system-second", _SYS, _SECOND, _WANT2),
+    ("task", _TASK, _GENERIC, _WANT), ("task-second", _TASK, _SECOND, _WANT2),
+]  # fmt: skip
+
+
+@pytest.mark.parametrize("key, data, want", [g[1:] for g in GENERIC], ids=[g[0] for g in GENERIC])
+def test_a_record_with_no_rows_of_its_own_keeps_the_generic_fields(key, data, want):
+    channel, provider, eid = key
+    doc = normalize_event(_record(eid, data, channel=channel, provider=provider))
+    assert [doc.get(f, ABSENT) for f in O2_FIELDS] == want
+
+
+def test_a_keyed_id_takes_no_field_from_a_wider_row():
+    """4672 has rows and none for source.ip: its IpAddress fills nothing."""
+    doc = normalize_event(_record(4672, {**ALICE, "IpAddress": "192.0.2.10"}))
+    assert doc.get("source.ip", ABSENT) is ABSENT
+
+
+WIDER = "".join("\t".join(cells) + "\n" for cells in [
+    HEADER,
+    [SEC, AUDITING, "*", "user.name", "SubjectUserName", "-", "none", "MSL4688"],
+    ["*", "*", "*", "user.name", "TargetUserName", "-", "none", "ECS-U"],
+    ["*", "*", "*", "user.domain", "TargetDomainName", "-", "none", "ECS-U"],
+    [SEC, AUDITING, "4688", "user.id", "SubjectUserSid", "-", "none", "MSL4688"],
+])  # fmt: skip
+_BOTH = {**ALICE, "TargetUserName": "bob", "TargetDomainName": "WS02"}
+PRECEDENCE = [
+    # a field both a channel's row and an every-record row write: the channel's
+    ("narrower-wins", _record(4740, _BOTH), "user.name", "alice"),
+    # a field only the every-record row writes is still written
+    ("wider-fills", _record(4740, _BOTH), "user.domain", "WS02"),
+    ("other-channel", _record(7045, _BOTH, channel="System", provider="Service Control Manager"),
+     "user.name", "bob"),
+    # a keyed id's rows are its every field
+    ("keyed-own", _record(4688, _BOTH), "user.id", f"{DOM}-1001"),
+    ("keyed-no-wider", _record(4688, _BOTH), "user.name", ABSENT),
+    ("keyed-no-widest", _record(4688, _BOTH), "user.domain", ABSENT),
+]  # fmt: skip
+
+
+@pytest.mark.parametrize("rec, field, want", [p[1:] for p in PRECEDENCE],
+                         ids=[p[0] for p in PRECEDENCE])  # fmt: skip
+def test_the_most_specific_row_writes_each_field(rec, field, want, tmp_path, monkeypatch):
+    path = tmp_path / "evtx_fields.tsv"
+    path.write_text(WIDER)
+    table = normalize.load_fields_table(path)
+    targets = list(dict.fromkeys(row[0] for rows in table.values() for row in rows))
+    monkeypatch.setattr(normalize, "_FIELDS", table)
+    monkeypatch.setattr(normalize, "FIELDS_TARGETS", targets)
+    assert normalize_event(rec).get(field, ABSENT) == want
