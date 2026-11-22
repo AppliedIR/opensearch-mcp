@@ -297,6 +297,14 @@ def test_table_covered():
     assert uncovered == []
 
 
+# a DOMAIN\name split splits a string; any other value is the name as it
+# was given, with no domain
+def test_a_split_of_a_value_that_is_no_string_keeps_it_as_the_name():
+    value = {"#text": "x", "#attributes": {"a": "1"}}
+    split = (normalize._transform("name")(value), normalize._transform("domain")(value))
+    assert split == (value, None)
+
+
 def _names_a_transform(name):
     try:
         normalize._transform(name)
@@ -615,21 +623,21 @@ def test_patch_a_refused_put_never_costs_the_header_sid():
 
 # --- `*` rows: a channel and provider's every id, or every record --------------
 
-O2_FIELDS = ["user.name", "user.effective.name", "source.ip", "winlog.logon.type",
-             "process.executable", "process.command_line", "process.parent.executable",
-             "file.path", "script_block_text"]  # fmt: skip
-_GENERIC = {"TargetUserName": "jdoe", "SubjectUserName": "alice", "IpAddress": "192.0.2.10",
-            "LogonType": "3", "Image": "C:\\Tools\\a.exe", "CommandLine": "a.exe -x",
-            "ParentImage": "C:\\Tools\\p.exe", "TargetFilename": "C:\\Data\\f.txt",
-            "ScriptBlockText": "Get-Date"}  # fmt: skip
+O2_FIELDS = ["user.name", "user.domain", "user.effective.name", "source.ip",
+             "winlog.logon.type", "process.executable", "process.command_line",
+             "process.parent.executable", "file.path", "script_block_text"]  # fmt: skip
+_GENERIC = {"TargetUserName": "jdoe", "User": "EXAMPLE\\jdoe", "SubjectUserName": "alice",
+            "IpAddress": "192.0.2.10", "LogonType": "3", "Image": "C:\\Tools\\a.exe",
+            "CommandLine": "a.exe -x", "ParentImage": "C:\\Tools\\p.exe",
+            "TargetFilename": "C:\\Data\\f.txt", "ScriptBlockText": "Get-Date"}  # fmt: skip
 # the second source of each field that has one
-_SECOND = {"User": "jdoe", "SubjectUserName": "alice", "Address": "192.0.2.11",
+_SECOND = {"User": "EXAMPLE\\jdoe", "SubjectUserName": "alice", "Address": "192.0.2.11",
            "NewProcessName": "C:\\Tools\\a.exe",
            "ParentProcessName": "C:\\Tools\\p.exe"}  # fmt: skip
-_WANT = ["jdoe", "alice", "192.0.2.10", "3", "C:\\Tools\\a.exe", "a.exe -x", "C:\\Tools\\p.exe",
-         "C:\\Data\\f.txt", "Get-Date"]  # fmt: skip
-_WANT2 = ["jdoe", "alice", "192.0.2.11", ABSENT, "C:\\Tools\\a.exe", ABSENT, "C:\\Tools\\p.exe",
-          ABSENT, ABSENT]  # fmt: skip
+_WANT = ["jdoe", "EXAMPLE", "alice", "192.0.2.10", "3", "C:\\Tools\\a.exe", "a.exe -x",
+         "C:\\Tools\\p.exe", "C:\\Data\\f.txt", "Get-Date"]  # fmt: skip
+_WANT2 = ["jdoe", "EXAMPLE", "alice", "192.0.2.11", ABSENT, "C:\\Tools\\a.exe", ABSENT,
+          "C:\\Tools\\p.exe", ABSENT, ABSENT]  # fmt: skip
 _SYS = ("System", "Service Control Manager", 7045)
 _TASK = ("Microsoft-Windows-TaskScheduler/Operational", "Microsoft-Windows-TaskScheduler", 201)
 GENERIC = [
