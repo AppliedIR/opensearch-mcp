@@ -420,6 +420,8 @@ def normalize_event(data: dict) -> dict:
         "winlog.provider_name": provider_name,
         "winlog.user.identifier": _header_sid(system),
         **_header(system, provider_name),
+        # the channel's module, from its cited table; a channel it doesn't name has none
+        "event.module": _MODULES.get(system.get("Channel")),
     }
     if ud_name:
         pairs = {

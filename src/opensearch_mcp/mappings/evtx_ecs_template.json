@@ -271,6 +271,7 @@
         "source.port": {"type": "long"},
         "source.domain": {"type": "keyword"},
         "destination.domain": {"type": "keyword"},
+        "event.module": {"type": "keyword"},
         "event.category": {"type": "keyword"},
         "event.type": {"type": "keyword"},
         "related.user": {"type": "keyword"},
