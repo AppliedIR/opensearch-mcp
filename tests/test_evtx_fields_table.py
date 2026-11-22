@@ -79,6 +79,24 @@ FULL = {"SubjectUserSid": f"{DOM}-1001", "SubjectUserName": "jdoe", "SubjectDoma
         "CallerProcessId": "0x2222", "CallerProcessName": "C:\\Users\\jdoe\\Desktop\\caller.exe",
         "ClientProcessId": "4660", "MemberSid": f"{DOM}-1004", "SubjectLogonId": "0x2222222",
         "TargetLogonId": "0x3333333", "ServiceName": "ExampleSvc"}  # fmt: skip
+# an account or a group acted on by a subject in its logon session (MSL<eid>)
+_BY = {**ALICE, "SubjectLogonId": "0x30d5f"}
+ACCOUNT = {**_BY, "TargetUserName": "asmith", "TargetDomainName": "EXAMPLE",
+           "TargetSid": f"{DOM}-1005"}  # fmt: skip
+GROUPED = {**_BY, "TargetUserName": "Auditors", "TargetDomainName": "EXAMPLE",
+           "TargetSid": f"{DOM}-1007"}  # fmt: skip
+# a member taken out of a local group: its name is "-" there, its SID is kept
+MEMBER = {**GROUPED, "MemberName": "-", "MemberSid": f"{DOM}-1006"}
+# an account renamed: the account as it stood, and its new name
+RENAMED = {**_BY, "OldTargetUserName": "asmith", "NewTargetUserName": "asmith2",
+           "TargetDomainName": "EXAMPLE", "TargetSid": f"{DOM}-1005"}  # fmt: skip
+_ACCOUNT_IDS = (4723, 4767)
+_GROUP_IDS = (4731, 4733, 4734, 4735, 4764)
+_ACTED = {4723: ACCOUNT, 4767: ACCOUNT, 4731: GROUPED, 4733: MEMBER, 4734: GROUPED,
+          4735: GROUPED, 4764: GROUPED, 4781: RENAMED}  # fmt: skip
+_TYPES = {4723: ["user", "change"], 4767: ["user", "change"], 4781: ["user", "change"],
+          4731: ["group", "creation"], 4733: ["group", "change"], 4734: ["group", "deletion"],
+          4735: ["group", "change"], 4764: ["group", "change"]}  # fmt: skip
 _IDS = (4611, 4616, 4624, 4625, 4634, 4647, 4648, 4672, 4697, 4719, 4720, 4722, 4724, 4725,
         4726, 4728, 4732, 4738, 4756, 4768, 4769, 4798, 4907, 5140, 5379)  # fmt: skip
 
@@ -125,6 +143,7 @@ RECORDS = {
     "N4776": _record(4776, PAYLOADS["N4776"]),
     "K4770": _record(4770, PAYLOADS["K4770"]),
     "W4673": _record(4673, PAYLOADS["W4673"]),
+    **{f"A{eid}": _record(eid, payload) for eid, payload in _ACTED.items()},
     **{f"F{eid}": _record(eid, FULL) for eid in _IDS},
     # a remote interactive logon, logoff or failure: the logon type
     **{f"T{eid}": _record(eid, {"LogonType": "10"}) for eid in (4624, 4625, 4634)},
@@ -257,6 +276,42 @@ ROWS = [
     ("c-access", "F5379", "event.type", ["access"]),
     ("c-deletion", "U1102", "event.type", ["deletion"]),
 ]  # fmt: skip
+# each id whose Microsoft page names the subject and its logon id
+ROWS += [
+    (f"a-{eid}-{field}", f"A{eid}", field, want)
+    for eid in _ACTED
+    for field, want in (("user.name", "alice"), ("user.domain", "WS01"),
+                        ("user.id", f"{DOM}-1001"), ("winlog.logon.id", "0x30d5f"),
+                        ("event.category", ["iam"]), ("event.type", _TYPES[eid]))
+]  # fmt: skip
+# the account acted on, where the page names it
+ROWS += [
+    (f"a-{eid}-{field}", f"A{eid}", field, want)
+    for eid in _ACCOUNT_IDS
+    for field, want in (("user.target.name", "asmith"), ("user.target.domain", "EXAMPLE"),
+                        ("user.target.id", f"{DOM}-1005"))
+]  # fmt: skip
+# the group acted on; a group is no account acted on
+ROWS += [
+    (f"a-{eid}-{field}", f"A{eid}", field, want)
+    for eid in _GROUP_IDS
+    for field, want in (("group.name", "Auditors"), ("group.domain", "EXAMPLE"),
+                        ("group.id", f"{DOM}-1007"),
+                        (("user.target.name", "user.target.domain"), ABSENT))
+]  # fmt: skip
+# a member added to or taken out of a local group is the account acted on
+ROWS += [
+    ("a-4733-member", "A4733", "user.target.id", f"{DOM}-1006"),
+    ("a-4731-no-member", "A4731", ("user.target.id",), ABSENT),
+]
+# a rename: the target is the account as it stood, the change its new name
+ROWS += [
+    ("a-4781-target-name", "A4781", "user.target.name", "asmith"),
+    ("a-4781-target-domain", "A4781", "user.target.domain", "EXAMPLE"),
+    ("a-4781-target-id", "A4781", "user.target.id", f"{DOM}-1005"),
+    ("a-4781-new-name", "A4781", "user.changes.name", "asmith2"),
+    ("a-4781-related", "A4781", "related.user", ["alice", "asmith", "asmith2"]),
+]
 
 
 @pytest.mark.parametrize("rec, field, want", [r[1:] for r in ROWS], ids=[r[0] for r in ROWS])
@@ -569,7 +624,8 @@ ECS_NEW = [
     "winlog.version", "winlog.task", "event.action", "winlog.opcode", "winlog.keywords",
     "event.outcome", "log.level", "event.kind", "winlog.activity_id",
     "winlog.related_activity_id", "winlog.process.pid", "winlog.process.thread.id",
-    "winlog.user_data.xml_name", "user.target.name", "user.target.domain", "user.target.id",
+    "winlog.user_data.xml_name", "user.changes.name", "user.target.name", "user.target.domain",
+    "user.target.id",
     "process.pid", "process.executable", "process.parent.pid", "process.parent.executable",
     "source.port", "source.domain", "destination.domain", "event.category", "event.type",
     "related.user", "related.ip", "related.hash", "file.name", "file.directory",
