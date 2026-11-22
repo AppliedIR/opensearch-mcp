@@ -1,0 +1,169 @@
+"""Security, Sysmon and PowerShell records carry the ECS fields OSS Winlogbeat
+writes, each from one owner.
+
+The fields table (mappings/evtx_fields.tsv) is the only per-event owner: a row
+names, per channel, provider and event id (or `*`, every id), the payload field
+and the transform. The record header owns the System block, and the derived
+fields are computed from the ECS fields after the table. Constants come from
+cited tables, never from code. Raw fields stay as stored.
+
+The records are synthetic, in the shapes pyevtx-rs gives.
+"""
+
+from __future__ import annotations
+
+import json
+from pathlib import Path
+
+import pytest
+
+from opensearch_mcp import normalize
+from opensearch_mcp.normalize import normalize_event
+
+SRC = Path(normalize.__file__).resolve().parent / "mappings"
+TPROPS = json.loads((SRC / "evtx_ecs_template.json").read_text())["template"]["mappings"][
+    "properties"
+]
+AUD = "Microsoft-Windows-Security-Auditing"
+SYSMON_CH, SYSMON = "Microsoft-Windows-Sysmon/Operational", "Microsoft-Windows-Sysmon"
+PS_CH, PS = "Microsoft-Windows-PowerShell/Operational", "Microsoft-Windows-PowerShell"
+WPS_CH, WPS = "Windows PowerShell", "PowerShell"
+# the System block's fields: the record header's, never a row's
+HEADER = {"event.code", "winlog.event_id", "winlog.channel", "host.name", "@timestamp",
+          "winlog.provider_name", "winlog.user.identifier", "event.provider", "event.kind",
+          "event.outcome", "event.action", "winlog.task", "winlog.provider_guid",
+          "winlog.record_id", "winlog.computer_name", "winlog.version", "winlog.opcode",
+          "winlog.keywords", "log.level", "winlog.activity_id", "winlog.related_activity_id",
+          "winlog.process.pid", "winlog.process.thread.id"}  # fmt: skip
+# the fields computed from other ECS fields after the table
+DERIVED = {"process.name", "process.parent.name", "dll.name", "file.name", "file.directory",
+           "file.extension", "registry.hive", "registry.key", "registry.value",
+           "process.args", "process.args_count", "process.parent.args",
+           "process.parent.args_count", "network.type", "network.transport",
+           "network.direction", "network.protocol", "network.community_id", "dns.answers",
+           "dns.resolved_ip", "related.user", "related.ip", "related.hash",
+           "related.hosts"}  # fmt: skip
+# the fields a cited constant table gives, per channel or event id
+CONSTANT = {"event.module", "event.category", "event.type"}
+RAW = {"winlog.event_data", "winlog.user_data"}
+# the ECS type each of these fields has
+TYPES = {"source.ip": "ip", "destination.ip": "ip", "destination.port": "long",
+         "process.pid": "long", "powershell.sequence": "long", "script_block_text": "text",
+         "powershell.file.script_block_text": "text"}  # fmt: skip
+
+
+def _rec(eid, channel, provider, data):
+    head = {
+        "EventID": eid,
+        "Channel": channel,
+        "Computer": "WS01.example.test",
+        "TimeCreated": {"#attributes": {"SystemTime": "2024-01-15T10:30:00.123456Z"}},
+        "Provider": {"#attributes": {"Name": provider}},
+        "EventRecordID": 4242,
+    }
+    return {"Event": {"System": head, "EventData": data}}
+
+
+def _sec(eid, data):
+    return _rec(eid, "Security", AUD, data)
+
+
+def _sysmon(eid, data):
+    return _rec(eid, SYSMON_CH, SYSMON, data)
+
+
+_PGUID = "{4CD97B22-0E9A-63B3-1D00-000000001300}"
+_NET = {"SourceIp": "192.0.2.15", "DestinationIp": "198.51.100.10", "DestinationPort": "8080"}
+_SB = {"ScriptBlockId": "0f3c2a1e-6b7d-4e8f-9a0b-1c2d3e4f5a6b", "ScriptBlockText": "Get-Date",
+       "MessageNumber": "1", "MessageTotal": "3"}  # fmt: skip
+_HOST = "\tHostName=ConsoleHost\r\n\tHostVersion=5.1\r\n"
+
+# (id, record, field, value)
+ROWS = [
+    ("module-security", _sec(4624, {}), "event.module", "security"),
+    ("module-sysmon", _sysmon(1, {}), "event.module", "sysmon"),
+    ("category-is-a-list", _sec(4688, {"NewProcessName": "C:\\x.exe"}), "event.category",
+     ["process"]),
+    ("logon-id-target", _sec(4624, {"TargetLogonId": "0x17a77b5a"}), "winlog.logon.id",
+     "0x17a77b5a"),
+    ("logon-id-subject", _sec(4672, {"SubjectLogonId": "0xd4454"}), "winlog.logon.id",
+     "0xd4454"),
+    ("service-name", _sec(4697, {"ServiceName": "ExampleSvc"}), "service.name", "ExampleSvc"),
+    ("realm-name", _sec(4769, {"TargetUserName": "HOST01$@EXAMPLE.TEST"}), "user.name",
+     "HOST01$"),
+    ("sysmon-user-name", _sysmon(1, {"User": "NT AUTHORITY\\SYSTEM", "Image": "C:\\a.exe"}),
+     "user.name", "SYSTEM"),
+    ("sysmon-user-domain", _sysmon(1, {"User": "NT AUTHORITY\\SYSTEM"}), "user.domain",
+     "NT AUTHORITY"),
+    ("entity-id", _sysmon(1, {"ProcessGuid": _PGUID}), "process.entity_id", _PGUID),
+    ("pid", _sysmon(1, {"ProcessId": "12732"}), "process.pid", 12732),
+    ("md5", _sysmon(1, {"Hashes": "MD5=12BBD805189F0097AC8014343A02BCEF,SHA256=AA"}),
+     "process.hash.md5", "12bbd805189f0097ac8014343a02bcef"),
+    ("rule-name", _sysmon(1, {"RuleName": "technique_id=T1059"}), "rule.name",
+     "technique_id=T1059"),
+    ("args", _sysmon(1, {"CommandLine": "svchost.exe -k netsvcs"}), "process.args",
+     ["svchost.exe", "-k", "netsvcs"]),
+    ("destination-ip", _sysmon(3, _NET), "destination.ip", "198.51.100.10"),
+    ("destination-port", _sysmon(3, _NET), "destination.port", 8080),
+    ("source-ip", _sysmon(3, _NET), "source.ip", "192.0.2.15"),
+    ("registry-path", _sysmon(13, {"TargetObject": "HKLM\\Software\\Example\\v"}),
+     "registry.path", "HKLM\\Software\\Example\\v"),
+    ("dns-question", _sysmon(22, {"QueryName": "dc01.example.test"}), "dns.question.name",
+     "dc01.example.test"),
+    ("script-block-id", _rec(4104, PS_CH, PS, _SB), "powershell.file.script_block_id",
+     _SB["ScriptBlockId"]),
+    ("script-block-text", _rec(4104, PS_CH, PS, _SB), "powershell.file.script_block_text",
+     "Get-Date"),
+    ("script-block-text-kept", _rec(4104, PS_CH, PS, _SB), "script_block_text", "Get-Date"),
+    ("sequence", _rec(4104, PS_CH, PS, _SB), "powershell.sequence", 1),
+    ("host-title", _rec(400, WPS_CH, WPS, {"Data": ["Available", "None", _HOST]}),
+     "process.title", "ConsoleHost"),
+    ("provider-name", _rec(600, WPS_CH, WPS, {"Data": ["Registry", "Started", _HOST]}),
+     "powershell.provider.name", "Registry"),
+    # holds on the code before this change: the rows above are not vacuous
+    ("process-name", _sec(4688, {"NewProcessName": "C:\\x.exe"}), "process.name", "x.exe"),
+]  # fmt: skip
+IDS = [r[0] for r in ROWS]
+
+
+@pytest.mark.parametrize("rec, field, want", [r[1:] for r in ROWS], ids=IDS)
+def test_the_ecs_field(rec, field, want):
+    assert normalize_event(rec).get(field) == want
+
+
+def _row_targets(system) -> set[str]:
+    """The targets of the table's rows for a record's channel, provider and id."""
+    key = (system["Channel"], system["Provider"]["#attributes"]["Name"])
+    eid = str(system["EventID"])
+    lines = (SRC / "evtx_fields.tsv").read_text().splitlines()[1:]
+    cells = [line.split("\t") for line in lines if line]
+    return {c[3] for c in cells if (c[0], c[1]) == key and (c[2] == "*" or eid in c[2].split(","))}
+
+
+@pytest.mark.parametrize("rec", [r[1] for r in ROWS], ids=IDS)
+def test_every_field_has_one_owner(rec):
+    doc = normalize_event(rec)
+    owned = HEADER | DERIVED | CONSTANT | RAW | _row_targets(rec["Event"]["System"])
+    assert sorted(f for f in doc if f not in owned) == []
+
+
+@pytest.mark.parametrize("rec", [r[1] for r in ROWS], ids=IDS)
+def test_every_field_written_is_declared_with_its_type(rec):
+    doc = normalize_event(rec)
+    types = {f: TPROPS.get(f, {}).get("type") for f in doc if f not in RAW}
+    want = {f: TYPES.get(f, types[f] if f in TPROPS else "declared") for f in types}
+    assert types == want
+
+
+CONSTANTS = ["levels", "opcodes", "keywords", "security_tasks", "modules"]
+
+
+@pytest.mark.parametrize("name", CONSTANTS)
+def test_a_constant_table_is_cited(name):
+    path = SRC / f"evtx_const_{name}.tsv"
+    cites = {
+        line.split("\t")[0] for line in (SRC / "evtx_fields_cites.tsv").read_text().splitlines()
+    }
+    rows = [line.split("\t") for line in path.read_text().splitlines() if line]
+    bad = [r for r in rows[1:] if len(r) != 3 or not r[2] or set(r[2].split()) - cites]
+    assert (rows[0], bad, len(rows) > 1) == (["code", "text", "cite"], [], True)

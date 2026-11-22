@@ -13,8 +13,10 @@ from opensearch_mcp.normalize import normalize_event
 from opensearch_mcp.parse_evtx import _normalise_data
 
 AUDITING = "Microsoft-Windows-Security-Auditing"
-GUID = "{00000000-0000-0000-0000-000000000001}"
-ACTIVITY = "{11111111-1111-1111-1111-111111111111}"
+# pyevtx-rs gives a GUID unbraced; the header writes it braced and upper case
+GUID = "A0C1853B-5C40-4B15-8766-3CF1C58F985A"
+ACTIVITY = "915B49C3-26DE-44E7-BF92-87630A614404"
+RELATED = "6f0e1d2c-3b4a-4596-8778-695a4b3c2d1e"
 
 
 def _record(eid=4740, data=None, provider=AUDITING, channel="Security", **system):
@@ -34,7 +36,8 @@ FULL = _record(
     {"TargetUserName": "jdoe"},
     Provider={"#attributes": {"Name": AUDITING, "Guid": GUID}},
     Version=2, Level=0, Task=12544, Opcode=0, Keywords="0x80a0000000000000",
-    EventRecordID=12345, Correlation={"#attributes": {"ActivityID": ACTIVITY}},
+    EventRecordID=12345,
+    Correlation={"#attributes": {"ActivityID": ACTIVITY, "RelatedActivityID": RELATED}},
     Execution={"#attributes": {"ProcessID": 676, "ThreadID": 1234}},
 )  # fmt: skip
 HEADER = {
@@ -43,14 +46,15 @@ HEADER = {
     "event.outcome": "success",
     "event.action": "Logon",
     "winlog.task": "Logon",
-    "winlog.provider_guid": GUID,
+    "winlog.provider_guid": "{" + GUID + "}",
     "winlog.record_id": "12345",
     "winlog.computer_name": "WS01.example.test",
     "winlog.version": 2,
     "winlog.opcode": "Info",
     "winlog.keywords": ["Audit Success", "Classic"],
     "log.level": "information",
-    "winlog.activity_id": ACTIVITY,
+    "winlog.activity_id": "{" + ACTIVITY + "}",
+    "winlog.related_activity_id": "{" + RELATED.upper() + "}",
     "winlog.process.pid": 676,
     "winlog.process.thread.id": 1234,
 }
