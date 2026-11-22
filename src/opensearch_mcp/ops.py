@@ -308,11 +308,11 @@ def current_recording():
     return getattr(_tls, "rec", None)
 
 
-def staging_step(copied: list[tuple], tool: str, wintools_audit_id: str = "") -> str:
+def staging_step(copied: list[tuple], tool: str) -> str:
     """Record a staging copy (for a Windows tool to read over the share) as a
     step: each original read (the registry's when registered, otherwise
-    hashed with its place) and each copy written, hashed; and the wintools
-    call's own audit id when it ran first. Raises NoEntry as step_entry."""
+    hashed with its place) and each copy written, hashed. Raises NoEntry as
+    step_entry."""
     rec = getattr(_tls, "rec", None)
     if rec is None:
         raise NoEntry(f"staging for {tool}: no ingest run is recording its steps")
@@ -332,7 +332,6 @@ def staging_step(copied: list[tuple], tool: str, wintools_audit_id: str = "") ->
         inputs=inputs,
         input_registered=regs or None,
         outputs=outputs,
-        extra={"wintools_audit_id": wintools_audit_id} if wintools_audit_id else None,
     )
     if not aid:
         raise NoEntry(f"staging for {tool}: {NO_ENTRY}")
