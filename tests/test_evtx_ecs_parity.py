@@ -115,8 +115,9 @@ ROWS = [
     ("service-name-tgt", _sec(4768, {"ServiceName": "krbtgt"}), "service.name", "krbtgt"),
     ("service-name-ticket", _sec(4769, {"ServiceName": "HOST01$"}), "service.name", "HOST01$"),
     ("service-name-renew", _sec(4770, {"ServiceName": "krbtgt"}), "service.name", "krbtgt"),
+    # only the ids whose Microsoft page names ServiceName give a service
     ("service-name-no-rows", _sec(4673, {"ServiceName": "LsaRegisterLogonProcess()"}),
-     "service.name", "LsaRegisterLogonProcess()"),
+     "service.name", None),
     ("realm-name-renew", _sec(4770, {"TargetUserName": "HOST01$@EXAMPLE.TEST"}), "user.name",
      "HOST01$"),
     ("realm-domain-renew", _sec(4770, {"TargetDomainName": "EXAMPLE.TEST"}), "user.domain",

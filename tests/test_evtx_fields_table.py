@@ -219,7 +219,8 @@ ROWS = [
     ("o-cleared", "U1102", "winlog.logon.id", "0x1111111"),
     ("o-no-rows", "W4673", "winlog.logon.id", "0x3e7"),
     ("v-service", "F4697", "service.name", "ExampleSvc"),
-    ("v-no-rows", "W4673", "service.name", "LsaRegisterLogonProcess()"),
+    # only the ids whose Microsoft page names ServiceName give a service
+    ("v-no-rows", "W4673", ("service.name",), ABSENT),
     # a ticket renewed: the realm split from the name
     ("k-name", "K4770", "user.name", "HOST01$"),
     ("k-domain", "K4770", "user.domain", "EXAMPLE.TEST"),
