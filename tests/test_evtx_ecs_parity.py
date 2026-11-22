@@ -105,6 +105,13 @@ ROWS = [
     ("logon-id-zero-kept", _sec(4688, {"SubjectLogonId": "0x0"}), "winlog.logon.id", "0x0"),
     # holds on the code before this change: a placeholder is no logon id
     ("logon-id-placeholder", _sec(4624, {"TargetLogonId": "-"}), "winlog.logon.id", None),
+    # no Microsoft Learn event page names the field for these ids, so no row reads it
+    ("logon-id-unpaged-4728", _sec(4728, {"SubjectLogonId": "0x3031e"}), "winlog.logon.id",
+     None),
+    ("logon-id-unpaged-4756", _sec(4756, {"SubjectLogonId": "0x3031e"}), "winlog.logon.id",
+     None),
+    ("logon-id-unpaged-5379", _sec(5379, {"SubjectLogonId": "0x3031e"}), "winlog.logon.id",
+     None),
     ("service-name-tgt", _sec(4768, {"ServiceName": "krbtgt"}), "service.name", "krbtgt"),
     ("service-name-ticket", _sec(4769, {"ServiceName": "HOST01$"}), "service.name", "HOST01$"),
     ("service-name-renew", _sec(4770, {"ServiceName": "krbtgt"}), "service.name", "krbtgt"),
