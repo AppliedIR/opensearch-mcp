@@ -103,6 +103,9 @@ ROWS = [
      "technique_id=T1059"),
     ("args", _sysmon(1, {"CommandLine": "svchost.exe -k netsvcs"}), "process.args",
      ["svchost.exe", "-k", "netsvcs"]),
+    # a line that starts with a space starts an empty program, as Windows splits it
+    ("args-leading-space", _sysmon(1, {"CommandLine": "   exe a"}), "process.args",
+     ["", "exe", "a"]),
     ("destination-ip", _sysmon(3, _NET), "destination.ip", "198.51.100.10"),
     ("destination-port", _sysmon(3, _NET), "destination.port", 8080),
     ("source-ip", _sysmon(3, _NET), "source.ip", "192.0.2.15"),
