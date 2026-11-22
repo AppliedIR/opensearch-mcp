@@ -142,18 +142,18 @@ def run_tool_and_get_csv(
     if extra_args:
         cmd.extend(extra_args)
 
+    if needs_staging:  # recorded before the call: the copy it reads comes first
+        from opensearch_mcp import ops
+
+        staged = ops.staging_step(copied, tool_binary)
+        if produced_by is not None:
+            produced_by.append(staged)
     result = run_windows_tool(
         command=cmd,
         purpose=purpose or f"Run {tool_binary}",
         input_files=[unc_evidence],
     )
     called = str(result.get("audit_id") or "") if isinstance(result, dict) else ""
-    if needs_staging:
-        from opensearch_mcp import ops
-
-        staged = ops.staging_step(copied, tool_binary, wintools_audit_id=called)
-        if produced_by is not None:
-            produced_by.append(staged)
     if produced_by is not None and called:
         produced_by.append(called)
 

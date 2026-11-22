@@ -365,7 +365,7 @@ def test_a_wintools_staging_copy_is_a_step_that_keeps_the_wintools_call_s_id(
     (o,) = step["outputs"]
     copy = case / "extractions" / "Prefetch-HOST1" / "CMD.EXE-1.pf"
     assert (o["path"], o["sha256"]) == (str(copy), _sha(copy))
-    assert step["wintools_audit_id"] == "wintools-steve-20261009-007"
+    assert "wintools_audit_id" not in step
     assert produced == [step["audit_id"], "wintools-steve-20261009-007"]
 
 
