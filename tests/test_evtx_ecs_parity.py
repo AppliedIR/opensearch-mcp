@@ -84,6 +84,12 @@ _HOST = "\tHostName=ConsoleHost\r\n\tHostVersion=5.1\r\n"
 ROWS = [
     ("module-security", _sec(4624, {}), "event.module", "security"),
     ("module-sysmon", _sysmon(1, {}), "event.module", "sysmon"),
+    ("module-powershell", _rec(4104, PS_CH, PS, _SB), "event.module", "powershell"),
+    ("module-windows-powershell", _rec(400, WPS_CH, WPS, {"Data": ["Available", "None", _HOST]}),
+     "event.module", "powershell"),
+    # holds on the code before this change: a channel the table doesn't name has no module
+    ("module-other-channel", _rec(7045, "System", "Service Control Manager", {}),
+     "event.module", None),
     ("category-is-a-list", _sec(4688, {"NewProcessName": "C:\\x.exe"}), "event.category",
      ["process"]),
     ("logon-id-target", _sec(4624, {"TargetLogonId": "0x17a77b5a"}), "winlog.logon.id",
@@ -265,3 +271,66 @@ def test_a_constant_table_is_cited(name):
     rows = [line.split("\t") for line in path.read_text().splitlines() if line]
     bad = [r for r in rows[1:] if len(r) != 3 or not r[2] or set(r[2].split()) - cites]
     assert (rows[0], bad, len(rows) > 1) == (["code", "text", "cite"], [], True)
+
+
+# the cites no row may name: the EvtxECmd map is no Microsoft or ECS page, and a
+# constant never comes from Winlogbeat's tables
+NOT_A_SOURCE = {"ECM"}
+NOT_A_CONSTANT_SOURCE = NOT_A_SOURCE | {"WLB"}
+
+
+def _bad_cites(rows, banned) -> list[list[str]]:
+    """The rows whose last cell names a banned cite."""
+    return [r for r in rows if set(r[-1].split()) & banned]
+
+
+def _tsv(name) -> list[list[str]]:
+    return [line.split("\t") for line in (SRC / name).read_text().splitlines()[1:] if line]
+
+
+def test_no_row_cites_the_evtxecmd_map():
+    cites = {r[0] for r in _tsv("evtx_fields_cites.tsv")}
+    assert (_bad_cites(_tsv("evtx_fields.tsv"), NOT_A_SOURCE), cites & NOT_A_SOURCE) == ([], set())
+
+
+def test_no_const_row_cites_evtxecmd_or_winlogbeat():
+    rows = [r for r in _tsv("evtx_fields.tsv") if r[6] == "const"]
+    assert _bad_cites(rows, NOT_A_CONSTANT_SOURCE) == []
+
+
+@pytest.mark.parametrize("name", CONSTANTS)
+def test_a_constant_table_cites_no_evtxecmd_or_winlogbeat(name):
+    assert _bad_cites(_tsv(f"evtx_const_{name}.tsv"), NOT_A_CONSTANT_SOURCE) == []
+
+
+@pytest.mark.parametrize("cite", ["ECM", "WLB", "MSL4624 ECM"])
+def test_a_banned_cite_is_found(cite):
+    assert _bad_cites([["1", "x", cite]], NOT_A_CONSTANT_SOURCE) == [["1", "x", cite]]
+
+
+@pytest.mark.parametrize("name", ["_KEYWORDS", "_LEVELS", "_OPCODES", "_TASKS",
+                                  "_AUDIT_FAILURE", "_AUDIT_SUCCESS"])  # fmt: skip
+def test_a_constant_lives_in_its_table_not_in_python(name):
+    assert not hasattr(normalize, name)
+
+
+@pytest.mark.parametrize(
+    "text",
+    ["code\ttext\n1\ta\n", "code\ttext\tcite\n", "code\ttext\tcite\n1\ta\n",
+     "code\ttext\tcite\n1\ta\t\n", "code\ttext\tcite\n1\t\tX\n",
+     "code\ttext\tcite\n1\ta\tX\n1\tb\tX\n", "code\ttext\tcite\nx\ta\tX\n"],
+    ids=["header", "no-rows", "two-cells", "no-cite", "no-text", "code-repeated",
+         "code-not-a-number"],
+)  # fmt: skip
+def test_a_constant_table_it_cannot_trust_raises(tmp_path, text):
+    path = tmp_path / "evtx_const_t.tsv"
+    path.write_text(text)
+    with pytest.raises(ValueError):
+        normalize.load_constant_table(path, normalize._code)
+
+
+def test_a_constant_table_keeps_its_file_order(tmp_path):
+    path = tmp_path / "evtx_const_t.tsv"
+    path.write_text("code\ttext\tcite\n0x2\tb\tX\n1\ta\tX\n")
+    table = normalize.load_constant_table(path, normalize._code)
+    assert list(table.items()) == [(2, "b"), (1, "a")]
