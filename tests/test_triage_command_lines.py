@@ -30,6 +30,7 @@ from pathlib import Path
 import pytest
 
 from opensearch_mcp import triage_remote as tr
+from opensearch_mcp.winsplit import _argv
 
 SUSP = {"verdict": "SUSPICIOUS", "confidence": "high", "reasons": ["masquerade"]}
 LOLBIN = {"verdict": "EXPECTED_LOLBIN", "confidence": "high", "reasons": ["lolbin"],
@@ -463,7 +464,7 @@ def test_a_command_line_splits_as_windows_11_splits_it():
     measured = json.loads((Path(__file__).parent / "fixtures" / "argv_windows11.json").read_text())
     rows = measured["rows"]
     assert len(rows) == 79
-    assert [r["s"] for r in rows if tr._argv(r["s"]) != r["argv"]] == []
+    assert [r["s"] for r in rows if _argv(r["s"]) != r["argv"]] == []
 
 
 # Microsoft's table ("Parsing C++ command-line arguments"), as shell32's
@@ -480,9 +481,9 @@ ARGV = [
 
 @pytest.mark.parametrize("line,args", ARGV, ids=[a for a, _ in ARGV])
 def test_a_command_line_is_split_as_windows_splits_it(line, args):
-    assert tr._argv(f"p {line}") == ["p", *args]
+    assert _argv(f"p {line}") == ["p", *args]
     # the program: to its closing quote, no escapes; or to the first space
-    assert tr._argv(f'"C:\\dir\\a b.exe" {line}')[0] == "C:\\dir\\a b.exe"
+    assert _argv(f'"C:\\dir\\a b.exe" {line}')[0] == "C:\\dir\\a b.exe"
 
 
 def test_only_a_program_with_a_rule_has_a_file_it_runs():

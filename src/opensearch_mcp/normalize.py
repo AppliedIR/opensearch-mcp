@@ -7,6 +7,8 @@ import ntpath
 import uuid
 from pathlib import Path
 
+from opensearch_mcp.winsplit import _argv, _realm, _split
+
 _INVALID_IPS = {"", "-", "LOCAL", "::"}
 _AUDITING = "Microsoft-Windows-Security-Auditing"
 _AUDIT_FAILURE, _AUDIT_SUCCESS = 0x10000000000000, 0x20000000000000
@@ -94,12 +96,6 @@ def _long(value) -> int | None:
     return number if number is not None and -(2**63) <= number < 2**63 else None
 
 
-def _split(value) -> tuple[str, str]:
-    """DOMAIN\\name as (domain, name); a value without a backslash is a name."""
-    domain, sep, name = str(value).partition("\\")
-    return (domain, name) if sep else ("", domain)
-
-
 def _guid(value) -> str | None:
     """A GUID braced and in upper case, as the Windows event viewer shows it
     (pyevtx-rs gives the System block's unbraced); a value that isn't a GUID
@@ -131,57 +127,6 @@ def _hash(algo: str, value) -> str | None:
     return None
 
 
-def _realm(value) -> tuple[str, str]:
-    """A Kerberos name@REALM as (name, realm); a value without @ is a name."""
-    name, sep, realm = str(value).rpartition("@")
-    return (name, realm) if sep else (realm, "")
-
-
-def _split_args(value) -> list[str] | None:
-    """A Windows command line as its arguments, by the Microsoft C startup
-    rules ("Parsing C command-line arguments", Microsoft Learn): the program
-    name ends at the first space or tab outside quotes, its quotes removed;
-    after it, backslashes escape only a quote, and "" inside quotes is a quote."""
-    text, i, args = str(value), 0, []
-    n = len(text)
-    while i < n and text[i] in " \t":
-        i += 1
-    if i == n:
-        return None
-    start, quoted = i, False
-    while i < n and (quoted or text[i] not in " \t"):
-        quoted ^= text[i] == '"'
-        i += 1
-    args.append(text[start:i].replace('"', ""))
-    while True:
-        while i < n and text[i] in " \t":
-            i += 1
-        if i == n:
-            return args
-        arg, quoted = [], False
-        while i < n and (quoted or text[i] not in " \t"):
-            if text[i] == "\\":
-                j = i
-                while j < n and text[j] == "\\":
-                    j += 1
-                if j < n and text[j] == '"':
-                    arg.append("\\" * ((j - i) // 2) + '"' * ((j - i) % 2))
-                    i = j + (j - i) % 2
-                else:
-                    arg.append(text[i:j])
-                    i = j
-            elif text[i] == '"' and quoted and text[i + 1 : i + 2] == '"':
-                arg.append('"')
-                i += 2
-            elif text[i] == '"':
-                quoted = not quoted
-                i += 1
-            else:
-                arg.append(text[i])
-                i += 1
-        args.append("".join(arg))
-
-
 # What a row's transform makes of a source value; None means no value
 _TRANSFORMS = {
     "none": lambda v: v,
@@ -195,7 +140,7 @@ _TRANSFORMS = {
     "realm_name": lambda v: _realm(v)[0] or None,
     "realm_domain": lambda v: _realm(v)[1] or None,
     "guid": _guid,
-    "split_args": _split_args,
+    "split_args": lambda v: _argv(str(v)) if str(v).strip() else None,
     "list": lambda v: [v],
     "const": None,  # the row's sources are the value, always a list
 }

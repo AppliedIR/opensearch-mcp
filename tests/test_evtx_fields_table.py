@@ -363,24 +363,20 @@ TRANSFORMS = [
     ("hashes:SHA256", "MD5=12,SHA256=AB", "ab"), ("hashes:imphash", "SHA1=12,IMPHASH=CD", "cd"),
     ("hashes:sha1", "MD5=12,SHA256=AB", None),
 ]  # fmt: skip
-# the Microsoft Learn page's examples ("Parsing C command-line arguments"),
-# after a program name, and the program name's own rule
+# split_args is the Windows split (winsplit._argv, measured against
+# CommandLineToArgvW), carried through the transform: "" inside quotes is a
+# quote that ends the quoted part; a blank line has no arguments
 ARGS = [
     ('"C:\\Program Files\\a.exe" x', ["C:\\Program Files\\a.exe", "x"]),
-    ('C:\\a\\"b c"\\d.exe', ["C:\\a\\b c\\d.exe"]),
-    ('p "a b c" d e', ["p", "a b c", "d", "e"]),
-    ('p "ab\\"c" "\\\\" d', ["p", 'ab"c', "\\", "d"]),
-    ('p a\\\\\\b d"e f"g h', ["p", "a\\\\\\b", "de fg", "h"]),
-    ('p a\\\\\\"b c d', ["p", 'a\\"b', "c", "d"]),
-    ('p a\\\\\\\\"b c" d e', ["p", "a\\\\b c", "d", "e"]),
-    ('p a"b"" c d', ["p", 'ab" c d']),
-    ("\tsvchost.exe  -k\tnetsvcs ", ["svchost.exe", "-k", "netsvcs"]),
+    ('a "x""y z"', ["a", 'x"y', "z"]),
+    ("svchost.exe  -k\tnetsvcs ", ["svchost.exe", "-k", "netsvcs"]),
     (" \t", None),
+    ("", None),
 ]  # fmt: skip
 
 
 @pytest.mark.parametrize("value, want", ARGS)
-def test_a_command_line_splits_by_the_microsoft_rules(value, want):
+def test_a_command_line_splits_as_windows_splits_it(value, want):
     assert normalize._transform("split_args")(value) == want
 
 
