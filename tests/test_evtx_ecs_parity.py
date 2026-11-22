@@ -49,6 +49,7 @@ CONSTANT = {"event.module"}
 RAW = {"winlog.event_data", "winlog.user_data"}
 # the ECS type each of these fields has
 TYPES = {"source.ip": "ip", "destination.ip": "ip", "destination.port": "long",
+         "source.port": "long",
          "process.pid": "long", "powershell.sequence": "long", "script_block_text": "text",
          "powershell.file.script_block_text": "text"}  # fmt: skip
 
@@ -92,6 +93,33 @@ ROWS = [
     ("service-name", _sec(4697, {"ServiceName": "ExampleSvc"}), "service.name", "ExampleSvc"),
     ("realm-name", _sec(4769, {"TargetUserName": "HOST01$@EXAMPLE.TEST"}), "user.name",
      "HOST01$"),
+    ("logon-id-logoff", _sec(4634, {"TargetLogonId": "0x29b379"}), "winlog.logon.id",
+     "0x29b379"),
+    ("logon-id-user-logoff", _sec(4647, {"TargetLogonId": "0x29b379"}), "winlog.logon.id",
+     "0x29b379"),
+    # a failed logon names only the subject's logon id
+    ("logon-id-failed", _sec(4625, {"SubjectLogonId": "0x3e7"}), "winlog.logon.id", "0x3e7"),
+    ("logon-id-session", _sec(4778, {"LogonID": "0x3da309b"}), "winlog.logon.id", "0x3da309b"),
+    # an id without rows of its own takes its channel and provider's `*` rows
+    ("logon-id-no-rows", _sec(4673, {"SubjectLogonId": "0x3e7"}), "winlog.logon.id", "0x3e7"),
+    ("logon-id-zero-kept", _sec(4688, {"SubjectLogonId": "0x0"}), "winlog.logon.id", "0x0"),
+    # holds on the code before this change: a placeholder is no logon id
+    ("logon-id-placeholder", _sec(4624, {"TargetLogonId": "-"}), "winlog.logon.id", None),
+    ("service-name-tgt", _sec(4768, {"ServiceName": "krbtgt"}), "service.name", "krbtgt"),
+    ("service-name-ticket", _sec(4769, {"ServiceName": "HOST01$"}), "service.name", "HOST01$"),
+    ("service-name-renew", _sec(4770, {"ServiceName": "krbtgt"}), "service.name", "krbtgt"),
+    ("service-name-no-rows", _sec(4673, {"ServiceName": "LsaRegisterLogonProcess()"}),
+     "service.name", "LsaRegisterLogonProcess()"),
+    ("realm-name-renew", _sec(4770, {"TargetUserName": "HOST01$@EXAMPLE.TEST"}), "user.name",
+     "HOST01$"),
+    ("realm-domain-renew", _sec(4770, {"TargetDomainName": "EXAMPLE.TEST"}), "user.domain",
+     "EXAMPLE.TEST"),
+    ("realm-port-renew", _sec(4770, {"IpPort": "49152"}), "source.port", 49152),
+    # hold on the code before this change: a bare name passes the realm split as
+    # it is, and a renewal keeps its address
+    ("realm-bare", _sec(4768, {"TargetUserName": "dadmin"}), "user.name", "dadmin"),
+    ("realm-ip-renew", _sec(4770, {"IpAddress": "::ffff:192.0.2.10"}), "source.ip",
+     "192.0.2.10"),
     ("sysmon-user-name", _sysmon(1, {"User": "NT AUTHORITY\\SYSTEM", "Image": "C:\\a.exe"}),
      "user.name", "SYSTEM"),
     ("sysmon-user-domain", _sysmon(1, {"User": "NT AUTHORITY\\SYSTEM"}), "user.domain",

@@ -77,7 +77,8 @@ FULL = {"SubjectUserSid": f"{DOM}-1001", "SubjectUserName": "jdoe", "SubjectDoma
         "ProcessName": "C:\\Users\\jdoe\\Desktop\\sample.exe", "IpAddress": "::ffff:192.0.2.10",
         "IpPort": "49152", "WorkstationName": "WKS-EXAMPLE02", "TargetServerName": "SRV-EXAMPLE03",
         "CallerProcessId": "0x2222", "CallerProcessName": "C:\\Users\\jdoe\\Desktop\\caller.exe",
-        "ClientProcessId": "4660", "MemberSid": f"{DOM}-1004"}  # fmt: skip
+        "ClientProcessId": "4660", "MemberSid": f"{DOM}-1004", "SubjectLogonId": "0x2222222",
+        "TargetLogonId": "0x3333333", "ServiceName": "ExampleSvc"}  # fmt: skip
 _IDS = (4611, 4616, 4624, 4625, 4634, 4647, 4648, 4672, 4697, 4719, 4720, 4722, 4724, 4725,
         4726, 4728, 4732, 4738, 4756, 4768, 4769, 4798, 4907, 5140, 5379)  # fmt: skip
 
@@ -99,7 +100,12 @@ PAYLOADS = {
     "RGFW": {**_799, **ALICE, **GROUP},
     # a session reconnect: the client's own address and name
     "C4778": {"AccountName": "jdoe", "AccountDomain": "EXAMPLE", "ClientName": "WKS-EXAMPLE04",
-              "ClientAddress": "198.51.100.20"},
+              "ClientAddress": "198.51.100.20", "LogonID": "0x3da309b"},
+    # a ticket renewed: the account in UPN form, user@REALM
+    "K4770": {"TargetUserName": "HOST01$@EXAMPLE.TEST", "TargetDomainName": "EXAMPLE.TEST",
+              "ServiceName": "krbtgt", "IpAddress": "::ffff:192.0.2.10", "IpPort": "49152"},
+    # a privileged service called: an id without rows of its own
+    "W4673": {"SubjectLogonId": "0x3e7", "ServiceName": "LsaRegisterLogonProcess()"},
     "K4771": {"TargetUserName": "asmith", "TargetSid": f"{DOM}-1003", "IpAddress": "-",
               "IpPort": "0"},
     "N4776": {"TargetUserName": "asmith", "Workstation": "WKS-EXAMPLE05"},
@@ -117,6 +123,8 @@ RECORDS = {
     "C4779": _record(4779, PAYLOADS["C4778"]),
     "K4771": _record(4771, PAYLOADS["K4771"]),
     "N4776": _record(4776, PAYLOADS["N4776"]),
+    "K4770": _record(4770, PAYLOADS["K4770"]),
+    "W4673": _record(4673, PAYLOADS["W4673"]),
     **{f"F{eid}": _record(eid, FULL) for eid in _IDS},
     # a remote interactive logon, logoff or failure: the logon type
     **{f"T{eid}": _record(eid, {"LogonType": "10"}) for eid in (4624, 4625, 4634)},
@@ -203,6 +211,21 @@ ROWS = [
     ("n-dest", "F4648", "destination.domain", "SRV-EXAMPLE03"),
     ("x-eff", "F4648", "user.effective.name", "asmith"),
     ("x-effdom", "F4648", "user.effective.domain", "EXAMPLE2"),
+    # logon ids and services
+    ("o-target", "F4624", "winlog.logon.id", "0x3333333"),
+    ("o-subject", "F4672", "winlog.logon.id", "0x2222222"),
+    ("o-failed", "F4625", "winlog.logon.id", "0x2222222"),  # no target logon id
+    ("o-session", "C4778", "winlog.logon.id", "0x3da309b"),
+    ("o-cleared", "U1102", "winlog.logon.id", "0x1111111"),
+    ("o-no-rows", "W4673", "winlog.logon.id", "0x3e7"),
+    ("v-service", "F4697", "service.name", "ExampleSvc"),
+    ("v-no-rows", "W4673", "service.name", "LsaRegisterLogonProcess()"),
+    # a ticket renewed: the realm split from the name
+    ("k-name", "K4770", "user.name", "HOST01$"),
+    ("k-domain", "K4770", "user.domain", "EXAMPLE.TEST"),
+    ("k-service", "K4770", "service.name", "krbtgt"),
+    ("k-ip", "K4770", "source.ip", "192.0.2.10"),
+    ("k-port", "K4770", "source.port", 49152),
     # accounts and groups changed
     ("a-target", "F4726", "user.target.name", "asmith"),
     ("a-targetdom", "F4738", "user.target.domain", "EXAMPLE2"),
