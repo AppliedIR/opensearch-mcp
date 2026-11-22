@@ -67,8 +67,8 @@ LEVEL = {"event.kind": "event", "log.level": "information"}
             {"EventData": {"TargetUserName": "u"}},
             {
                 **H,
-                "user.name": "u",
                 **LEVEL,
+                "user.name": "u",
                 "related.user": ["u"],
                 "winlog.event_data": {"TargetUserName": "u"},
             },
@@ -77,9 +77,9 @@ LEVEL = {"event.kind": "event", "log.level": "information"}
             {"UserData": {"W": {"#attributes": {}, "User": "u"}}},
             {
                 **H,
-                "user.name": "u",
                 **LEVEL,
                 "winlog.user_data": {"User": "u", "xml_name": "W"},
+                "user.name": "u",
                 "related.user": ["u"],
                 "winlog.event_data": {"User": "u"},
             },

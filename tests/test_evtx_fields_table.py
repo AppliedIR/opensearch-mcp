@@ -118,6 +118,8 @@ RECORDS = {
     "K4771": _record(4771, PAYLOADS["K4771"]),
     "N4776": _record(4776, PAYLOADS["N4776"]),
     **{f"F{eid}": _record(eid, FULL) for eid in _IDS},
+    # a remote interactive logon, logoff or failure: the logon type
+    **{f"T{eid}": _record(eid, {"LogonType": "10"}) for eid in (4624, 4625, 4634)},
 }
 # a log cleared: its fields are in UserData
 U1102 = _record(1102, None, provider=EVENTLOG)
@@ -211,6 +213,9 @@ ROWS = [
     ("m-member", "F4732", "user.target.id", f"{DOM}-1004"),
     # the constants
     ("c-auth", "F4624", "event.category", ["authentication"]),
+    ("t-logon", "T4624", "winlog.logon.type", "10"),
+    ("t-failed", "T4625", "winlog.logon.type", "10"),
+    ("t-logoff", "T4634", "winlog.logon.type", "10"),
     ("c-iam", "F4672", "event.category", ["iam"]),
     ("c-config", "F4697", "event.category", ["configuration"]),
     ("c-share", "F5140", "event.category", ["network", "file"]),
@@ -280,10 +285,14 @@ def test_table_covered():
         if want is not ABSENT:
             provider = system["Provider"]["#attributes"]["Name"]
             expected.add((system["Channel"], provider, system["EventID"], field))
+    # the rows every record without rows of its own takes: the generic test
+    expected |= {("*", "*", "*", f) for f, w in zip(O2_FIELDS, _WANT) if w is not ABSENT}
     assert rows is not None
     uncovered = [
         c for c in rows[1:]
-        if len(c) > 3 and not any((c[0], c[1], int(i), c[3]) in expected for i in c[2].split(","))
+        if len(c) > 3
+        and not any((c[0], c[1], i if i == "*" else int(i), c[3]) in expected
+                    for i in c[2].split(","))
     ]  # fmt: skip
     assert uncovered == []
 
@@ -318,7 +327,7 @@ def test_table_valid():
             elif (
                 not _names_a_transform(cells[6])
                 or not cells[7].strip()
-                or not all(i.isdigit() for i in cells[2].split(","))
+                or not all(i.isdigit() or i == "*" for i in cells[2].split(","))
             ):
                 problems.append(f"line {n}: {cells}")
         problems += [] if len(rows) > 1 else ["no rows"]
@@ -638,6 +647,20 @@ def test_an_empty_value_writes_no_field():
     doc = normalize_event(_record(_SYS[2], data, channel=_SYS[0], provider=_SYS[1]))
     got = [doc.get(f, ABSENT) for f in ("file.path", "process.command_line", "process.executable")]
     assert got == [ABSENT, ABSENT, "C:\\a.exe"]
+
+
+# IpAddress, then Address: a placeholder address is no value
+IPS = [
+    ("placeholder-then-address", {"IpAddress": "-", "Address": "192.0.2.11"}, "192.0.2.11"),
+    ("any-alone", {"IpAddress": "::"}, ABSENT),
+    ("local-alone", {"IpAddress": "LOCAL"}, ABSENT),
+]  # fmt: skip
+
+
+@pytest.mark.parametrize("data, want", [i[1:] for i in IPS], ids=[i[0] for i in IPS])
+def test_a_placeholder_address_gives_the_next_source(data, want):
+    doc = normalize_event(_record(_SYS[2], data, channel=_SYS[0], provider=_SYS[1]))
+    assert doc.get("source.ip", ABSENT) == want
 
 
 def test_a_keyed_id_takes_no_field_from_a_wider_row():

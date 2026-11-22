@@ -64,3 +64,12 @@ Security	Microsoft-Windows-Security-Auditing	4798	event.type	user,info	-	const	M
 Security	Microsoft-Windows-Security-Auditing	4799	event.type	group,info	-	const	MSL4799 ECM
 Security	Microsoft-Windows-Security-Auditing	5140,5379	event.type	access	-	const	MSL5140 ECM
 Security	Microsoft-Windows-Eventlog	1102	event.type	deletion	-	const	MSL1102 ECM
+Security	Microsoft-Windows-Security-Auditing	4624,4625,4634	winlog.logon.type	LogonType		none	MSL4624 MSL4625 MSL4634
+*	*	*	user.name	TargetUserName,User		none	ECS-U
+*	*	*	user.effective.name	SubjectUserName		none	ECS-UU
+*	*	*	source.ip	IpAddress,Address		ip	ECS-SRC
+*	*	*	process.executable	Image,NewProcessName		none	ECS-P
+*	*	*	process.command_line	CommandLine		none	ECS-P
+*	*	*	process.parent.executable	ParentImage,ParentProcessName		none	ECS-P
+*	*	*	file.path	TargetFilename		none	ECS-F
+*	*	*	script_block_text	ScriptBlockText		none	PS4104

@@ -186,15 +186,15 @@ def test_no_related_values_no_related_fields():
 _CMD = "C:\\Windows\\System32\\cmd.exe"
 
 
-def test_an_empty_command_line_stays_on_an_id_without_rows():
-    assert normalize_event(_record(data={"CommandLine": ""}))["process.command_line"] == ""
+def test_an_empty_command_line_writes_none_on_an_id_without_rows():
+    assert "process.command_line" not in normalize_event(_record(data={"CommandLine": ""}))
 
 
 @pytest.mark.parametrize("image, exe", [("Image", "process"), ("ParentImage", "process.parent")])
-def test_a_present_empty_image_is_kept_and_names_no_process(image, exe):
+def test_an_empty_image_gives_the_new_process_name(image, exe):
     data = {image: "", "NewProcessName": _CMD, "ParentProcessName": _CMD}
     doc = normalize_event(_record(data=data))
-    assert (doc[f"{exe}.executable"], f"{exe}.name" in doc) == ("", False)
+    assert (doc[f"{exe}.executable"], doc[f"{exe}.name"]) == (_CMD, "cmd.exe")
 
 
 def test_an_absent_image_falls_back_to_the_new_process_name():
