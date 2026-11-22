@@ -58,9 +58,29 @@ _ECS = {
 }
 _ECS["registry_user"] = _ECS["registry"]
 _ECS["timeline"] = _ECS["WxTCmd"]
-# AmcacheParser writes a CSV per table: only the file entries (with FullPath)
-# describe a file; another table's Name is a program's or a device's
-_ECS_ONLY_WITH = {"amcache": "FullPath"}
+# LECmd and JLECmd: the shortcut target's own path, size and times. A network
+# target has no LocalPath and gets no copy; `Name` is the shortcut's description.
+_ECS["lnk"] = {
+    "LocalPath": ("file.path", str),
+    "FileSize": ("file.size", int),
+    "TargetCreated": ("file.created", str),
+    "TargetModified": ("file.mtime", str),
+    "TargetAccessed": ("file.accessed", str),
+}
+_ECS["jumplists"] = _ECS["lnk"]
+# RBCmd: FileName is the deleted file's original path
+_ECS["recyclebin"] = {"FileName": ("file.path", str), "FileSize": ("file.size", int)}
+_ECS["usn"] = {"Name": ("file.name", str), "Extension": ("file.extension", _extension)}
+# A copy is written only on a row with the key column. AmcacheParser writes a CSV
+# per table: only the file entries (with FullPath) describe a file; another
+# table's Name is a program's or a device's
+_ECS_ONLY_WITH = {
+    "amcache": "FullPath",
+    "lnk": "LocalPath",
+    "jumplists": "LocalPath",
+    "recyclebin": "FileName",
+    "usn": "Name",
+}
 
 
 def _ecs_copies(row: dict, parse_method: str) -> None:
