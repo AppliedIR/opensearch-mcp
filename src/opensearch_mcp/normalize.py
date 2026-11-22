@@ -150,11 +150,12 @@ _PARAMETERISED = {"kv": _kv, "hashes": _hash}
 
 def _transform(name: str):
     """The function a row's transform cell names, or None for const; raises
-    KeyError on a name that isn't one."""
+    KeyError on a name that isn't one, or a parameter that is empty or has
+    spaces around it."""
     if name in _TRANSFORMS:
         return _TRANSFORMS[name]
     kind, sep, param = name.partition(":")
-    if not sep or not param.strip() or kind not in _PARAMETERISED:
+    if not sep or not param or param != param.strip() or kind not in _PARAMETERISED:
         raise KeyError(name)
     return lambda v: _PARAMETERISED[kind](param, v)
 
@@ -185,7 +186,10 @@ def load_fields_table(path) -> dict[tuple, list[tuple]]:
         try:
             function = _transform(transform)
         except KeyError:
-            raise ValueError(f"{path}:{n}: transform not valid: {cells}") from None
+            raise ValueError(
+                f"{path}:{n}: transform {transform!r} isn't a name, or name:parameter"
+                f" with no spaces around the parameter: {cells}"
+            ) from None
         if not cite.strip() or not all(i.isdigit() or i == "*" for i in ids):
             raise ValueError(f"{path}:{n}: cite or event id not valid: {cells}")
         for eid in ids:
