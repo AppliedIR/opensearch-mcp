@@ -250,6 +250,10 @@ def _task(user, command, arguments=None):
 
 
 UPDATER = "C:\\Program Files\\Updater\\upd.exe"
+# a Command written with its own quotes, and two that only carry a stray quote
+QUOTED = '"C:\\Program Files\\Sync\\sync.exe"'
+LONE_QUOTE = '"C:\\Tools\\lone.exe'
+INNER_QUOTE = 'C:\\Tools\\a"b.exe'
 
 
 def tasks(tmp_path):
@@ -264,6 +268,9 @@ def tasks(tmp_path):
     (d / "Backup").write_text(
         _task("CONTOSO\\svc", "C:\\Tools\\bk.exe", "-f x.cfg"), encoding="utf-16"
     )
+    (d / "Sync").write_text(_task("S-1-5-18", QUOTED, "/s"), encoding="utf-16")
+    (d / "Lone").write_text(_task("S-1-5-18", LONE_QUOTE), encoding="utf-16")
+    (d / "Inner").write_text(_task("S-1-5-18", INNER_QUOTE), encoding="utf-16")
     return _sent(
         "opensearch_mcp.parse_tasks",
         lambda: parse_tasks.parse_tasks_dir(
@@ -618,6 +625,14 @@ ROWS = [
      ["C:\\Tools\\clean.exe"]),
     (tasks, "case-c1-tasks-h", _where("task.name", "Cleanup"), "process.command_line",
      "C:\\Tools\\clean.exe"),
+    (tasks, "case-c1-tasks-h", _where("task.name", "Sync"), "process.executable",
+     "C:\\Program Files\\Sync\\sync.exe"),
+    (tasks, "case-c1-tasks-h", _where("task.name", "Sync"), "process.args",
+     ["C:\\Program Files\\Sync\\sync.exe", "/s"]),
+    (tasks, "case-c1-tasks-h", _where("task.name", "Sync"), "process.command_line",
+     '"C:\\Program Files\\Sync\\sync.exe" /s'),
+    (tasks, "case-c1-tasks-h", _where("task.name", "Lone"), "process.executable", LONE_QUOTE),
+    (tasks, "case-c1-tasks-h", _where("task.name", "Inner"), "process.executable", INNER_QUOTE),
     (tasks, "case-c1-tasks-h", _where("task.name", "Updater"), "user.id", "S-1-5-18"),
     (tasks, "case-c1-tasks-h", _where("task.name", "Cleanup"), "user.name", "svc"),
     (tasks, "case-c1-tasks-h", _where("task.name", "Cleanup"), "user.domain", "CONTOSO"),
@@ -676,12 +691,22 @@ def test_parser_copies_date_column(tmp_path, route, index, field, raw):
     assert doc.get(raw) and doc.get(field) == doc[raw]
 
 
-@pytest.mark.parametrize("name", ["Updater", "Backup", "Cleanup"])
+@pytest.mark.parametrize("name", ["Updater", "Backup", "Cleanup", "Sync"])
 def test_task_command_line_splits_back_to_its_args(tmp_path, name):
     from opensearch_mcp.winsplit import _argv
 
     doc = _where("task.name", name)(tasks(tmp_path))
     assert _argv(doc["process.command_line"]) == doc["process.args"]
+    assert doc["process.args"][0] == doc["process.executable"]
+
+
+@pytest.mark.parametrize(
+    "name,command",
+    [("Sync", QUOTED), ("Lone", LONE_QUOTE), ("Inner", INNER_QUOTE)],
+    ids=["quoted", "lone", "inner"],
+)
+def test_task_command_keeps_its_raw_quotes(tmp_path, name, command):
+    assert _where("task.name", name)(tasks(tmp_path))["task.command"] == command
 
 
 @pytest.mark.parametrize(
