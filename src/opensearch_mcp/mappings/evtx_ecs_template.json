@@ -258,6 +258,7 @@
         "winlog.process.pid": {"type": "long"},
         "winlog.process.thread.id": {"type": "long"},
         "winlog.user_data.xml_name": {"type": "keyword"},
+        "user.changes.name": {"type": "keyword"},
         "user.target.name": {"type": "keyword"},
         "user.target.domain": {"type": "keyword"},
         "user.target.id": {"type": "keyword"},

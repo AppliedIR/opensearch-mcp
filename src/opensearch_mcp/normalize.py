@@ -345,7 +345,8 @@ def _derive(doc: dict) -> None:
     ]
     related = {
         "related.user": [
-            doc.get(k) for k in ("user.name", "user.target.name", "user.effective.name")
+            doc.get(k)
+            for k in ("user.name", "user.target.name", "user.effective.name", "user.changes.name")
         ],
         "related.ip": [doc.get("source.ip"), doc.get("destination.ip")],
         "related.hash": hashes,
