@@ -305,6 +305,12 @@ def _names_a_transform(name):
     return True
 
 
+# a transform ships with the row that names it: no row names `list` yet
+def test_list_is_no_transform_while_no_row_names_it():
+    named = {c[6] for c in _table_rows()[1:]}
+    assert ("list" in named, _names_a_transform("list")) == (False, False)
+
+
 # the fields ECS defines as arrays that a const row may write: the event
 # categorisation fields (ECS "Event Fields": event.category, event.type)
 ECS_ARRAYS = {"event.category", "event.type"}
