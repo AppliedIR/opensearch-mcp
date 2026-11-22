@@ -363,13 +363,12 @@ TRANSFORMS = [
     ("hashes:SHA256", "MD5=12,SHA256=AB", "ab"), ("hashes:imphash", "SHA1=12,IMPHASH=CD", "cd"),
     ("hashes:sha1", "MD5=12,SHA256=AB", None),
 ]  # fmt: skip
-# split_args is the Windows split (winsplit._argv, measured against
-# CommandLineToArgvW), carried through the transform: "" inside quotes is a
-# quote that ends the quoted part; a blank line has no arguments
-ARGS = [
-    ('"C:\\Program Files\\a.exe" x', ["C:\\Program Files\\a.exe", "x"]),
+# split_args carries the split shell32.CommandLineToArgvW gave each line on
+# Windows 11 (the measured rows), and a line with "" inside quotes; a blank
+# line has no arguments
+W11 = json.loads((Path(__file__).parent / "fixtures" / "argv_windows11.json").read_text())
+ARGS = [(r["s"], r["argv"]) for r in W11["rows"]] + [
     ('a "x""y z"', ["a", 'x"y', "z"]),
-    ("svchost.exe  -k\tnetsvcs ", ["svchost.exe", "-k", "netsvcs"]),
     (" \t", None),
     ("", None),
 ]  # fmt: skip
@@ -399,6 +398,7 @@ BAD = {
     "transform": GOOD.replace("\tnone\t", "\tupper\t"),
     "unknown-parameterised": GOOD.replace("\tnone\t", "\tupper:x\t"),
     "parameter-missing": GOOD.replace("\tnone\t", "\tkv:\t"),
+    "parameter-spaced": GOOD.replace("\tnone\t", "\tkv: Host\t"),
     "no-cite": GOOD.replace("MSL4688", ""),
     "eid-not-int": GOOD.replace("\t4688\t", "\t46x8\t"),
     "eid-list-not-int": GOOD.replace("\t4688\t", "\t4688,x\t"),
@@ -629,6 +629,15 @@ def test_a_record_with_no_rows_of_its_own_keeps_the_generic_fields(key, data, wa
     channel, provider, eid = key
     doc = normalize_event(_record(eid, data, channel=channel, provider=provider))
     assert [doc.get(f, ABSENT) for f in O2_FIELDS] == want
+
+
+def test_an_empty_value_writes_no_field():
+    """An empty source is no value: the field is absent, or the row's next
+    source fills it."""
+    data = {"TargetFilename": "", "CommandLine": "", "Image": "", "NewProcessName": "C:\\a.exe"}
+    doc = normalize_event(_record(_SYS[2], data, channel=_SYS[0], provider=_SYS[1]))
+    got = [doc.get(f, ABSENT) for f in ("file.path", "process.command_line", "process.executable")]
+    assert got == [ABSENT, ABSENT, "C:\\a.exe"]
 
 
 def test_a_keyed_id_takes_no_field_from_a_wider_row():

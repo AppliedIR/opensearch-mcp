@@ -160,6 +160,14 @@ def test_the_field_is_declared_with_its_type(field):
     assert TPROPS.get(field, {}).get("type") == TYPES.get(field, "keyword")
 
 
+def test_every_cite_the_fields_table_names_is_in_the_cites_file():
+    lines = (SRC / "evtx_fields.tsv").read_text().splitlines()[1:]
+    named = {c for line in lines if line for c in line.split("\t")[7].split()}
+    cites = (SRC / "evtx_fields_cites.tsv").read_text().splitlines()
+    cites = {line.split("\t")[0] for line in cites}
+    assert sorted(named - cites) == []
+
+
 CONSTANTS = ["levels", "opcodes", "keywords", "security_tasks", "modules"]
 
 
