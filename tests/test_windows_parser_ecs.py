@@ -203,6 +203,8 @@ APPCRASH = _wer(
      ("Fault Module Version", "10.0.19041.2364"), ("Fault Module Timestamp", "a1b2c3d4"),
      ("Exception Code", "c0000005"), ("Exception Offset", "000000000009e8a4")],
 )  # fmt: skip
+# BEX64 as the public report layout gives it (Exception Code is Sig[7]) until a real
+# report is in the samples
 BEX64 = _wer(
     "BEX64",
     [("Application Name", "app.exe"), ("Application Version", "1.0.0.0"),
@@ -259,6 +261,9 @@ def tasks(tmp_path):
         _task("S-1-5-18", UPDATER, '-q "C:\\a b\\c.cfg"'), encoding="utf-16"
     )
     (d / "Cleanup").write_text(_task("CONTOSO\\svc", "C:\\Tools\\clean.exe"), encoding="utf-16")
+    (d / "Backup").write_text(
+        _task("CONTOSO\\svc", "C:\\Tools\\bk.exe", "-f x.cfg"), encoding="utf-16"
+    )
     return _sent(
         "opensearch_mcp.parse_tasks",
         lambda: parse_tasks.parse_tasks_dir(
@@ -351,6 +356,51 @@ def _csv(tmp_path, name, text, method, suffix):
 
 def amcache(tmp_path):
     return _csv(tmp_path, "Amcache_UnassociatedFileEntries", AMCACHE, "amcache", "amcache")
+
+
+# AmcacheParser's non-file tables (headers from its own CSV writers: ProgramsEntryNewWriter,
+# DriverBinaryWriter); a program's Name is not a file name
+PROGRAMS_HEADER = (
+    "ProgramId,KeyLastWriteTimestamp,Name,Version,Publisher,InstallDateArpLastModified,"
+    "InstallDate,InstallDateMsi,OSVersionAtInstallTime,InstallDateFromLinkFile,BundleManifestPath,"
+    "HiddenArp,InboxModernApp,Language,ManifestPath,MsiPackageCode,MsiProductCode,PackageFullName,"
+    "ProgramInstanceId,RegistryKeyPath,RootDirPath,Type,Source,StoreAppType,UninstallString,"
+    "Manufacturer,KeyName,UserSid,MsiInstallDate"
+)
+DRIVERS_HEADER = (
+    "KeyName,KeyLastWriteTimestamp,DriverTimeStamp,DriverLastWriteTime,DriverName,DriverInBox,"
+    "DriverIsKernelMode,DriverSigned,DriverCheckSum,DriverCompany,DriverId,"
+    "DriverPackageStrongName,DriverType,DriverVersion,ImageSize,Inf,Product,ProductVersion,"
+    "Service,WdfVersion"
+)
+
+
+def _table(header, values):
+    names = header.split(",")
+    assert set(values) <= set(names)
+    return header + "\n" + ",".join(values.get(n, "") for n in names) + "\n"
+
+
+AMCACHE_PROGRAMS = _table(
+    PROGRAMS_HEADER,
+    {"ProgramId": "0000abc", "KeyLastWriteTimestamp": "2023-01-25 14:30:00",
+     "Name": "tool.exe", "Version": "1.0.0.0", "Publisher": "Contoso",
+     "RootDirPath": "C:\\Program Files\\Tool", "KeyName": "0000abc"},
+)  # fmt: skip
+AMCACHE_DRIVERS = _table(
+    DRIVERS_HEADER,
+    {"KeyName": "c:\\windows\\system32\\drivers\\tool.sys",
+     "KeyLastWriteTimestamp": "2023-01-25 14:30:00", "DriverName": "tool.sys",
+     "DriverVersion": "1.0.0.0", "ImageSize": "40960"},
+)  # fmt: skip
+
+
+def amcache_programs(tmp_path):
+    return _csv(tmp_path, "Amcache_ProgramEntries", AMCACHE_PROGRAMS, "amcache", "amcache")
+
+
+def amcache_drivers(tmp_path):
+    return _csv(tmp_path, "Amcache_DriverBinaries", AMCACHE_DRIVERS, "amcache", "amcache")
 
 
 def shimcache(tmp_path):
@@ -551,11 +601,19 @@ ROWS = [
     (ssh, "case-c1-ssh-h", _where("ssh.event_type", "auth_accepted"), "process.name", "sshd"),
     (wer, "case-c1-wer-h", _where("wer.event_type", "APPCRASH"), "error.code", "c0000005"),
     (wer, "case-c1-wer-h", _where("wer.event_type", "BEX64"), "error.code", "c0000409"),
+    (wer, "case-c1-wer-h", _where("wer.event_type", "APPCRASH"), "wer.exception_code",
+     "c0000005"),
+    (wer, "case-c1-wer-h", _where("wer.event_type", "BEX64"), "wer.exception_code",
+     "c0000409"),
     (tasks, "case-c1-tasks-h", _where("task.name", "Updater"), "process.executable", UPDATER),
     (tasks, "case-c1-tasks-h", _where("task.name", "Updater"), "process.args",
      [UPDATER, "-q", "C:\\a b\\c.cfg"]),
     (tasks, "case-c1-tasks-h", _where("task.name", "Updater"), "process.command_line",
-     f'{UPDATER} -q "C:\\a b\\c.cfg"'),
+     f'"{UPDATER}" -q "C:\\a b\\c.cfg"'),
+    (tasks, "case-c1-tasks-h", _where("task.name", "Backup"), "process.command_line",
+     "C:\\Tools\\bk.exe -f x.cfg"),
+    (tasks, "case-c1-tasks-h", _where("task.name", "Backup"), "process.args",
+     ["C:\\Tools\\bk.exe", "-f", "x.cfg"]),
     (tasks, "case-c1-tasks-h", _where("task.name", "Cleanup"), "process.args",
      ["C:\\Tools\\clean.exe"]),
     (tasks, "case-c1-tasks-h", _where("task.name", "Cleanup"), "process.command_line",
@@ -616,6 +674,25 @@ def test_parser_writes_ecs_copy(tmp_path, route, index, choose, field, expected)
 def test_parser_copies_date_column(tmp_path, route, index, field, raw):
     doc = route(tmp_path)[0]
     assert doc.get(raw) and doc.get(field) == doc[raw]
+
+
+@pytest.mark.parametrize("name", ["Updater", "Backup", "Cleanup"])
+def test_task_command_line_splits_back_to_its_args(tmp_path, name):
+    from opensearch_mcp.winsplit import _argv
+
+    doc = _where("task.name", name)(tasks(tmp_path))
+    assert _argv(doc["process.command_line"]) == doc["process.args"]
+
+
+@pytest.mark.parametrize(
+    "route,column,value",
+    [(amcache_programs, "Name", "tool.exe"), (amcache_drivers, "DriverName", "tool.sys")],
+    ids=["programs", "drivers"],
+)
+def test_amcache_non_file_tables_get_no_file_copies(tmp_path, route, column, value):
+    doc = route(tmp_path)[0]
+    assert doc[column] == value
+    assert not [k for k in doc if k.startswith("file.")]
 
 
 def test_raw_fields_stay_beside_the_copies(tmp_path):
