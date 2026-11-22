@@ -21,6 +21,62 @@ csv.field_size_limit(10 * 1024 * 1024)  # 10 MB — L2T CSV can have >131 KB fie
 _FRACTION = re.compile(r"(\.\d{6})\d+")
 
 
+def _extension(value: str) -> str:
+    """`.exe` as ECS file.extension writes it: `exe`."""
+    return value[1:] if value.startswith(".") else value
+
+
+def _key(value: str) -> str:
+    """RECmd's KeyPath without its ROOT\\ prefix (the hive's root key)."""
+    return value[5:] if value[:5].upper() == "ROOT\\" else value
+
+
+# parse_method (the tool) -> {its CSV column: (ECS field, converter)}. A blank
+# value, or one its converter can't read, gets no copy; the column stays.
+_ECS = {
+    "amcache": {
+        "FullPath": ("file.path", str),
+        "Name": ("file.name", str),
+        "FileExtension": ("file.extension", _extension),
+        "SHA1": ("file.hash.sha1", str),
+        "Size": ("file.size", int),
+    },
+    "shimcache": {"Path": ("file.path", str)},
+    "registry": {"KeyPath": ("registry.key", _key), "ValueName": ("registry.value", str)},
+    "mft": {
+        "FileName": ("file.name", str),
+        "Extension": ("file.extension", _extension),
+        "FileSize": ("file.size", int),
+        "Created0x10": ("file.created", str),
+        "LastModified0x10": ("file.mtime", str),
+        "LastAccess0x10": ("file.accessed", str),
+        "LastRecordChange0x10": ("file.ctime", str),
+    },
+    "PECmd": {"ExecutableName": ("process.name", str)},
+    "SrumECmd": {"Sid": ("user.id", str), "UserName": ("user.name", str)},
+    "WxTCmd": {"StartTime": ("event.start", str), "EndTime": ("event.end", str)},
+}
+_ECS["registry_user"] = _ECS["registry"]
+_ECS["timeline"] = _ECS["WxTCmd"]
+# AmcacheParser writes a CSV per table: only the file entries (with FullPath)
+# describe a file; another table's Name is a program's or a device's
+_ECS_ONLY_WITH = {"amcache": "FullPath"}
+
+
+def _ecs_copies(row: dict, parse_method: str) -> None:
+    """Add the ECS copies of `row`'s columns for the tool `parse_method` names."""
+    need = _ECS_ONLY_WITH.get(parse_method)
+    if need and not row.get(need):
+        return
+    for column, (field, convert) in _ECS.get(parse_method, {}).items():
+        try:
+            value = convert(row.get(column) or "")
+        except ValueError:
+            continue
+        if value != "":
+            row[field] = value
+
+
 def _ez_time(value: str) -> datetime | None:
     """An EZ tool's time (`2023-01-21 13:00:59.3935272`, with or without the
     fraction, or ISO) as UTC, or None when it isn't one. The tools write UTC
@@ -296,7 +352,8 @@ def ingest_csv(
             if timestamp_from and (ts := _ez_time(str(row.get(timestamp_from) or ""))):
                 row["@timestamp"] = ts.isoformat()
 
-            # Provenance fields (added after ID computation)
+            # ECS copies and provenance fields (added after ID computation)
+            _ecs_copies(row, parse_method)
             if source_file:
                 # A tool that reads several files gives each row its own
                 row["vhir.source_file"] = (row_source and row_source(row)) or source_file

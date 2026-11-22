@@ -2118,6 +2118,7 @@ def cmd_csv(args: argparse.Namespace) -> None:
             pipeline_version=pipeline_version,
             natural_key=cfg.natural_key,
             time_field=cfg.time_field,
+            parse_method=cfg.cli_name,
             host_dict=case_host_dict,
             row_host=tool_name != "jumplists",
             # the evtx index is searched and charted by @timestamp

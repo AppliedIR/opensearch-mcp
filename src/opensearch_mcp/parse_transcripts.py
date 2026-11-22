@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import logging
-from datetime import datetime
+from datetime import datetime, timedelta
 from pathlib import Path, PureWindowsPath
 
 from opensearchpy import OpenSearch
@@ -11,6 +11,7 @@ from opensearchpy import OpenSearch
 from opensearch_mcp.bulk import flush_bulk
 from opensearch_mcp.parse_csv import _doc_id
 from opensearch_mcp.paths import resolve_case_insensitive
+from opensearch_mcp.winsplit import _argv, _split
 
 logger = logging.getLogger(__name__)
 
@@ -198,11 +199,9 @@ def parse_transcript(file_path: Path, system_timezone: str | None = None) -> dic
         elif line.startswith("End time: "):
             doc["transcript.end_time"] = _parse_transcript_time(line[10:], system_timezone)
         elif line.startswith("Username: "):
-            full = line[10:].strip()
-            if "\\" in full:
-                doc["user.domain"], doc["user.name"] = full.split("\\", 1)
-            else:
-                doc["user.name"] = full
+            domain, doc["user.name"] = _split(line[10:].strip())
+            if domain:
+                doc["user.domain"] = domain
         elif line.startswith("RunAs User: "):
             doc["user.runas"] = line[12:].strip()
         elif line.startswith("Machine: "):
@@ -215,12 +214,16 @@ def parse_transcript(file_path: Path, system_timezone: str | None = None) -> dic
                 doc["transcript.machine"] = parts
         elif line.startswith("Host Application: "):
             app = line[18:].strip()
-            app_parts = app.split(None, 1)
+            # the program and its arguments as Windows splits the line
+            argv = _argv(app)
+            exe = argv[0] if argv else app
             # rsplit handles Windows backslash paths on Linux (Path().name doesn't)
-            exe = app_parts[0] if app_parts else app
             doc["process.name"] = exe.rsplit("\\", 1)[-1].rsplit("/", 1)[-1]
-            if len(app_parts) > 1:
-                doc["process.args"] = app_parts[1]
+            if argv:
+                doc["process.command_line"] = app
+                doc["process.executable"] = exe
+                doc["process.args"] = argv
+                doc["process.args_count"] = len(argv)
             doc["transcript.session_type"] = _detect_session_type(app)
         elif line.startswith("Process ID: "):
             try:
@@ -250,12 +253,19 @@ def parse_transcript(file_path: Path, system_timezone: str | None = None) -> dic
     doc["transcript.command_count"] = len(commands)
     doc["transcript.full_text"] = text
 
+    # ECS event.start and event.end are the transcript's start and end times
+    if doc.get("@timestamp"):
+        doc["event.start"] = doc["@timestamp"]
+    if doc.get("transcript.end_time"):
+        doc["event.end"] = doc["transcript.end_time"]
+
     # Duration
     if "@timestamp" in doc and "transcript.end_time" in doc:
         try:
             start = datetime.fromisoformat(doc["@timestamp"].replace("Z", "+00:00"))
             end = datetime.fromisoformat(doc["transcript.end_time"].replace("Z", "+00:00"))
             doc["transcript.duration_seconds"] = int((end - start).total_seconds())
+            doc["event.duration"] = (end - start) // timedelta(microseconds=1) * 1000
         except Exception:
             pass
 

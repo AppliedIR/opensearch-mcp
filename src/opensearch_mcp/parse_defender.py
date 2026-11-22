@@ -57,6 +57,14 @@ _CTX_FILE = re.compile(r"file:\s*(?P<path>.+?)$", re.IGNORECASE)
 _CTX_REGKEY = re.compile(r"regkey:\s*(?P<path>.+?)$", re.IGNORECASE)
 _CTX_TASKSCHEDULER = re.compile(r"taskscheduler:\s*(?P<path>.+?)$", re.IGNORECASE)
 
+# defender.event_type -> ECS event.kind, event.category, event.type; every
+# detection_* shape is an alert whose rule.name is the threat name
+_ECS_EVENT = {
+    "detection": ("alert", ["malware"], ["info"]),
+    "exclusion_added": ("event", ["configuration"], ["creation"]),
+    "exclusion_removed": ("event", ["configuration"], ["deletion"]),
+}
+
 
 def _sniff_encoding(path: Path) -> str:
     """Return the codec name to open `path` with, sniffed from the BOM.
@@ -273,6 +281,16 @@ def parse_mplog(
                     skipped += 1
                     continue  # skip noise — only index forensic events
 
+                kind = doc["defender.event_type"]
+                ecs_kind, category, kind_type = _ECS_EVENT[
+                    "detection" if kind.startswith("detection") else kind
+                ]
+                doc["event.action"] = kind
+                doc["event.kind"] = ecs_kind
+                doc["event.category"] = list(category)
+                doc["event.type"] = list(kind_type)
+                if ecs_kind == "alert":
+                    doc["rule.name"] = doc["defender.threat_name"]
                 doc["defender.raw_line"] = line_body
                 from opensearch_mcp.paths import relative_evidence_path
 

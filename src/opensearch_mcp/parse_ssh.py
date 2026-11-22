@@ -20,6 +20,8 @@ _AUTH_ACCEPTED = re.compile(r"Accepted\s+(\w+)\s+for\s+(\S+)\s+from\s+(\S+)\s+po
 _AUTH_FAILED = re.compile(
     r"Failed\s+(\w+)\s+for\s+(?:invalid\s+user\s+)?(\S+)\s+from\s+(\S+)\s+port\s+(\d+)"
 )
+# ssh.event_type -> ECS event.outcome; each is a logon attempt (event.category authentication)
+_OUTCOME = {"auth_accepted": "success", "auth_failed": "failure"}
 NO_ZONE = "the system timezone is unknown, so local times can't be read as UTC"
 
 
@@ -170,6 +172,13 @@ def parse_ssh_log(
                     doc["source.port"] = int(failed.group(4))
                 else:
                     doc["ssh.event_type"] = "other"
+                if doc["ssh.event_type"] in _OUTCOME:
+                    doc["event.action"] = doc["ssh.event_type"]
+                    doc["event.category"] = ["authentication"]
+                    doc["event.type"] = ["start"]
+                    doc["event.outcome"] = _OUTCOME[doc["ssh.event_type"]]
+                if ts_match:
+                    doc["process.name"] = "sshd"
 
                 doc["ssh.raw_line"] = message
                 if ingest_audit_id:

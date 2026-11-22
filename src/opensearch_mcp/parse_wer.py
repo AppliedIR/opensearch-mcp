@@ -20,6 +20,11 @@ def _file_sha256(path: Path) -> str:
         return ""
 
 
+# a signature's Name -> the ECS field its Value is copied to, by name: the
+# Sig[n] a value is in differs by event type (BEX64's Exception Code is Sig[7])
+_ECS_SIG = {"Exception Code": "error.code"}
+
+
 def parse_wer_file(file_path: Path) -> dict:
     """Parse a single Report.wer file. @timestamp is its EventTime when that
     reads as a FILETIME; otherwise unset (parse_wer_dir uses the file's mtime)."""
@@ -64,6 +69,10 @@ def parse_wer_file(file_path: Path) -> dict:
     doc["wer.exception_code"] = sig.get("value_6", "")
     doc["wer.os_version"] = sig.get("dyn_value_1", "")
     doc["wer.report_dir"] = file_path.parent.name
+    for key, name in sig.items():
+        value = sig.get("value_" + key[5:]) if key.startswith("name_") else None
+        if value and name in _ECS_SIG:
+            doc[_ECS_SIG[name]] = value
 
     # Full text for searchability
     doc["wer.full_text"] = file_path.read_text(encoding=encoding, errors="replace")

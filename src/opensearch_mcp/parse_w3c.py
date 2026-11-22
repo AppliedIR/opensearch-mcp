@@ -11,6 +11,7 @@ from dateutil import tz as dateutil_tz
 from opensearchpy import OpenSearch
 
 from opensearch_mcp.bulk import flush_bulk
+from opensearch_mcp.winsplit import _split
 
 # Map W3C field names to ECS equivalents for GeoIP enrichment
 _ECS_IP_REMAP = {
@@ -19,6 +20,69 @@ _ECS_IP_REMAP = {
     "src-ip": "source.ip",
     "dst-ip": "destination.ip",
 }
+
+
+def _version(value: str) -> str:
+    """`HTTP/1.1` as ECS http.version writes it: `1.1`."""
+    return value.split("/", 1)[1] if value.upper().startswith("HTTP/") else value
+
+
+# W3C field -> (ECS field, converter); a value its converter can't read gets no copy.
+# IIS time-taken is milliseconds; ECS event.duration is nanoseconds. The firewall's
+# path is the packet's direction: RECEIVE is ingress, SEND egress (ECS network.direction).
+_ECS = {
+    "cs-method": ("http.request.method", str),
+    "cs-uri-stem": ("url.path", str),
+    "cs-uri-query": ("url.query", str),
+    "cs-uri": ("url.original", str),
+    "cs-host": ("url.domain", str),
+    "cs(User-Agent)": ("user_agent.original", str),
+    "cs(Referer)": ("http.request.referrer", str),
+    "cs-version": ("http.version", _version),
+    "sc-status": ("http.response.status_code", int),
+    "sc-bytes": ("http.response.bytes", int),
+    "cs-bytes": ("http.request.bytes", int),
+    "time-taken": ("event.duration", lambda v: int(v) * 1_000_000),
+    "s-reason": ("error.code", str),
+    "c-port": ("source.port", int),
+    "s-port": ("destination.port", int),
+    "src-port": ("source.port", int),
+    "dst-port": ("destination.port", int),
+    "protocol": ("network.transport", str.lower),
+    "path": ("network.direction", {"RECEIVE": "ingress", "SEND": "egress"}.__getitem__),
+    "pid": ("process.pid", int),
+    "action": ("event.action", str.lower),
+}
+# the log kind (parse_method's first word) -> event.category, event.type
+_KIND = {
+    "iis": (["web"], ["access"]),
+    "httperr": (["web"], ["error"]),
+    "firewall": (["network"], None),
+}
+_FIREWALL_TYPE = {"DROP": ["denied"], "ALLOW": ["allowed"]}
+
+
+def _ecs_copies(row: dict, kind: str) -> dict:
+    """The ECS copies of a W3C row's fields; the raw fields stay as they are."""
+    copies = {}
+    for raw, (field, convert) in _ECS.items():
+        if raw in row:
+            try:
+                copies[field] = convert(row[raw])
+            except (ValueError, KeyError):
+                pass
+    if row.get("cs-username"):
+        domain, name = _split(row["cs-username"])
+        copies["user.name"] = name
+        if domain:
+            copies["user.domain"] = domain
+    category, kind_type = _KIND.get(kind, (None, None))
+    if category:
+        copies["event.category"] = list(category)
+        kind_type = kind_type or _FIREWALL_TYPE.get(row.get("action", ""))
+        if kind_type:
+            copies["event.type"] = list(kind_type)
+    return copies
 
 
 def parse_w3c_log(
@@ -141,7 +205,8 @@ def parse_w3c_log(
             id_str = ":".join(str(p) for p in id_parts)
             doc_hash = hashlib.sha256(id_str.encode()).hexdigest()[:20]
 
-            # Provenance (after ID computation)
+            # ECS copies and provenance (after ID computation)
+            row.update(_ecs_copies(row, parse_method.split("-")[0]))
             row["host.name"] = hostname
             if hostname:
                 if host_dict is not None:

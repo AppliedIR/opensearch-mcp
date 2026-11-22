@@ -11,6 +11,7 @@ from opensearchpy import OpenSearch
 
 from opensearch_mcp import ops
 from opensearch_mcp.bulk import flush_bulk
+from opensearch_mcp.winsplit import _argv, _split
 
 NS = {"t": "http://schemas.microsoft.com/windows/2004/02/mit/task"}
 
@@ -21,6 +22,9 @@ _FRACTION = re.compile(r"(?<=:\d\d)\.(\d+)")
 # system's time zone. Python 3.10's fromisoformat needs the colon.
 _OFFSET = re.compile(r"(?<=T)(.*)([+-]\d\d):?(\d\d)$")
 
+# a principal's UserId that is a SID (S-1-5-18) rather than an account name
+_SID = re.compile(r"S-1-\d+(-\d+)+", re.IGNORECASE)
+
 _SYSTEM_PREFIXES = {"Microsoft", "MicrosoftEdge", "GoogleUpdate", "Adobe", "OneDrive", "CCleaner"}
 
 
@@ -29,6 +33,23 @@ def _file_sha256(path: Path) -> str:
         return hashlib.sha256(path.read_bytes()).hexdigest()
     except OSError:
         return ""
+
+
+def _ecs_copies(doc: dict) -> None:
+    """The ECS copies of a task's action and principal. The action's Command is
+    the program as written, so the arguments are split after it, not with it."""
+    command, arguments = doc.get("task.command"), doc.get("task.arguments")
+    if command:
+        doc["process.executable"] = command
+        doc["process.args"] = [command] + (_argv("x " + arguments)[1:] if arguments else [])
+        doc["process.command_line"] = f"{command} {arguments}" if arguments else command
+    user = doc.get("task.user_id")
+    if user and _SID.fullmatch(user):
+        doc["user.id"] = user
+    elif user:
+        domain, doc["user.name"] = _split(user)
+        if domain:
+            doc["user.domain"] = domain
 
 
 def parse_task_xml(file_path: Path) -> dict | None:
@@ -98,6 +119,7 @@ def parse_task_xml(file_path: Path) -> dict | None:
         doc["task.is_system"] = False
 
     doc["task.xml"] = ET.tostring(root, encoding="unicode")
+    _ecs_copies(doc)
 
     return doc
 

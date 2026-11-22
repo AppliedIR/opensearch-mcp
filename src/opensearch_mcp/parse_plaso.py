@@ -19,6 +19,12 @@ from opensearch_mcp.parse_csv import _doc_id
 
 _EPOCH = datetime(1970, 1, 1, tzinfo=timezone.utc)
 
+# Plaso data_type -> {Plaso attribute: ECS field}, copied beside the raw attribute.
+_ECS_BY_DATA_TYPE = {
+    "windows:prefetch:execution": {"executable": "process.name"},
+    "windows:srum:network_usage": {"user_identifier": "user.id"},
+}
+
 
 def _strip_root(value: str, prefix: str) -> str:
     """value with the volume root removed where it leads: at the start, or
@@ -164,6 +170,9 @@ def _ingest_jsonl(
             # fields (filename, display_name) come from evidence and are stable.
             # But ingest_audit_id, pipeline_version, and source_dir change per run.
             _id = _doc_id(index_name, record, volatile_keys=volatile)
+            for raw, ecs in _ECS_BY_DATA_TYPE.get(record.get("data_type"), {}).items():
+                if record.get(raw):
+                    record[ecs] = record[raw]
 
             # Provenance fields (added AFTER ID computation — same pattern as
             # parse_csv.py and parse_evtx.py)

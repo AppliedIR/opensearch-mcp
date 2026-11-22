@@ -44,6 +44,30 @@
         "task.xml": {
           "type": "text"
         },
+        "process.executable": {
+          "type": "keyword"
+        },
+        "process.args": {
+          "type": "keyword"
+        },
+        "process.command_line": {
+          "type": "text",
+          "fields": {
+            "keyword": {
+              "type": "keyword",
+              "ignore_above": 2048
+            }
+          }
+        },
+        "user.id": {
+          "type": "keyword"
+        },
+        "user.name": {
+          "type": "keyword"
+        },
+        "user.domain": {
+          "type": "keyword"
+        },
         "host.name": {
           "type": "keyword"
         },
