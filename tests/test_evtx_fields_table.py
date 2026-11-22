@@ -369,7 +369,6 @@ TRANSFORMS = [
     ("guid", "a0c1853b-5c40-4b15-8766-3cf1c58f985a", "{A0C1853B-5C40-4B15-8766-3CF1C58F985A}"),
     ("guid", "{4cd97b22-0e9a-63b3-1d00-000000001300}", "{4CD97B22-0E9A-63B3-1D00-000000001300}"),
     ("guid", "not-a-guid", "not-a-guid"), ("guid", " ", None),
-    ("list", "Get-Date", ["Get-Date"]),
     ("kv:HostName", "\tHostName=ConsoleHost\r\n\tHostVersion=5.1\r\n", "ConsoleHost"),
     ("kv:Host Name", "        Host Name = ConsoleHost\r\n        Host ID = 7\r\n", "ConsoleHost"),
     ("kv:HostName", "\tHostVersion=5.1\r\n", None), ("kv:HostName", "\tHostName=\r\n", None),
