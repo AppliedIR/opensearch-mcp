@@ -647,7 +647,9 @@ ECS_NEW = [
     "process.pid", "process.executable", "process.parent.pid", "process.parent.executable",
     "source.port", "source.domain", "destination.domain", "event.category", "event.type",
     "related.user", "related.ip", "related.hash", "file.name", "file.directory",
-    "file.extension", "winlog.logon.id", "service.name",
+    "file.extension", "winlog.logon.id", "service.name", "event.module", "service.type",
+    "winlog.logon.failure.status", "winlog.logon.failure.sub_status",
+    "winlog.event_data.NewUACList",
 ]  # fmt: skip
 
 
