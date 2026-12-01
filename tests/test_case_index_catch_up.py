@@ -18,7 +18,8 @@ measured to do: a body that changes a field's type is refused whole (status
 ignore_malformed to a date or raising a sub-field's ignore_above is accepted.
 Its writes map an unmapped string as text with a .keyword(256), an ISO date
 as a date, and refuse a malformed value for a date without ignore_malformed;
-a term query matches a keyword value its field's ignore_above indexed.
+a term query matches a keyword value its field's ignore_above indexed, and a
+range query a date its field's format parsed.
 """
 
 from __future__ import annotations
@@ -143,6 +144,8 @@ class _Cluster:
                         400, "mapper_parsing_exception", f"failed to parse field [{field}]"
                     )
                 continue
+            if m["type"] == "date":
+                terms[field] = value
             if m["type"] == "keyword" and len(str(value)) <= m.get("ignore_above", 2**31):
                 terms[field] = value
             sub = (m.get("fields") or {}).get("keyword")
@@ -153,6 +156,11 @@ class _Cluster:
 
     def term(self, index, field, value) -> int:
         return sum(1 for t in self.terms[index] if t.get(field) == value)
+
+    def ranged(self, index, field) -> int:
+        """A range query on a date field spanning every value: the records
+        whose value that field indexed."""
+        return sum(1 for t in self.terms[index] if field in t)
 
     def at(self, index, field):
         return _leaves(self.state[index]["mappings"]["properties"]).get(field)
@@ -294,6 +302,31 @@ def test_a_field_mapped_as_another_type_is_left_as_it_is_and_logged(caplog):
     assert cluster.at(LNK, "file.mtime") == _governing(LNK)["file.mtime"]
     for field in ("file.path", "file.created"):
         assert any(m.startswith(f"mismatch {LNK} {field}") for m in caplog.messages)
+
+
+FORMAT_DIFFERS = (
+    "format differs: values in the new format are kept in the record but not indexed on this field"
+)
+
+
+def test_an_ez_date_written_after_the_upgrade_into_a_detected_date_is_kept_not_indexed(caplog):
+    """file.created made a date by dynamic mapping (no format: ISO only); the
+    template declares it a date with the EZ format and ignore_malformed. The
+    install sets ignore_malformed, but OpenSearch can't change the format: so an
+    EZ-format value written after it is kept in the record, its date isn't
+    indexed, and a range query on the field misses it. The log says so."""
+    cluster = _Cluster({LNK: _made_before(LNK, file__created={"type": "date"})})
+    with caplog.at_level(logging.INFO, logger=LOGGER):
+        result = _install(cluster)
+    assert cluster.at(LNK, "file.created") == {"type": "date", "ignore_malformed": True}
+    assert f"updated {LNK} file.created ignore_malformed false→true" in caplog.messages
+    assert "file.created" in result["case_indices"]["mismatched"][LNK]
+    cluster.index_doc(LNK, {"file": {"created": "2023-01-25T14:30:00Z"}})
+    cluster.index_doc(LNK, {"file": {"created": "2023-01-25 14:30:00"}})
+    assert len(cluster.terms[LNK]) == 2
+    assert cluster.ranged(LNK, "file.created") == 1
+    said = [m for m in caplog.messages if m.startswith(f"mismatch {LNK} file.created")]
+    assert len(said) == 1 and FORMAT_DIFFERS in said[0]
 
 
 # --- twice, one index's refusal, the audit, evtx -------------------------------
