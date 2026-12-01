@@ -232,21 +232,25 @@ ROWS = [
     # holds on the code before this change: a string value names no number type
     ("registry-type-string", _sysmon(13, {"Details": "C:\\Example\\a.exe"}),
      "registry.data.type", None),
-    # a SACL gives one line per ACE: each field's tokens by Microsoft's constant names,
-    # in the ACE string's field order
+    # a SACL gives one string per ACE, in a field numbered by the ACE's place: each
+    # field's tokens by Microsoft's constant names, in the ACE string's field order
     ("sacl-new", _sec(4907, {"OldSd": "S:AI", "NewSd": _SACL}),
      "winlog.event_data.NewSdSacl0Description",
-     ["SYSTEM_AUDIT_ACE_TYPE; CONTAINER_INHERIT_ACE | SUCCESSFUL_ACCESS_ACE_FLAG; "
-      "KEY_ALL_ACCESS; ; ; S-1-5-21-3457937927-2839227994-823803824-1104"]),
-    ("sacl-alias", _sec(4907, {"OldSd": "S:AI", "NewSd": "S:ARAI(AU;SAFA;DCLCRPCRSDWDWO;;;WD)"}),
+     "SYSTEM_AUDIT_ACE_TYPE; CONTAINER_INHERIT_ACE | SUCCESSFUL_ACCESS_ACE_FLAG; "
+     "KEY_ALL_ACCESS; ; ; S-1-5-21-3457937927-2839227994-823803824-1104"),
+    ("sacl-second-ace",
+     _sec(4907, {"OldSd": "S:AI", "NewSd": _SACL + "(AU;SAFA;DCLCRPCRSDWDWO;;;WD)"}),
+     "winlog.event_data.NewSdSacl1Description",
+     "SYSTEM_AUDIT_ACE_TYPE; SUCCESSFUL_ACCESS_ACE_FLAG | FAILED_ACCESS_ACE_FLAG; "
+     "ADS_RIGHT_DS_DELETE_CHILD | ADS_RIGHT_ACTRL_DS_LIST | ADS_RIGHT_DS_READ_PROP | "
+     "ADS_RIGHT_DS_CONTROL_ACCESS | DELETE | WRITE_DAC | WRITE_OWNER; ; ; SDDL_EVERYONE"),
+    ("sacl-hex-rights", _sec(4907, {"OldSd": "S:AI", "NewSd": "S:(AU;FA;0x1200a9;;;WD)"}),
      "winlog.event_data.NewSdSacl0Description",
-     ["SYSTEM_AUDIT_ACE_TYPE; SUCCESSFUL_ACCESS_ACE_FLAG | FAILED_ACCESS_ACE_FLAG; "
-      "ADS_RIGHT_DS_DELETE_CHILD | ADS_RIGHT_ACTRL_DS_LIST | ADS_RIGHT_DS_READ_PROP | "
-      "ADS_RIGHT_DS_CONTROL_ACCESS | DELETE | WRITE_DAC | WRITE_OWNER; ; ; SDDL_EVERYONE"]),
+     "SYSTEM_AUDIT_ACE_TYPE; FAILED_ACCESS_ACE_FLAG; 0x1200a9; ; ; SDDL_EVERYONE"),
     ("sacl-old", _sec(4907, {"OldSd": _SACL, "NewSd": "S:AI"}),
      "winlog.event_data.OldSdSacl0Description",
-     ["SYSTEM_AUDIT_ACE_TYPE; CONTAINER_INHERIT_ACE | SUCCESSFUL_ACCESS_ACE_FLAG; "
-      "KEY_ALL_ACCESS; ; ; S-1-5-21-3457937927-2839227994-823803824-1104"]),
+     "SYSTEM_AUDIT_ACE_TYPE; CONTAINER_INHERIT_ACE | SUCCESSFUL_ACCESS_ACE_FLAG; "
+     "KEY_ALL_ACCESS; ; ; S-1-5-21-3457937927-2839227994-823803824-1104"),
     # holds on the code before this change: a SACL with no ACE gives no line
     ("sacl-no-ace", _sec(4907, {"OldSd": "S:AI", "NewSd": _SACL}),
      "winlog.event_data.OldSdSacl0Description", None),
