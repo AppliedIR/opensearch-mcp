@@ -798,6 +798,21 @@ def test_task_command_keeps_its_raw_quotes(tmp_path, name, command):
     assert _where("task.name", name)(tasks(tmp_path))["task.command"] == command
 
 
+# A report whose signature names no "Exception Code" (crafted; generic names P1..P8)
+NO_CODE = _wer("CLR20r3", [(f"P{i}", f"v{i}") for i in range(1, 9)])
+
+
+def test_a_report_naming_no_exception_code_keeps_sig_6_and_gets_no_error_code(tmp_path):
+    from opensearch_mcp import parse_wer
+
+    d = tmp_path / "AppCrash_x_3"
+    d.mkdir()
+    (d / "Report.wer").write_text(NO_CODE, encoding="utf-16")
+    doc = parse_wer.parse_wer_file(d / "Report.wer")
+    assert doc["wer.exception_code"] == "v7"
+    assert "error.code" not in doc
+
+
 @pytest.mark.parametrize(
     "route,column,value",
     [(amcache_programs, "Name", "tool.exe"), (amcache_drivers, "DriverName", "tool.sys")],
