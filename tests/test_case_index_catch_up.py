@@ -113,7 +113,9 @@ class _Cluster:
         body = json.loads(json.dumps(body))
         self.calls.append((index, body))
         if index in self.refuse:
-            raise RequestError(400, "illegal_argument_exception", LIMIT)
+            err = {"type": "illegal_argument_exception", "reason": LIMIT}
+            refusal = {"error": {"root_cause": [err], **err}, "status": 400}
+            raise RequestError(400, "illegal_argument_exception", refusal)
         have = _leaves(self.state[index]["mappings"]["properties"])
         new = _leaves(body.get("properties", {}))
         for field, m in new.items():  # the whole body is refused, as measured
