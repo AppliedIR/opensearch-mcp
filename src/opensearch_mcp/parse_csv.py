@@ -59,7 +59,7 @@ _ECS = {
 _ECS["registry_user"] = _ECS["registry"]
 _ECS["timeline"] = _ECS["WxTCmd"]
 # LECmd and JLECmd: the shortcut target's own path, size and times. A network
-# target has no LocalPath and gets no copy; `Name` is the shortcut's description.
+# target has no LocalPath and gets no copy.
 _ECS["lnk"] = {
     "LocalPath": ("file.path", str),
     "FileSize": ("file.size", int),
