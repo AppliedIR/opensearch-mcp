@@ -206,9 +206,7 @@ REJECTED = "format differs: records with a value in the new format are rejected 
 
 
 def _rejecting(got: dict, fields) -> bool:
-    """Whether any of `fields` (stale per _stale) is mapped without
-    ignore_malformed, so a value in the template's format rejects its record
-    instead of being kept unindexed."""
+    """Whether any of `fields` is mapped without ignore_malformed (see REJECTED)."""
     return any(got[f].get("ignore_malformed") is not True for f in fields)
 
 
@@ -218,8 +216,8 @@ def stale_date_fields(
     """The csv template's date fields (the EZ tools' date columns) that `index`
     maps as dates without the template's format: an index made before 0.6.5,
     whose EZ dates go unparsed until it is rebuilt from the template. None when
-    the mapping can't be read, and why in `why` when given. `rejecting`, when
-    given, gets True when one of them lacks ignore_malformed (see REJECTED)."""
+    the mapping can't be read, and why in `why` when given. `rejecting` gets
+    True when one is _rejecting."""
     try:
         got = client.indices.get_mapping(index=index)[index]["mappings"].get("properties", {})
     except Exception as e:
@@ -237,9 +235,8 @@ def stale_date_indices(
 ) -> dict[str, list[str]]:
     """The indices of `scope` (a name or pattern) that map any of `fields` as
     stale_date_fields says, each with those fields; {} when none, or when the
-    mappings can't be read (a query's hint never fails the query). `rejecting`,
-    when given, gets each of them that maps one of its fields without
-    ignore_malformed (see REJECTED)."""
+    mappings can't be read (a query's hint never fails the query). `rejecting`
+    gets each index whose fields are _rejecting."""
     try:
         mappings = client.indices.get_mapping(index=scope)
         got = {i: m["mappings"].get("properties", {}) for i, m in mappings.items()}
@@ -460,13 +457,7 @@ def install_all_templates(client, audit=None, stamp_indices: str = "") -> dict[s
         results["case_indices"] = patch_case_indices(client, audit, put)
     except Exception as e:  # never cost the install its per-template results
         logger.warning("install_all_templates: catching case indices up failed: %s", e)
-        results["case_indices"] = {
-            "patched": {},
-            "updated": {},
-            "mismatched": {},
-            "unchanged": [],
-            "failed": [{"index": "*", "error": str(e)}],
-        }
+        results["case_indices"] = {"patched": {}, "failed": [{"index": "*", "error": str(e)}]}
     return results
 
 
@@ -626,15 +617,8 @@ def _mapped(mapping: dict, field: str) -> bool:
     return True
 
 
-def _lacking(mapping: dict, fields, skip=()) -> list[str]:
-    """The dotted `fields` (a template's declared ones) an index's mapping
-    doesn't map yet, less `skip`."""
-    return [f for f in fields if f not in skip and not _mapped(mapping, f)]
-
-
 def _field_at(mapping: dict, field: str) -> dict | None:
-    """An index's mapping of the dotted `field`; None where a parent of it is
-    mapped as a leaf."""
+    """An index's mapping of the dotted `field`; None where a parent is a leaf."""
     node: Any = mapping
     for part in field.split("."):
         props = node.get("properties") if isinstance(node, dict) else None
@@ -645,11 +629,9 @@ def _field_at(mapping: dict, field: str) -> dict | None:
 
 
 def _toward(field: str, have: dict, want: dict) -> tuple[dict, list[str]]:
-    """`have` (an index's mapping of `field`) with the two changes OpenSearch
-    accepts on a mapped field made toward `want` (the template's): a date the
-    template declares ignore_malformed gets it, and a .keyword sub-field's
-    ignore_above is raised (never lowered) to the template's. Returns the
-    mapping and each change as "<field> <param> old→new"."""
+    """`have` with the two changes OpenSearch accepts on a mapped field made
+    toward `want`: ignore_malformed on a date, and a .keyword ignore_above
+    raised (never lowered). Returns it and each "<field> <param> old→new"."""
     upd = copy.deepcopy(have)
     changes: list[str] = []
     if have.get("type") == want.get("type") == "date":
@@ -671,47 +653,31 @@ def _toward(field: str, have: dict, want: dict) -> tuple[dict, list[str]]:
     return upd, changes
 
 
-_FORMAT_DIFFERS = (
-    "; format differs: values in the new format are kept in the record but not indexed on"
-    " this field"
-)
-_FORMAT_REJECTED = "; " + REJECTED
-
-
 def _format_note(upd: dict | None, want: dict) -> str:
-    """What a date parsed with another format than the template's does to a
-    value only the template's format reads: with ignore_malformed the record is
-    stored and its date isn't indexed (a range misses it); without it, the
-    whole record is rejected. "" when the field isn't such a date."""
+    """What a value in the template's date format does on a date mapped with
+    another format; "" when the field isn't such a date."""
     if not (
         isinstance(upd, dict)
         and upd.get("type") == want.get("type") == "date"
         and upd.get("format") != want.get("format")
     ):
         return ""
-    return _FORMAT_DIFFERS if upd.get("ignore_malformed") is True else _FORMAT_REJECTED
+    if upd.get("ignore_malformed") is not True:
+        return "; " + REJECTED
+    return (
+        "; format differs: values in the new format are kept in the record but not indexed on"
+        " this field"
+    )
 
 
 def patch_case_indices(client, audit=None, templates: dict | None = None) -> dict[str, Any]:
-    """Bring every open case index a non-evtx template governs toward the
-    template's declared fields.
-
-    A template applies only when an index is made, and an ingest writes into
-    the case's existing index: so an index made before its template declared a
-    field maps that field by guess, or not yet. `templates` is {name: body} of
-    the templates this install put. For each open index one of them governs,
-    one put_mapping maps every declared field it doesn't map yet, as the
-    template maps it. On a field it maps differently, a second put makes only
-    the two changes OpenSearch accepts on a mapped field (see _toward), each
-    logged "updated <index> <field> <param> old→new". Every other difference
-    is logged "mismatch <index> <field>" and left as it is: OpenSearch refuses
-    a change of type, and refuses the whole body with it. A date whose format
-    differs is logged so too, saying what a value in the template's format
-    does: kept in the record but not indexed on that field (ignore_malformed),
-    or its whole record rejected by the index. The two puts are
-    apart, and each index is apart, so one refusal costs nothing else. evtx
-    indices are patch_evtx_indices'. Records already stored keep the mapping
-    they were indexed with."""
+    """Bring every open case index a non-evtx template in `templates` ({name:
+    body}, this install's) governs toward its declared fields: a template applies
+    only when an index is made. One put maps the fields it lacks; a second makes
+    the _toward changes, each logged "updated". Every other difference is logged
+    "mismatch" (with any _format_note) and left: OpenSearch refuses a type
+    change, and the whole body with it. Each put and each index is apart, so one
+    refusal costs nothing else. Records already stored keep their mapping."""
     results: dict[str, Any] = {
         "patched": {},
         "updated": {},
@@ -742,7 +708,7 @@ def patch_case_indices(client, audit=None, templates: dict | None = None) -> dic
             continue
         mapping = body.get("mappings", {}) if isinstance(body, dict) else {}
         fields = templates[name]["template"]["mappings"]["properties"]
-        lacking = _lacking(mapping, fields)
+        lacking = [f for f in fields if not _mapped(mapping, f)]
         updates: dict[str, dict] = {}
         changes: list[str] = []
         for field, want in fields.items():
@@ -898,7 +864,7 @@ def patch_evtx_indices(client, audit=None) -> dict[str, Any]:
         sacl_missing = [e for e in sacl if next(iter(e)) not in named]
         raised = [*sacl_missing, *raised]
         sid_missing = _SID not in _event_data(mapping, "user")
-        missing = _lacking(mapping, fields, skip=("winlog.user.identifier",))
+        missing = [f for f in fields if f != "winlog.user.identifier" and not _mapped(mapping, f)]
         if not props and raised == rules and not sid_missing and not missing:
             results["unchanged"].append(index)
             continue
