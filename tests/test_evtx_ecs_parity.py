@@ -76,7 +76,7 @@ TYPES = {"source.ip": "ip", "destination.ip": "ip", "destination.port": "long",
          "process.parent.args_count": "long", "related.ip": "ip", "dns.resolved_ip": "ip",
          "process.pid": "long", "powershell.sequence": "long", "script_block_text": "text",
          "powershell.file.script_block_text": "text",
-         # declared so before this release
+         # declared before 0.6.6.3; pins the template as is
          "process.command_line": "text", "process.parent.pid": "long"}  # fmt: skip
 
 
