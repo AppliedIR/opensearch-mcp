@@ -1,0 +1,353 @@
+"""An index made before its template declared a field catches up on install.
+
+A template applies only when an index is made, and an ingest writes into the
+case's existing index: so an index made by an earlier release maps a field the
+template now declares by guess (dynamic mapping: a string as text, an ISO date
+as a date without ignore_malformed), and a query on the bare name finds
+nothing. The install (once per process, before the first write) now maps every
+field the governing template declares where an open case index doesn't map it
+yet; on a field it maps, it sets ignore_malformed on a date the template
+declares so, and raises (never lowers) a .keyword sub-field's ignore_above to
+the template's. Any other difference is logged per index and field and left as
+it is (OpenSearch refuses a change of type). evtx indices stay with
+patch_evtx_indices.
+
+The client is a stand-in. Its put_mapping does what OpenSearch 3.5.0 was
+measured to do: a body that changes a field's type is refused whole (status
+400, illegal_argument_exception, the reason as measured), and adding
+ignore_malformed to a date or raising a sub-field's ignore_above is accepted.
+Its writes map an unmapped string as text with a .keyword(256), an ISO date
+as a date, and refuse a malformed value for a date without ignore_malformed;
+a term query matches a keyword value its field's ignore_above indexed.
+"""
+
+from __future__ import annotations
+
+import copy
+import fnmatch
+import json
+import logging
+import re
+from unittest.mock import MagicMock, patch
+
+import pytest
+from opensearchpy.exceptions import RequestError
+from test_windows_parser_ecs import DECLARED, _governing
+
+from opensearch_mcp import mappings
+
+KW256 = {"type": "text", "fields": {"keyword": {"type": "keyword", "ignore_above": 256}}}
+ISO = re.compile(r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2}(\.\d+)?)?(Z|[+-]\d{2}:?\d{2})?$")
+EZ = re.compile(r"^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}(\.\d{1,7})?$")
+LIMIT = "illegal_argument_exception: Limit of total fields [1000] exceeded"
+LOGGER = "opensearch_mcp.mappings"
+
+
+def _nested(flat: dict) -> dict:
+    """Mapping properties for {dotted field: its mapping}."""
+    out: dict = {}
+    for field, m in flat.items():
+        node = out
+        *parents, leaf = field.split(".")
+        for p in parents:
+            node = node.setdefault(p, {}).setdefault("properties", {})
+        node[leaf] = copy.deepcopy(m)
+    return out
+
+
+def _leaves(props: dict, prefix: str = "") -> dict:
+    """{dotted field: its mapping} for every leaf `props` maps."""
+    out = {}
+    for name, m in props.items():
+        if isinstance(m.get("properties"), dict):
+            out.update(_leaves(m["properties"], f"{prefix}{name}."))
+        else:
+            out[prefix + name] = m
+    return out
+
+
+def _flat(doc: dict, prefix: str = "") -> dict:
+    out = {}
+    for k, v in doc.items():
+        if isinstance(v, dict):
+            out.update(_flat(v, f"{prefix}{k}."))
+        else:
+            out[prefix + k] = v
+    return out
+
+
+def _is_date(value, m: dict) -> bool:
+    if not isinstance(value, str):
+        return isinstance(value, int)
+    return bool(ISO.match(value)) or (
+        "yyyy-MM-dd HH:mm:ss" in m.get("format", "") and bool(EZ.match(value))
+    )
+
+
+class _Cluster:
+    """Open case indices: their mappings, their records' indexed keyword
+    values, and every put_mapping sent."""
+
+    def __init__(self, indices: dict, refuse=()):
+        self.state = {
+            i: {"mappings": {"properties": _nested(flat)}} for i, flat in indices.items()
+        }
+        self.terms: dict[str, list[dict]] = {i: [] for i in indices}
+        self.refuse = set(refuse)
+        self.calls: list[tuple[str, dict]] = []
+
+    def get_mapping(self, index="", filter_path=None, **kw):
+        out = {
+            k: copy.deepcopy(v)
+            for k, v in self.state.items()
+            if any(fnmatch.fnmatchcase(k, p) for p in index.split(","))
+        }
+        if filter_path == "*.mappings.dynamic_templates":
+            return {k: {"mappings": {"dynamic_templates": []}} for k in out}
+        if filter_path:
+            raise NotImplementedError(filter_path)
+        return out
+
+    def put_mapping(self, index, body):
+        body = json.loads(json.dumps(body))
+        self.calls.append((index, body))
+        if index in self.refuse:
+            raise RequestError(400, "illegal_argument_exception", LIMIT)
+        have = _leaves(self.state[index]["mappings"]["properties"])
+        new = _leaves(body.get("properties", {}))
+        for field, m in new.items():  # the whole body is refused, as measured
+            was = have.get(field)
+            if was is not None and was.get("type") != m.get("type"):
+                reason = (f"mapper [{field}] cannot be changed from type "
+                          f"[{was.get('type')}] to [{m.get('type')}]")  # fmt: skip
+                err = {"type": "illegal_argument_exception", "reason": reason}
+                refusal = {"error": {"root_cause": [err], **err}, "status": 400}
+                raise RequestError(400, "illegal_argument_exception", refusal)
+        merged = {**have, **{f: {**have.get(f, {}), **m} for f, m in new.items()}}
+        self.state[index]["mappings"]["properties"] = _nested(merged)
+        return {"acknowledged": True}
+
+    def index_doc(self, index, doc):
+        """Write one record as OpenSearch would: map what isn't mapped, refuse
+        a malformed date, keep each keyword value its ignore_above indexes."""
+        have = _leaves(self.state[index]["mappings"]["properties"])
+        terms = {}
+        for field, value in _flat(doc).items():
+            m = have.get(field)
+            if m is None:
+                m = {"type": "date"} if isinstance(value, str) and ISO.match(value) else KW256
+                have[field] = m
+            if m["type"] == "date" and not _is_date(value, m):
+                if not m.get("ignore_malformed"):
+                    raise RequestError(
+                        400, "mapper_parsing_exception", f"failed to parse field [{field}]"
+                    )
+                continue
+            if m["type"] == "keyword" and len(str(value)) <= m.get("ignore_above", 2**31):
+                terms[field] = value
+            sub = (m.get("fields") or {}).get("keyword")
+            if sub and len(str(value)) <= sub.get("ignore_above", 2**31):
+                terms[f"{field}.keyword"] = value
+        self.state[index]["mappings"]["properties"] = _nested(have)
+        self.terms[index].append(terms)
+
+    def term(self, index, field, value) -> int:
+        return sum(1 for t in self.terms[index] if t.get(field) == value)
+
+    def at(self, index, field):
+        return _leaves(self.state[index]["mappings"]["properties"]).get(field)
+
+    def puts(self, index):
+        return [b for i, b in self.calls if i == index]
+
+    def sent(self, index) -> set:
+        """Every field a put_mapping to `index` named."""
+        return {f for b in self.puts(index) for f in _leaves(b.get("properties", {}))}
+
+    def client(self):
+        c = MagicMock()
+        c.indices.get_mapping.side_effect = self.get_mapping
+        c.indices.put_mapping.side_effect = self.put_mapping
+        c.cat.indices.side_effect = lambda **k: [{"index": n} for n in self.state]
+        return c
+
+
+def _made_before(index: str, **mapped) -> dict:
+    """An index's fields as an earlier release's template made it: the
+    governing template's, less the ECS copies its rows declare; then `mapped`
+    ({dotted field: mapping}, None to leave a field out)."""
+    copies = {f for i, f in DECLARED if i == index}
+    flat = {f: m for f, m in _governing(index).items() if f not in copies}
+    for field, m in mapped.items():
+        flat.pop(field.replace("__", "."), None)
+        if m is not None:
+            flat[field.replace("__", ".")] = m
+    return flat
+
+
+def _install(cluster, audit=None):
+    return mappings.install_all_templates(cluster.client(), audit)
+
+
+TRANSCRIPTS = "case-c1-transcripts-h"
+TASKS = "case-c1-tasks-h"
+LNK = "case-c1-lnk-h"
+EVTX = "case-c1-evtx-h"
+
+
+# --- every declared field reaches an index made before it ----------------------
+
+BY_INDEX = sorted({i for i, _ in DECLARED})
+
+
+@pytest.mark.parametrize("index", BY_INDEX)
+def test_an_index_made_before_maps_every_copy_as_its_template_declares(index):
+    cluster = _Cluster({index: _made_before(index)})
+    _install(cluster)
+    declared = _governing(index)
+    got = {f: cluster.at(index, f) for i, f in DECLARED if i == index}
+    assert got == {f: declared[f] for f in got}
+
+
+def test_a_lacking_field_is_added_and_a_term_on_its_bare_name_finds_it():
+    cluster = _Cluster({LNK: _made_before(LNK)})
+    result = _install(cluster)
+    path = "C:\\Users\\jdoe\\plan.docx"
+    cluster.index_doc(LNK, {"file": {"path": path}})
+    assert cluster.at(LNK, "file.path") == _governing(LNK)["file.path"] == {"type": "keyword"}
+    assert cluster.term(LNK, "file.path", path) == 1
+    assert "file.path" in result["case_indices"]["patched"][LNK]
+
+
+# --- (d) a malformed transcript date ------------------------------------------
+
+
+@pytest.mark.parametrize(
+    "start",
+    [None, {"type": "date"}],
+    ids=["event.start lacking", "event.start a date by dynamic mapping"],
+)
+def test_after_the_upgrade_a_malformed_transcript_date_is_accepted(start, caplog):
+    cluster = _Cluster({TRANSCRIPTS: _made_before(TRANSCRIPTS, event__start=start)})
+    with caplog.at_level(logging.INFO, logger=LOGGER):
+        _install(cluster)
+    cluster.index_doc(TRANSCRIPTS, {"event": {"start": "2023-01-25T14:30:00Z"}})
+    cluster.index_doc(TRANSCRIPTS, {"event": {"start": "not a date"}})
+    assert len(cluster.terms[TRANSCRIPTS]) == 2
+    assert cluster.at(TRANSCRIPTS, "event.start") == {"type": "date", "ignore_malformed": True}
+    if start is not None:
+        assert f"updated {TRANSCRIPTS} event.start ignore_malformed false→true" in caplog.messages
+
+
+# --- (c) a long command line ---------------------------------------------------
+
+LONG = "powershell.exe -NoProfile -EncodedCommand " + "A" * 258  # 300 characters
+
+
+@pytest.mark.parametrize("index", [TRANSCRIPTS, TASKS])
+@pytest.mark.parametrize(
+    "line",
+    [None, KW256],
+    ids=["command_line lacking", "command_line text with .keyword(256)"],
+)
+def test_after_the_upgrade_a_300_character_command_line_is_found_by_a_keyword_term(
+    index, line, caplog
+):
+    assert len(LONG) == 300
+    cluster = _Cluster({index: _made_before(index, process__command_line=line)})
+    with caplog.at_level(logging.INFO, logger=LOGGER):
+        _install(cluster)
+    cluster.index_doc(index, {"process": {"command_line": LONG}})
+    assert cluster.term(index, "process.command_line.keyword", LONG) == 1
+    if line is not None:
+        want = f"updated {index} process.command_line.keyword ignore_above 256→2048"
+        assert want in caplog.messages
+
+
+def test_the_install_never_lowers_an_ignore_above_above_the_templates():
+    """The control: an index whose .keyword limit is above the template's
+    keeps it, and is sent no put for it."""
+    high = {"type": "text", "fields": {"keyword": {"type": "keyword", "ignore_above": 4096}}}
+    cluster = _Cluster({TASKS: _made_before(TASKS, process__command_line=high)})
+    result = _install(cluster)
+    assert cluster.at(TASKS, "process.command_line") == high
+    assert "process.command_line" not in cluster.sent(TASKS)
+    assert "process.command_line" in result["case_indices"]["mismatched"][TASKS]
+
+
+# --- a field mapped otherwise is logged and left as it is ----------------------
+
+
+def test_a_field_mapped_as_another_type_is_left_as_it_is_and_logged(caplog):
+    """file.path text (the template: keyword) and file.created text (the
+    template: a date): OpenSearch refuses both changes, so neither is sent;
+    the index's other lacking fields are still mapped, and nothing failed."""
+    cluster = _Cluster({LNK: _made_before(LNK, file__path=KW256, file__created=KW256)})
+    with caplog.at_level(logging.INFO, logger=LOGGER):
+        result = _install(cluster)
+    assert cluster.at(LNK, "file.path") == KW256
+    assert cluster.at(LNK, "file.created") == KW256
+    assert {"file.path", "file.created"}.isdisjoint(cluster.sent(LNK))
+    caught = result["case_indices"]
+    assert sorted(caught["mismatched"][LNK]) == ["file.created", "file.path"]
+    assert caught["failed"] == []
+    assert cluster.at(LNK, "file.mtime") == _governing(LNK)["file.mtime"]
+    for field in ("file.path", "file.created"):
+        assert any(m.startswith(f"mismatch {LNK} {field}") for m in caplog.messages)
+
+
+# --- twice, one index's refusal, the audit, evtx -------------------------------
+
+
+def test_the_install_run_twice_sends_and_logs_nothing_new(caplog):
+    cluster = _Cluster(
+        {
+            TRANSCRIPTS: _made_before(TRANSCRIPTS, event__start={"type": "date"}),
+            TASKS: _made_before(TASKS, process__command_line=KW256),
+            LNK: _made_before(LNK),
+        }
+    )
+    first = _install(cluster)
+    assert set(first["case_indices"]["patched"]) == {TASKS, LNK, TRANSCRIPTS}
+    sent = len(cluster.calls)
+    caplog.clear()
+    with caplog.at_level(logging.INFO, logger=LOGGER):
+        second = _install(cluster)
+    assert len(cluster.calls) == sent
+    assert [m for m in caplog.messages if m.startswith(("updated ", "mismatch "))] == []
+    caught = second["case_indices"]
+    assert (caught["patched"], caught["updated"], caught["mismatched"]) == ({}, {}, {})
+    assert set(caught["unchanged"]) == {TASKS, LNK, TRANSCRIPTS}
+
+
+def test_one_index_refusing_its_put_never_stops_the_others():
+    cluster = _Cluster({LNK: _made_before(LNK), TASKS: _made_before(TASKS)}, refuse=[LNK])
+    result = _install(cluster)
+    caught = result["case_indices"]
+    assert {f["index"] for f in caught["failed"]} == {LNK}
+    assert all(LIMIT in f["error"] for f in caught["failed"])
+    assert cluster.at(TASKS, "process.command_line") == _governing(TASKS)["process.command_line"]
+
+
+def test_the_catch_up_is_one_audited_step():
+    cluster = _Cluster(
+        {LNK: _made_before(LNK), TASKS: _made_before(TASKS, process__command_line=KW256)}
+    )
+    with patch("opensearch_mcp.ops.write") as write:
+        _install(cluster, audit=object())
+    steps = [c for c in write.call_args_list if c.args[1:2] == ("patch_case_indices",)]
+    assert len(steps) == 1
+    params = steps[0].kwargs["params"]
+    assert set(params["patched"]) == {TASKS, LNK}
+    assert params["updated"] == {TASKS: ["process.command_line.keyword ignore_above 256→2048"]}
+
+
+def test_an_evtx_index_is_sent_nothing_by_the_catch_up():
+    """The guard: evtx indices stay with patch_evtx_indices (run by
+    ensure_winlog_pipeline, its rows unchanged); install_all_templates sends
+    an evtx index nothing, whatever it lacks, while it does patch the
+    other index beside it (so the guard can't pass with no catch-up at all)."""
+    cluster = _Cluster({EVTX: {"event.code": {"type": "integer"}}, LNK: _made_before(LNK)})
+    _install(cluster)
+    assert cluster.puts(EVTX) == []
+    assert cluster.puts(LNK) != []
