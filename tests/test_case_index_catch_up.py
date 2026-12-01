@@ -334,20 +334,20 @@ def test_an_ez_date_written_after_the_upgrade_into_a_detected_date_is_kept_not_i
 FORMAT_REJECTED = (
     "format differs: records with a value in the new format are rejected by this index"
 )
-EZ = "strict_date_optional_time||yyyy-MM-dd HH:mm:ss||epoch_millis"
+EZ_FORMAT = "strict_date_optional_time||yyyy-MM-dd HH:mm:ss||epoch_millis"
 
 
 @pytest.mark.parametrize(
     ("have", "want", "note"),
     [
-        ({"type": "date", "ignore_malformed": True}, {"type": "date", "format": EZ},
+        ({"type": "date", "ignore_malformed": True}, {"type": "date", "format": EZ_FORMAT},
          FORMAT_DIFFERS),
-        ({"type": "date"}, {"type": "date", "format": EZ}, FORMAT_REJECTED),
-        ({"type": "date", "format": "epoch_millis"}, {"type": "date", "format": EZ},
+        ({"type": "date"}, {"type": "date", "format": EZ_FORMAT}, FORMAT_REJECTED),
+        ({"type": "date", "format": "epoch_millis"}, {"type": "date", "format": EZ_FORMAT},
          FORMAT_REJECTED),
-        ({"type": "date", "format": EZ}, {"type": "date", "format": EZ}, ""),
-        ({"type": "keyword"}, {"type": "date", "format": EZ}, ""),
-        (None, {"type": "date", "format": EZ}, ""),
+        ({"type": "date", "format": EZ_FORMAT}, {"type": "date", "format": EZ_FORMAT}, ""),
+        ({"type": "keyword"}, {"type": "date", "format": EZ_FORMAT}, ""),
+        (None, {"type": "date", "format": EZ_FORMAT}, ""),
     ],
     ids=["kept-unindexed", "rejected", "rejected-other-format", "same-format", "not-a-date",
          "a-parent-as-a-leaf"],
@@ -452,3 +452,97 @@ def test_an_evtx_index_is_sent_nothing_by_the_catch_up():
     _install(cluster)
     assert cluster.puts(EVTX) == []
     assert cluster.puts(LNK) != []
+
+
+# --- a dotted date is found nested, as get_mapping returns it ------------------
+
+
+def _flat_client(index: str, flat: dict):
+    """A client whose get_mapping returns `flat` ({dotted field: mapping})
+    under one flat key each: the control for the nested form."""
+    c = MagicMock()
+    c.indices.get_mapping.side_effect = lambda index_=None, **k: {
+        index: {"mappings": {"properties": copy.deepcopy(flat)}}
+    }
+    return c
+
+
+def _client(form: str, index: str, flat: dict):
+    return _Cluster({index: flat}).client() if form == "nested" else _flat_client(index, flat)
+
+
+RANGE = "file.created:[2023-01-01 TO *]"
+
+
+@pytest.mark.parametrize("form", ["nested", "flat"])
+def test_a_dotted_ez_date_mapped_without_the_format_is_named_by_the_note_and_the_hint(form):
+    """file.created a date by dynamic mapping (no format, no ignore_malformed)
+    in an index the install hasn't reached. get_mapping returns it nested
+    (file -> properties -> created); the flat form is the control. Both give
+    the ingest note's fields and the query hint, with the rejected wording."""
+    from opensearch_mcp import server
+
+    flat = _made_before(LNK, file__created={"type": "date"})
+    client = _client(form, LNK, flat)
+    rejecting: list = []
+    assert mappings.stale_date_fields(client, LNK, rejecting=rejecting) == ["file.created"]
+    assert rejecting == [True]
+    by_index: set = set()
+    stale = mappings.stale_date_indices(client, "case-c1-*", {"file.created"}, by_index)
+    assert (stale, by_index) == ({LNK: ["file.created"]}, {LNK})
+    hint = server._stale_dates_hint(client, "case-c1-*", RANGE)
+    assert hint.startswith(f"{LNK} was made before 0.6.5; its EZ date fields' {FORMAT_REJECTED}:")
+
+
+@pytest.mark.parametrize("form", ["nested", "flat"])
+def test_a_dotted_date_with_ignore_malformed_is_never_called_rejecting(form):
+    flat = {"file.created": {"type": "date", "ignore_malformed": True}}
+    got = _nested(flat) if form == "nested" else flat
+    assert mappings._rejecting(got, ["file.created"]) is False
+    assert mappings._rejecting({**got, "x": {"type": "date"}}, ["file.created", "x"]) is True
+
+
+def test_after_the_install_logs_the_format_the_hint_names_the_same_field(caplog):
+    """The install's log says file.created's format differs (values kept, not
+    indexed); a query on that field then gets the hint for the same index and
+    field, from the nested mapping the install left, as from its flat form."""
+    from opensearch_mcp import server
+
+    cluster = _Cluster({LNK: _made_before(LNK, file__created={"type": "date"})})
+    with caplog.at_level(logging.INFO, logger=LOGGER):
+        _install(cluster)
+    said = [m for m in caplog.messages if m.startswith(f"mismatch {LNK} file.created")]
+    assert len(said) == 1 and FORMAT_DIFFERS in said[0]
+    after = _leaves(cluster.state[LNK]["mappings"]["properties"])
+    want = f"{LNK} was made before 0.6.5; its EZ date fields aren't read as dates"
+    for client in (cluster.client(), _flat_client(LNK, after)):
+        rejecting: list = []
+        assert mappings.stale_date_fields(client, LNK, rejecting=rejecting) == ["file.created"]
+        assert rejecting == []
+        assert server._stale_dates_hint(client, "case-c1-*", RANGE).startswith(want)
+
+
+# --- a failed catch-up makes the install partial -------------------------------
+
+
+def _ensure(cluster) -> dict:
+    """ensure_winlog_pipeline on `cluster`, its evtx checks passing."""
+    from test_winlog_pipeline import _simulate_result_for_doc
+
+    c = cluster.client()
+    c.indices.simulate_index_template.return_value = {
+        "template": {"priority": 0, "settings": {"index": {}}}
+    }
+    c.ingest.simulate.side_effect = lambda body: {
+        "docs": [_simulate_result_for_doc(d["_source"]) for d in body["docs"]]
+    }
+    return mappings.ensure_winlog_pipeline(c)
+
+
+@pytest.mark.parametrize("refuse", [[LNK], []], ids=["LNK refuses its put", "control"])
+def test_a_refused_catch_up_put_makes_the_install_partial_and_names_the_index(refuse):
+    cluster = _Cluster({LNK: _made_before(LNK), TASKS: _made_before(TASKS)}, refuse=refuse)
+    result = _ensure(cluster)
+    assert result["case_indices_failed"] == refuse
+    assert result["status"] == ("partial" if refuse else "ok")
+    assert cluster.puts(TASKS) != []

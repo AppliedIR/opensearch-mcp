@@ -194,10 +194,17 @@ def _stale(got: dict) -> list[str]:
     want = {
         f: p["format"] for f, p in props.items() if p.get("type") == "date" and p.get("format")
     }
+    at = {f: _prop(got, f) for f in want}
     return sorted(
-        f for f, fmt in want.items()
-        if (got.get(f) or {}).get("type") == "date" and got[f].get("format") != fmt
-    )  # fmt: skip
+        f for f, fmt in want.items() if at[f].get("type") == "date" and at[f].get("format") != fmt
+    )
+
+
+def _prop(got: dict, field: str) -> dict:
+    """The dotted `field`'s mapping in properties `got`: through its parents'
+    properties, as get_mapping returns it, or under one flat key; {} if none."""
+    m = got.get(field) or _field_at({"properties": got}, field)
+    return m if isinstance(m, dict) else {}
 
 
 # What a date mapped without ignore_malformed, and with another format than
@@ -207,7 +214,7 @@ REJECTED = "format differs: records with a value in the new format are rejected 
 
 def _rejecting(got: dict, fields) -> bool:
     """Whether any of `fields` is mapped without ignore_malformed (see REJECTED)."""
-    return any(got[f].get("ignore_malformed") is not True for f in fields)
+    return any(_prop(got, f).get("ignore_malformed") is not True for f in fields)
 
 
 def stale_date_fields(
@@ -1222,7 +1229,14 @@ def ensure_winlog_pipeline(client, audit=None, stamp_indices: str = "") -> dict[
         # 13-of-14 broken templates behind a green light.
         success_status = "ok"
         patched = other_templates_result.get("patched_indices") or {}
-        if other_templates_result.get("failed") or patched.get("failed") or evtx_indices["failed"]:
+        caught_up = other_templates_result.get("case_indices") or {}
+        case_failed = sorted({str(f.get("index")) for f in caught_up.get("failed") or []})
+        if (
+            other_templates_result.get("failed")
+            or patched.get("failed")
+            or evtx_indices["failed"]
+            or case_failed
+        ):
             success_status = "partial"
         return {
             "status": success_status,
@@ -1232,6 +1246,7 @@ def ensure_winlog_pipeline(client, audit=None, stamp_indices: str = "") -> dict[
             "evtx_patched": evtx_indices["patched"],
             "evtx_unchanged": evtx_indices["unchanged"],
             "evtx_failed": evtx_indices["failed"],
+            "case_indices_failed": case_failed,
             "other_templates": other_templates_result,
         }
 
