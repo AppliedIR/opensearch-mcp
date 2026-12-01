@@ -392,6 +392,44 @@ def test_one_index_refusing_its_put_never_stops_the_others():
     assert cluster.at(TASKS, "process.command_line") == _governing(TASKS)["process.command_line"]
 
 
+def test_a_refused_update_is_never_logged_as_made(caplog):
+    """file.created a date by dynamic mapping, and the index refuses every
+    put: ignore_malformed was never set, so its mismatch line says what the
+    index does now (rejects such records), is written after the failed put,
+    and no line says "updated"."""
+    cluster = _Cluster({LNK: _made_before(LNK, file__created={"type": "date"})}, refuse=[LNK])
+    with caplog.at_level(logging.INFO, logger=LOGGER):
+        result = _install(cluster)
+    assert cluster.at(LNK, "file.created") == {"type": "date"}
+    caught = result["case_indices"]
+    assert LNK not in caught["updated"]
+    assert any("file.created" in f.get("fields", []) for f in caught["failed"])
+    said = caplog.messages
+    assert not [m for m in said if m.startswith(f"updated {LNK} ")]
+    failed = [n for n, m in enumerate(said) if m.startswith(f"patch_case_indices: {LNK}'s upd")]
+    line = [n for n, m in enumerate(said) if m.startswith(f"mismatch {LNK} file.created")]
+    assert len(failed) == 1 and len(line) == 1 and line[0] > failed[0]
+    assert FORMAT_REJECTED in said[line[0]] and FORMAT_DIFFERS not in said[line[0]]
+
+
+def test_an_index_with_only_a_mismatch_is_audited_never_unchanged():
+    """The second install finds nothing lacking and nothing to update in the
+    index, only file.path text where the template declares keyword."""
+    cluster = _Cluster({LNK: _made_before(LNK, file__path=KW256)})
+    _install(cluster)
+    sent = len(cluster.calls)
+    with patch("opensearch_mcp.ops.write") as write:
+        result = _install(cluster, audit=object())
+    assert len(cluster.calls) == sent
+    caught = result["case_indices"]
+    assert (caught["patched"], caught["updated"], caught["failed"]) == ({}, {}, [])
+    assert LNK not in caught["unchanged"]
+    assert list(caught["mismatched"][LNK]) == ["file.path"]
+    steps = [c for c in write.call_args_list if c.args[1:2] == ("patch_case_indices",)]
+    assert len(steps) == 1
+    assert steps[0].kwargs["params"]["mismatched"] == [f"{LNK} file.path"]
+
+
 def test_the_catch_up_is_one_audited_step():
     cluster = _Cluster(
         {LNK: _made_before(LNK), TASKS: _made_before(TASKS, process__command_line=KW256)}

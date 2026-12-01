@@ -674,10 +674,12 @@ def patch_case_indices(client, audit=None, templates: dict | None = None) -> dic
     """Bring every open case index a non-evtx template in `templates` ({name:
     body}, this install's) governs toward its declared fields: a template applies
     only when an index is made. One put maps the fields it lacks; a second makes
-    the _toward changes, each logged "updated". Every other difference is logged
-    "mismatch" (with any _format_note) and left: OpenSearch refuses a type
-    change, and the whole body with it. Each put and each index is apart, so one
-    refusal costs nothing else. Records already stored keep their mapping."""
+    the _toward changes, each logged "updated" once the put succeeds. Every other
+    difference is logged "mismatch" after that put, with the _format_note of the
+    mapping the index then has, and left: OpenSearch refuses a type change, and
+    the whole body with it. An index with only mismatches is never "unchanged".
+    Each put and each index is apart, so one refusal costs nothing else.
+    Records already stored keep their mapping."""
     results: dict[str, Any] = {
         "patched": {},
         "updated": {},
@@ -711,6 +713,7 @@ def patch_case_indices(client, audit=None, templates: dict | None = None) -> dic
         lacking = [f for f in fields if not _mapped(mapping, f)]
         updates: dict[str, dict] = {}
         changes: list[str] = []
+        mismatches: list[tuple[str, Any, dict, Any]] = []
         for field, want in fields.items():
             if field in lacking:
                 continue
@@ -726,15 +729,8 @@ def patch_case_indices(client, audit=None, templates: dict | None = None) -> dic
                     "index": have,
                     "template": want,
                 }
-                logger.warning(
-                    "mismatch %s %s: the index maps %s, the template declares %s; left as it is%s",
-                    index,
-                    field,
-                    json.dumps(have, sort_keys=True) if have else "a parent of it as a leaf",
-                    json.dumps(want, sort_keys=True),
-                    _format_note(upd, want),
-                )
-        if not lacking and not updates:
+                mismatches.append((field, have, want, upd))
+        if not lacking and not updates and not mismatches:
             results["unchanged"].append(index)
             continue
         if lacking:
@@ -746,6 +742,7 @@ def patch_case_indices(client, audit=None, templates: dict | None = None) -> dic
             except Exception as e:  # one index's refusal doesn't stop the others
                 logger.warning("patch_case_indices: %s's template fields failed: %s", index, e)
                 results["failed"].append({"index": index, "error": str(e), "fields": lacking})
+        applied = True
         if updates:
             try:
                 client.indices.put_mapping(
@@ -755,11 +752,24 @@ def patch_case_indices(client, audit=None, templates: dict | None = None) -> dic
                 for change in changes:
                     logger.info("updated %s %s", index, change)
             except Exception as e:
+                applied = False
                 logger.warning("patch_case_indices: %s's updates failed: %s", index, e)
                 results["failed"].append(
                     {"index": index, "error": str(e), "fields": list(updates)}
                 )
-    if audit is not None and (results["patched"] or results["updated"] or results["failed"]):
+        for field, have, want, upd in mismatches:
+            now = upd if applied else have  # the mapping the index has after the put
+            logger.warning(
+                "mismatch %s %s: the index maps %s, the template declares %s; left as it is%s",
+                index,
+                field,
+                json.dumps(now, sort_keys=True) if now else "a parent of it as a leaf",
+                json.dumps(want, sort_keys=True),
+                _format_note(now, want),
+            )
+    if audit is not None and (
+        results["patched"] or results["updated"] or results["mismatched"] or results["failed"]
+    ):
         from opensearch_mcp import ops
 
         ops.write(
@@ -774,6 +784,7 @@ def patch_case_indices(client, audit=None, templates: dict | None = None) -> dic
             },
             summary=f"{len(results['patched'])} case index(es) given their template's "
             f"fields, {len(results['updated'])} updated toward it"
+            + (f", {len(results['mismatched'])} mismatched" if results["mismatched"] else "")
             + (f", {len(results['failed'])} failed" if results["failed"] else ""),
             extra={"failed": results["failed"]} if results["failed"] else None,
         )
