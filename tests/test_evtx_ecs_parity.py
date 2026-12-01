@@ -171,6 +171,25 @@ ROWS = [
      "process.title", "ConsoleHost"),
     ("provider-name", _rec(600, WPS_CH, WPS, {"Data": ["Registry", "Started", _HOST]}),
      "powershell.provider.name", "Registry"),
+    # a code's text comes from the table Microsoft's event page gives
+    ("failure-status", _sec(4625, {"Status": "0xc000006d"}), "winlog.logon.failure.status",
+     "This is either due to a bad username or authentication information"),
+    ("failure-sub-status", _sec(4625, {"SubStatus": "0xc000006a"}),
+     "winlog.logon.failure.sub_status", "User logon with misspelled or bad password"),
+    ("service-type", _sec(4697, {"ServiceType": "0x10"}), "service.type", "Win32 Own Process"),
+    # holds on the code before this change: a code the table lacks gives no text
+    ("failure-status-unknown", _sec(4625, {"Status": "0x0"}), "winlog.logon.failure.status",
+     None),
+    ("service-type-unknown", _sec(4697, {"ServiceType": "0x0"}), "service.type", None),
+    # a flags value gives the names of its set bits, in the table's order
+    ("uac-list-created", _sec(4720, {"NewUacValue": "0x15"}),
+     "winlog.event_data.NewUACList",
+     ["USER_ACCOUNT_DISABLED", "USER_PASSWORD_NOT_REQUIRED", "USER_NORMAL_ACCOUNT"]),
+    ("uac-list-changed", _sec(4738, {"NewUacValue": "0x210"}),
+     "winlog.event_data.NewUACList", ["USER_NORMAL_ACCOUNT", "USER_DONT_EXPIRE_PASSWORD"]),
+    # holds on the code before this change: no bit set gives no list
+    ("uac-list-none", _sec(4720, {"NewUacValue": "0x0"}), "winlog.event_data.NewUACList",
+     None),
     # holds on the code before this change: the rows above are not vacuous
     ("process-name", _sec(4688, {"NewProcessName": "C:\\x.exe"}), "process.name", "x.exe"),
 ]  # fmt: skip
@@ -259,7 +278,8 @@ def test_every_cite_a_generic_row_names_has_its_source_and_page():
     assert sorted(named - full) == []
 
 
-CONSTANTS = ["levels", "opcodes", "keywords", "security_tasks", "modules"]
+CONSTANTS = ["levels", "opcodes", "keywords", "security_tasks", "modules",
+             "logon_failure_status", "service_types", "samr_user_account"]  # fmt: skip
 
 
 @pytest.mark.parametrize("name", CONSTANTS)
@@ -327,6 +347,26 @@ def test_a_constant_table_it_cannot_trust_raises(tmp_path, text):
     path.write_text(text)
     with pytest.raises(ValueError):
         normalize.load_constant_table(path, normalize._code)
+
+
+_ROW = "Security\tMicrosoft-Windows-Security-Auditing\t4697\tservice.type\tServiceType\t-\t{}\tX\n"
+_HEAD = "channel\tprovider\tevent_id\ttarget\tsources\tskip\ttransform\tcite\n"
+
+
+@pytest.mark.parametrize("transform", ["code:service_types", "flags:samr_user_account"])
+def test_a_row_names_a_constant_table(tmp_path, transform):
+    path = tmp_path / "evtx_fields.tsv"
+    path.write_text(_HEAD + _ROW.format(transform))
+    assert list(normalize.load_fields_table(path)) == [("Security", AUD, 4697)]
+
+
+# holds on the code before this change: a table that isn't there fails the load
+@pytest.mark.parametrize("transform", ["code:no_such_table", "flags:no_such_table", "code:"])
+def test_a_row_naming_no_constant_table_raises(tmp_path, transform):
+    path = tmp_path / "evtx_fields.tsv"
+    path.write_text(_HEAD + _ROW.format(transform))
+    with pytest.raises(ValueError):
+        normalize.load_fields_table(path)
 
 
 def test_a_constant_table_keeps_its_file_order(tmp_path):
