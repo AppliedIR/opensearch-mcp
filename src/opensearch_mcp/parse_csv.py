@@ -83,18 +83,25 @@ _ECS_ONLY_WITH = {
 }
 
 
+def _copies(row: dict, table: dict) -> dict:
+    """{ECS field: value} for `table` ({column: (field, converter)}); a blank
+    value, or one its converter can't read, gets no copy."""
+    out = {}
+    for column, (field, convert) in table.items():
+        try:
+            value = convert(row.get(column) or "")
+        except (ValueError, KeyError):
+            continue
+        if value != "":
+            out[field] = value
+    return out
+
+
 def _ecs_copies(row: dict, parse_method: str) -> None:
     """Add the ECS copies of `row`'s columns for the tool `parse_method` names."""
     need = _ECS_ONLY_WITH.get(parse_method)
-    if need and not row.get(need):
-        return
-    for column, (field, convert) in _ECS.get(parse_method, {}).items():
-        try:
-            value = convert(row.get(column) or "")
-        except ValueError:
-            continue
-        if value != "":
-            row[field] = value
+    if not need or row.get(need):
+        row.update(_copies(row, _ECS.get(parse_method, {})))
 
 
 def _ez_time(value: str) -> datetime | None:

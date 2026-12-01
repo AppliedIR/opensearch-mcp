@@ -11,6 +11,7 @@ from dateutil import tz as dateutil_tz
 from opensearchpy import OpenSearch
 
 from opensearch_mcp.bulk import flush_bulk
+from opensearch_mcp.parse_csv import _copies
 from opensearch_mcp.winsplit import _split
 
 # Map W3C field names to ECS equivalents for GeoIP enrichment
@@ -64,13 +65,7 @@ _FIREWALL_TYPE = {"DROP": ["denied"], "ALLOW": ["allowed"]}
 
 def _ecs_copies(row: dict, kind: str) -> dict:
     """The ECS copies of a W3C row's fields; the raw fields stay as they are."""
-    copies = {}
-    for raw, (field, convert) in _ECS.items():
-        if raw in row:
-            try:
-                copies[field] = convert(row[raw])
-            except (ValueError, KeyError):
-                pass
+    copies = _copies(row, _ECS)
     if row.get("cs-username"):
         domain, name = _split(row["cs-username"])
         copies["user.name"] = name
