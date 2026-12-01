@@ -427,10 +427,11 @@ def _names_a_transform(name):
     return True
 
 
-# a transform ships with the row that names it: no row names `list` yet
-def test_list_is_no_transform_while_no_row_names_it():
+# a transform ships with the row that names it: no row names these
+@pytest.mark.parametrize("name", ["list", "split_args", "realm_domain"])
+def test_a_transform_no_row_names_is_not_offered(name):
     named = {c[6] for c in _table_rows()[1:]}
-    assert ("list" in named, _names_a_transform("list")) == (False, False)
+    assert (name in named, _names_a_transform(name)) == (False, False)
 
 
 # the fields ECS defines as arrays that a const row may write: the event
