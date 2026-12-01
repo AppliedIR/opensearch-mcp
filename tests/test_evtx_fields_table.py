@@ -650,6 +650,9 @@ ECS_NEW = [
     "file.extension", "winlog.logon.id", "service.name", "event.module", "service.type",
     "winlog.logon.failure.status", "winlog.logon.failure.sub_status",
     "winlog.event_data.NewUACList",
+    "process.args", "process.args_count", "process.parent.args", "process.parent.args_count",
+    "registry.hive", "registry.key", "network.type", "network.protocol", "dns.resolved_ip",
+    "related.hosts",
 ]  # fmt: skip
 
 

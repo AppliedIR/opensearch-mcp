@@ -341,15 +341,50 @@ def _params(data) -> dict:
     }
 
 
+def _ip_version(value) -> str | None:
+    try:
+        return f"ipv{ipaddress.ip_address(str(value)).version}"
+    except ValueError:
+        return None
+
+
 def _derive(doc: dict) -> None:
-    """The fields ECS derives from others: a process's file name, a file's
-    name, directory and extension, and the related.* sets."""
+    """The fields ECS derives from others: a process's file name and
+    arguments, a file's name, directory and extension, a registry path's hive
+    and key, a connection's network layer, a DNS answer's IPs, and the
+    related.* sets."""
     for exe, name in (
         ("process.executable", "process.name"),
         ("process.parent.executable", "process.parent.name"),
     ):
         if doc.get(exe):
             doc[name] = ntpath.basename(str(doc[exe]))
+    for prefix in ("process", "process.parent"):
+        line = doc.get(f"{prefix}.command_line")
+        if isinstance(line, str) and line.strip():
+            args = _argv(line)
+            doc[f"{prefix}.args"], doc[f"{prefix}.args_count"] = args, len(args)
+    if isinstance(doc.get("registry.path"), str):
+        hive, _, key = doc["registry.path"].partition("\\")
+        value = doc.get("registry.value")
+        if isinstance(value, str) and value and key.endswith(f"\\{value}"):
+            key = key.removesuffix(f"\\{value}")
+        doc.update({k: v for k, v in (("registry.hive", hive), ("registry.key", key)) if v})
+    if doc.get("network.transport"):
+        for address in (doc.get("source.ip"), doc.get("destination.ip")):
+            if address and (version := _ip_version(address)):
+                doc["network.type"] = version
+                break
+    if doc.get("dns.question.name"):
+        doc["network.protocol"] = "dns"
+    answers = doc.get("dns.answers")
+    resolved = [
+        a["data"]
+        for a in (answers if isinstance(answers, list) else [])
+        if isinstance(a, dict) and _ip_version(a.get("data"))
+    ]
+    if resolved:
+        doc["dns.resolved_ip"] = list(dict.fromkeys(resolved))
     if doc.get("file.path"):
         directory, name = ntpath.split(str(doc["file.path"]))
         parts = {"file.name": name, "file.directory": directory}
@@ -363,8 +398,9 @@ def _derive(doc: dict) -> None:
             doc.get(k)
             for k in ("user.name", "user.target.name", "user.effective.name", "user.changes.name")
         ],
-        "related.ip": [doc.get("source.ip"), doc.get("destination.ip")],
+        "related.ip": [doc.get("source.ip"), doc.get("destination.ip"), *resolved],
         "related.hash": hashes,
+        "related.hosts": [doc.get("dns.question.name")],
     }
     for field, values in related.items():
         values = list(

@@ -283,7 +283,17 @@
         "related.hash": {"type": "keyword"},
         "file.name": {"type": "keyword"},
         "file.directory": {"type": "keyword"},
-        "file.extension": {"type": "keyword"}
+        "file.extension": {"type": "keyword"},
+        "process.args": {"type": "keyword"},
+        "process.args_count": {"type": "long"},
+        "process.parent.args": {"type": "keyword"},
+        "process.parent.args_count": {"type": "long"},
+        "registry.hive": {"type": "keyword"},
+        "registry.key": {"type": "keyword"},
+        "network.type": {"type": "keyword"},
+        "network.protocol": {"type": "keyword"},
+        "dns.resolved_ip": {"type": "ip"},
+        "related.hosts": {"type": "keyword"}
       }
     }
   },
