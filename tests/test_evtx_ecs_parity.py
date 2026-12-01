@@ -49,7 +49,8 @@ CONSTANT = {"event.module"}
 RAW = {"winlog.event_data", "winlog.user_data"}
 # the ECS type each of these fields has
 TYPES = {"source.ip": "ip", "destination.ip": "ip", "destination.port": "long",
-         "source.port": "long",
+         "source.port": "long", "process.args_count": "long",
+         "process.parent.args_count": "long", "related.ip": "ip", "dns.resolved_ip": "ip",
          "process.pid": "long", "powershell.sequence": "long", "script_block_text": "text",
          "powershell.file.script_block_text": "text"}  # fmt: skip
 
@@ -190,6 +191,17 @@ ROWS = [
     # holds on the code before this change: no bit set gives no list
     ("uac-list-none", _sec(4720, {"NewUacValue": "0x0"}), "winlog.event_data.NewUACList",
      None),
+    # a command line gives its arguments, split as Windows splits them, and their count
+    ("args-4688", _sec(4688, {"CommandLine": "cmd.exe /c \"dir C:\\\""}), "process.args",
+     ["cmd.exe", "/c", "dir C:\\"]),
+    ("args-count-4688", _sec(4688, {"CommandLine": "cmd.exe /c whoami"}),
+     "process.args_count", 3),
+    ("args-count-sysmon", _sysmon(1, {"CommandLine": "svchost.exe -k netsvcs"}),
+     "process.args_count", 3),
+    # holds on the code before this change: no command line gives no arguments
+    ("args-none", _sec(4688, {"NewProcessName": "C:\\x.exe"}), "process.args", None),
+    ("args-count-none", _sec(4688, {"NewProcessName": "C:\\x.exe"}), "process.args_count",
+     None),
     # holds on the code before this change: the rows above are not vacuous
     ("process-name", _sec(4688, {"NewProcessName": "C:\\x.exe"}), "process.name", "x.exe"),
 ]  # fmt: skip
@@ -259,6 +271,92 @@ def test_every_field_written_is_declared_with_its_type(rec):
 @pytest.mark.parametrize("field", [r[2] for r in ROWS], ids=IDS)
 def test_the_field_is_declared_with_its_type(field):
     assert TPROPS.get(field, {}).get("type") == TYPES.get(field, "keyword")
+
+
+_ANSWERS = [{"type": "CNAME", "data": "a.example.test"}, {"type": "A", "data": "192.0.2.4"},
+            {"type": "AAAA", "data": "2001:db8::4"}]  # fmt: skip
+_DNS = {"dns.question.name": "dc01.example.test", "dns.answers": _ANSWERS}
+
+# The fields ECS derives from other ECS fields, each from the ECS page that
+# defines it. (id, the document before the derivation, field, value)
+DERIVE_ROWS = [
+    ("parent-args", {"process.parent.command_line": "C:\\p.exe -x \"a b\""},
+     "process.parent.args", ["C:\\p.exe", "-x", "a b"]),
+    ("parent-args-count", {"process.parent.command_line": "C:\\p.exe -x \"a b\""},
+     "process.parent.args_count", 3),
+    # a registry path is the hive, then the key, then the value it names, if any
+    ("registry-hive", {"registry.path": "HKLM\\Software\\Example"}, "registry.hive", "HKLM"),
+    ("registry-key", {"registry.path": "HKLM\\Software\\Example"}, "registry.key",
+     "Software\\Example"),
+    ("registry-key-of-a-value", {"registry.path": "HKU\\S-1-5-18\\Run\\v", "registry.value": "v"},
+     "registry.key", "S-1-5-18\\Run"),
+    # holds on the code before this change: a path that is only a hive names no key
+    ("registry-key-hive-only", {"registry.path": "HKLM"}, "registry.key", None),
+    # a connection's network layer is its addresses' IP version
+    ("network-type-ipv4", {"network.transport": "tcp", "source.ip": "192.0.2.15",
+                           "destination.ip": "198.51.100.10"}, "network.type", "ipv4"),
+    ("network-type-ipv6", {"network.transport": "udp", "source.ip": "2001:db8::15"},
+     "network.type", "ipv6"),
+    # holds on the code before this change: an address alone is no connection
+    ("network-type-no-connection", {"source.ip": "192.0.2.15"}, "network.type", None),
+    # a DNS question is the DNS application protocol
+    ("network-protocol-dns", {"dns.question.name": "dc01.example.test"}, "network.protocol",
+     "dns"),
+    # the answers' IPs, in their order
+    ("resolved-ip", dict(_DNS), "dns.resolved_ip", ["192.0.2.4", "2001:db8::4"]),
+    ("related-ip-resolved", {**_DNS, "source.ip": "192.0.2.15"}, "related.ip",
+     ["192.0.2.15", "192.0.2.4", "2001:db8::4"]),
+    ("related-hosts", dict(_DNS), "related.hosts", ["dc01.example.test"]),
+    # holds on the code before this change: no answer that is an IP gives none
+    ("resolved-ip-none", {"dns.answers": _ANSWERS[:1]}, "dns.resolved_ip", None),
+    ("related-ip-kept", {"source.ip": "192.0.2.15", "destination.ip": "198.51.100.10"},
+     "related.ip", ["192.0.2.15", "198.51.100.10"]),
+]  # fmt: skip
+DERIVE_IDS = [r[0] for r in DERIVE_ROWS]
+
+
+@pytest.mark.parametrize("doc, field, want", [r[1:] for r in DERIVE_ROWS], ids=DERIVE_IDS)
+def test_the_derived_field(doc, field, want):
+    doc = dict(doc)
+    normalize._derive(doc)
+    assert doc.get(field) == want
+
+
+@pytest.mark.parametrize("doc", [r[1] for r in DERIVE_ROWS], ids=DERIVE_IDS)
+def test_a_derivation_writes_only_derived_fields(doc):
+    before = dict(doc)
+    normalize._derive(doc)
+    assert sorted(f for f in doc if f not in before and f not in DERIVED) == []
+
+
+@pytest.mark.parametrize("field", sorted({r[2] for r in DERIVE_ROWS}))
+def test_the_derived_field_is_declared_with_its_type(field):
+    assert TPROPS.get(field, {}).get("type") == TYPES.get(field, "keyword")
+
+
+def _computed_event_data_names() -> set[str]:
+    """The winlog.event_data names a table row writes that are none of its own
+    sources: a value computed from the raw data, not the raw data."""
+    return {
+        target.removeprefix("winlog.event_data.")
+        for rows in normalize._FIELDS.values()
+        for target, sources, *_ in rows
+        if target.startswith("winlog.event_data.")
+        and target.removeprefix("winlog.event_data.") not in sources
+    }
+
+
+def test_a_computed_event_data_name_is_no_raw_data_name():
+    raw = {s for rows in normalize._FIELDS.values() for _, sources, *_ in rows for s in sources}
+    assert sorted(_computed_event_data_names() & raw) == []
+
+
+def test_a_computed_event_data_field_is_kept_out_of_the_raw_catch_all():
+    # the catch-all is for raw values (D1): a computed field has its own
+    # mapping, without the event-data rule's copy_to
+    names = _computed_event_data_names()
+    props = {n: TPROPS.get(f"winlog.event_data.{n}") for n in sorted(names)}
+    assert ("NewUACList" in names, props) == (True, dict.fromkeys(names, {"type": "keyword"}))
 
 
 def test_every_cite_the_fields_table_names_is_in_the_cites_file():
