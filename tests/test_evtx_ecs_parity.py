@@ -100,6 +100,8 @@ def _sysmon(eid, data):
     return _rec(eid, SYSMON_CH, SYSMON, data)
 
 
+# 4000 hex digits: a decimal string of it is past Python's 4300-digit limit
+_LONG_DWORD = "DWORD (0x" + "f" * 4000 + ")"
 _PGUID = "{4CD97B22-0E9A-63B3-1D00-000000001300}"
 _NET = {"SourceIp": "192.0.2.15", "DestinationIp": "198.51.100.10", "DestinationPort": "8080"}
 _SB = {"ScriptBlockId": "0f3c2a1e-6b7d-4e8f-9a0b-1c2d3e4f5a6b", "ScriptBlockText": "Get-Date",
@@ -249,6 +251,18 @@ ROWS = [
      "registry.data.type", "REG_DWORD"),
     ("registry-strings-dword", _sysmon(13, {"Details": "DWORD (0x00000001)"}),
      "registry.data.strings", ["1"]),
+    ("registry-strings-dword-ffff", _sysmon(13, {"Details": "DWORD (0x0000ffff)"}),
+     "registry.data.strings", ["65535"]),
+    # DWORD data it can't read (more than 16 hex digits, or no number) keeps its raw
+    # text, and never stops the record
+    ("registry-strings-dword-long", _sysmon(13, {"Details": _LONG_DWORD}),
+     "registry.data.strings", [_LONG_DWORD]),
+    ("registry-type-dword-long", _sysmon(13, {"Details": _LONG_DWORD}),
+     "registry.data.type", "REG_DWORD"),
+    ("registry-strings-dword-17", _sysmon(13, {"Details": "DWORD (0x00000000000000001)"}),
+     "registry.data.strings", ["DWORD (0x00000000000000001)"]),
+    ("registry-strings-dword-no-number", _sysmon(13, {"Details": "DWORD (0xZZ)"}),
+     "registry.data.strings", ["DWORD (0xZZ)"]),
     ("registry-type-qword", _sysmon(13, {"Details": "QWORD (0x00000001-0x00000002)"}),
      "registry.data.type", "REG_QWORD"),
     # stays RED until a measured Windows record shows how the two halves are written
