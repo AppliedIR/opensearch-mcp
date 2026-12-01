@@ -307,6 +307,13 @@ DERIVE_ROWS = [
     ("related-ip-resolved", {**_DNS, "source.ip": "192.0.2.15"}, "related.ip",
      ["192.0.2.15", "192.0.2.4", "2001:db8::4"]),
     ("related-hosts", dict(_DNS), "related.hosts", ["dc01.example.test"]),
+    # the connection's domains too: source, destination, then the DNS question
+    ("related-hosts-domains", {"source.domain": "ws01.example.test",
+                               "destination.domain": "dc02.example.test"}, "related.hosts",
+     ["ws01.example.test", "dc02.example.test"]),
+    ("related-hosts-all", {**_DNS, "source.domain": "ws01.example.test",
+                           "destination.domain": "dc02.example.test"}, "related.hosts",
+     ["ws01.example.test", "dc02.example.test", "dc01.example.test"]),
     # holds on the code before this change: no answer that is an IP gives none
     ("resolved-ip-none", {"dns.answers": _ANSWERS[:1]}, "dns.resolved_ip", None),
     ("related-ip-kept", {"source.ip": "192.0.2.15", "destination.ip": "198.51.100.10"},
@@ -353,10 +360,11 @@ def test_a_computed_event_data_name_is_no_raw_data_name():
 
 def test_a_computed_event_data_field_is_kept_out_of_the_raw_catch_all():
     # the catch-all is for raw values (D1): a computed field has its own
-    # mapping, without the event-data rule's copy_to
+    # mapping, the event-data rule's limit without its copy_to
     names = _computed_event_data_names()
     props = {n: TPROPS.get(f"winlog.event_data.{n}") for n in sorted(names)}
-    assert ("NewUACList" in names, props) == (True, dict.fromkeys(names, {"type": "keyword"}))
+    want = {"type": "keyword", "ignore_above": 8191}
+    assert ("NewUACList" in names, props) == (True, dict.fromkeys(names, want))
 
 
 def test_every_cite_the_fields_table_names_is_in_the_cites_file():

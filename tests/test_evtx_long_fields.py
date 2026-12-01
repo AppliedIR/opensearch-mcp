@@ -252,8 +252,8 @@ def test_installing_raises_an_existing_indexs_limits_from_its_full_mapping():
     assert cluster.limits(IDX) == {
         "Payload": 8191, "Details": 8191, "ContextInfo": 8191, "ScriptBlockText": 32766,
         "Data.#text": 8191, "Data_raw.keyword": 10000, "rule": 8191, "_pipeline_error": 512,
-        # the template's computed UAC list, put with its fields: names, not raw data
-        "NewUACList": None,
+        # the template's computed UAC list, put with its fields at the rule's limit
+        "NewUACList": 8191,
     }  # fmt: skip
     assert result["status"] == "ok" and result["evtx_failed"] == []
     assert result["evtx_patched"] == {IDX: [
