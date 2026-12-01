@@ -331,6 +331,34 @@ def test_an_ez_date_written_after_the_upgrade_into_a_detected_date_is_kept_not_i
     assert len(said) == 1 and FORMAT_DIFFERS in said[0]
 
 
+FORMAT_REJECTED = (
+    "format differs: records with a value in the new format are rejected by this index"
+)
+EZ = "strict_date_optional_time||yyyy-MM-dd HH:mm:ss||epoch_millis"
+
+
+@pytest.mark.parametrize(
+    ("have", "want", "note"),
+    [
+        ({"type": "date", "ignore_malformed": True}, {"type": "date", "format": EZ},
+         FORMAT_DIFFERS),
+        ({"type": "date"}, {"type": "date", "format": EZ}, FORMAT_REJECTED),
+        ({"type": "date", "format": "epoch_millis"}, {"type": "date", "format": EZ},
+         FORMAT_REJECTED),
+        ({"type": "date", "format": EZ}, {"type": "date", "format": EZ}, ""),
+        ({"type": "keyword"}, {"type": "date", "format": EZ}, ""),
+        (None, {"type": "date", "format": EZ}, ""),
+    ],
+    ids=["kept-unindexed", "rejected", "rejected-other-format", "same-format", "not-a-date",
+         "a-parent-as-a-leaf"],
+)  # fmt: skip
+def test_the_mismatch_note_says_what_a_value_in_the_templates_format_does(have, want, note):
+    """No current template reaches the rejected line from a dynamic mapping
+    (every formatted template date declares ignore_malformed, which the
+    install adds), so a pair of mappings stands in for an index that does."""
+    assert mappings._format_note(have, want) == (f"; {note}" if note else "")
+
+
 # --- twice, one index's refusal, the audit, evtx -------------------------------
 
 
