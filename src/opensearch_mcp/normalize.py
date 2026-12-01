@@ -86,12 +86,15 @@ def _registry_type(value) -> str | None:
 
 def _registry_dword(value) -> list[str] | None:
     """A DWORD's data as its decimal string, as ECS writes a number in
-    registry.data.strings, else None (a QWORD's two halves are not read)."""
+    registry.data.strings; DWORD data it can't read (more than 16 hex digits,
+    or no number) as its raw text; else None (a QWORD's two halves are not
+    read). The digit limit keeps the decimal string short."""
     text = str(value)
     if not (text.startswith("DWORD (") and text.endswith(")")):
         return None
-    number = _num(text[len("DWORD (") : -1])
-    return [str(number)] if number is not None else None
+    data = text[len("DWORD (") : -1].strip()
+    number = _num(data) if len(data) <= len("0x") + 16 else None
+    return [str(number) if number is not None else text]
 
 
 def _sacl_aces(descriptor: str) -> list[str]:
