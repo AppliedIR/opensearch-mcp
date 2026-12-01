@@ -1572,18 +1572,26 @@ _IP_WILDCARD_HINT = (
 def _stale_dates_hint(client, scope: str, query: str, time_field: str = "") -> str:
     """A hint for each index of `scope` that maps an EZ date field the query
     (or `time_field`) names without the template's format: a date range on it
-    matches none of that index's records. "" for any other query."""
-    from opensearch_mcp.mappings import csv_date_fields, stale_date_indices
+    matches none of that index's records, or, mapped without ignore_malformed,
+    the index rejected each record with a value in the EZ tools' format. ""
+    for any other query."""
+    from opensearch_mcp.mappings import REJECTED, csv_date_fields, stale_date_indices
 
     named = {f for f in csv_date_fields() if f == time_field
              or re.search(rf"(?<![\w.]){re.escape(f)}\s*:", query or "")}  # fmt: skip
     if not named:
         return ""
+    rejecting: set = set()
+    stale = stale_date_indices(client, scope, named, rejecting)
     return " ".join(
-        f"{index} was made before 0.6.5; its EZ date fields aren't read as dates, so date "
-        "ranges on them miss its records: delete the index and re-ingest, then re-run "
-        "idx_enrich_triage/intel"
-        for index in stale_date_indices(client, scope, named)
+        (
+            f"{index} was made before 0.6.5; its EZ date fields' {REJECTED}:"
+            if index in rejecting
+            else f"{index} was made before 0.6.5; its EZ date fields aren't read as dates, so "
+            "date ranges on them miss its records:"
+        )
+        + " delete the index and re-ingest, then re-run idx_enrich_triage/intel"
+        for index in stale
     )
 
 

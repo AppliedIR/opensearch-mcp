@@ -104,7 +104,10 @@ def two_indices(monkeypatch):
     """A 0.6.4-made mft index (its EZ dates mapped without the format) and a
     fresh one, both empty of matches; the client records what was asked."""
     c = MagicMock()
-    old = {"Created0x10": {"type": "date"}, "Created0x30": {"type": "text"}}
+    old = {
+        "Created0x10": {"type": "date", "ignore_malformed": True},
+        "Created0x30": {"type": "text"},
+    }
     new = {"Created0x10": {"type": "date", "format": FORMAT}}
     maps = {OLD: old, NEW: new}
     c.indices.get_mapping.side_effect = lambda index=None, **k: {
@@ -112,6 +115,7 @@ def two_indices(monkeypatch):
         if index in (i, "case-*")}  # fmt: skip
     c.search.return_value = {"hits": {"total": {"value": 0}, "hits": []},
                              "aggregations": {"timeline": {"buckets": []}}}  # fmt: skip
+    c.maps = maps
     monkeypatch.setattr(srv, "_get_os", lambda: c)
     monkeypatch.setattr(srv.audit, "log", lambda **kw: "aid-1")
     return c
@@ -130,6 +134,21 @@ QUERIES = {
 def test_a_range_on_an_ez_date_of_an_index_made_before_0_6_5_says_so(two_indices, tool):
     r = QUERIES[tool]("case-*")
     assert r["hint"].startswith(STALE), r
+    assert NEW not in r["hint"]
+
+
+REJECTED = (
+    f"{OLD} was made before 0.6.5; its EZ date fields' format differs: records with a value in "
+    "the new format are rejected by this index: delete the index and re-ingest, then re-run "
+    "idx_enrich_triage/intel"
+)
+
+
+@pytest.mark.parametrize("tool", sorted(QUERIES))
+def test_an_old_index_without_ignore_malformed_says_its_records_are_rejected(two_indices, tool):
+    del two_indices.maps[OLD]["Created0x10"]["ignore_malformed"]
+    r = QUERIES[tool]("case-*")
+    assert r["hint"].startswith(REJECTED), r
     assert NEW not in r["hint"]
 
 

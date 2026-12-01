@@ -1035,10 +1035,11 @@ def _ingest_hosts(
                 # once per index the run targets, whether or not it stored a record
                 if index_name not in stale_checked:
                     stale_checked.add(index_name)
-                    from opensearch_mcp.mappings import stale_date_fields
+                    from opensearch_mcp.mappings import REJECTED, stale_date_fields
 
                     why: list = []
-                    stale = stale_date_fields(client, index_name, why)
+                    rejecting: list = []
+                    stale = stale_date_fields(client, index_name, why, rejecting)
                     if stale is None:  # never read as "made from this template"
                         replaced.append(f"couldn't check {index_name}'s date mapping: {why[0]}")
                     elif stale:
@@ -1046,9 +1047,15 @@ def _ingest_hosts(
                         example = example if example in stale else stale[0]
                         replaced.append(
                             f"{index_name} was made before 0.6.5, so its EZ date fields "
-                            f"(e.g. {example}) aren't read as dates: date-range queries and "
-                            f"timelines on them miss its records. Fix: delete the index and "
-                            f"re-ingest, then re-run idx_enrich_triage/intel"
+                            f"(e.g. {example}) "
+                            + (
+                                f"have another format: {REJECTED}."
+                                if rejecting
+                                else "aren't read as dates: date-range queries and timelines "
+                                "on them miss its records."
+                            )
+                            + " Fix: delete the index and re-ingest, then re-run "
+                            "idx_enrich_triage/intel"
                         )
                 ar.indexed = cnt
                 ar.not_read = unread

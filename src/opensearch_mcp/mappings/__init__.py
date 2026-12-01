@@ -200,31 +200,56 @@ def _stale(got: dict) -> list[str]:
     )  # fmt: skip
 
 
-def stale_date_fields(client, index: str, why: list | None = None) -> list[str] | None:
+# What a date mapped without ignore_malformed, and with another format than
+# the template's, does to a record whose value only the template's format reads
+REJECTED = "format differs: records with a value in the new format are rejected by this index"
+
+
+def _rejecting(got: dict, fields) -> bool:
+    """Whether any of `fields` (stale per _stale) is mapped without
+    ignore_malformed, so a value in the template's format rejects its record
+    instead of being kept unindexed."""
+    return any(got[f].get("ignore_malformed") is not True for f in fields)
+
+
+def stale_date_fields(
+    client, index: str, why: list | None = None, rejecting: list | None = None
+) -> list[str] | None:
     """The csv template's date fields (the EZ tools' date columns) that `index`
     maps as dates without the template's format: an index made before 0.6.5,
     whose EZ dates go unparsed until it is rebuilt from the template. None when
-    the mapping can't be read, and why in `why` when given."""
+    the mapping can't be read, and why in `why` when given. `rejecting`, when
+    given, gets True when one of them lacks ignore_malformed (see REJECTED)."""
     try:
         got = client.indices.get_mapping(index=index)[index]["mappings"].get("properties", {})
     except Exception as e:
         if why is not None:
             why.append(str(e) or type(e).__name__)
         return None
-    return _stale(got)
+    stale = _stale(got)
+    if rejecting is not None and _rejecting(got, stale):
+        rejecting.append(True)
+    return stale
 
 
-def stale_date_indices(client, scope: str, fields) -> dict[str, list[str]]:
+def stale_date_indices(
+    client, scope: str, fields, rejecting: set | None = None
+) -> dict[str, list[str]]:
     """The indices of `scope` (a name or pattern) that map any of `fields` as
     stale_date_fields says, each with those fields; {} when none, or when the
-    mappings can't be read (a query's hint never fails the query)."""
+    mappings can't be read (a query's hint never fails the query). `rejecting`,
+    when given, gets each of them that maps one of its fields without
+    ignore_malformed (see REJECTED)."""
     try:
         mappings = client.indices.get_mapping(index=scope)
         got = {i: m["mappings"].get("properties", {}) for i, m in mappings.items()}
     except Exception:
         return {}
     stale = {i: [f for f in _stale(props) if f in fields] for i, props in sorted(got.items())}
-    return {i: fs for i, fs in stale.items() if fs}
+    stale = {i: fs for i, fs in stale.items() if fs}
+    if rejecting is not None:
+        rejecting.update(i for i, fs in stale.items() if _rejecting(got[i], fs))
+    return stale
 
 
 def install_component_templates(client) -> dict[str, Any]:
@@ -650,9 +675,7 @@ _FORMAT_DIFFERS = (
     "; format differs: values in the new format are kept in the record but not indexed on"
     " this field"
 )
-_FORMAT_REJECTED = (
-    "; format differs: records with a value in the new format are rejected by this index"
-)
+_FORMAT_REJECTED = "; " + REJECTED
 
 
 def _format_note(upd: dict | None, want: dict) -> str:

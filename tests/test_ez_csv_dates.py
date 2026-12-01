@@ -45,10 +45,18 @@ def test_every_ez_date_field_carries_the_format_list():
     assert "format" not in props["threat_intel.enriched_at"]
 
 
-def mapping(fmt=None, field_type="date"):
+def mapping(fmt=None, field_type="date", im=True):
     """A client whose every index maps the 10 EZ date fields so: with `fmt`,
-    or none as a 0.6.4 index; or as `field_type`."""
-    props = {f: {"type": field_type, **({"format": fmt} if fmt else {})} for f in EZ_DATES}
+    or none as a 0.6.4 index; or as `field_type`. A date has ignore_malformed,
+    as the 0.6.4 template gave it, unless `im` is False."""
+    props = {
+        f: {
+            "type": field_type,
+            **({"format": fmt} if fmt else {}),
+            **({"ignore_malformed": True} if im and field_type == "date" else {}),
+        }
+        for f in EZ_DATES
+    }
     client = MagicMock()
     client.indices.get_mapping.side_effect = lambda index=None, **k: {
         index: {"mappings": {"properties": dict(props)}}
@@ -62,6 +70,19 @@ def test_an_index_made_before_0_6_5_has_every_ez_date_field_stale():
 
 def test_an_index_made_from_this_template_has_none():
     assert mp.stale_date_fields(mapping(FORMAT), "case-x-mft-0") == []
+
+
+def test_an_index_made_before_0_6_5_keeps_records_its_dates_dont_read():
+    rejecting: list = []
+    assert mp.stale_date_fields(mapping(), "case-x-mft-0", rejecting=rejecting) == EZ_DATES
+    assert rejecting == []
+
+
+def test_an_index_mapping_them_without_ignore_malformed_rejects_their_records():
+    rejecting: list = []
+    stale = mp.stale_date_fields(mapping(im=False), "case-x-mft-0", rejecting=rejecting)
+    assert stale == EZ_DATES
+    assert rejecting == [True]
 
 
 def test_a_mapping_that_cant_be_read_is_none():
@@ -132,6 +153,13 @@ def note(host, index, example):
             "idx_enrich_triage/intel")  # fmt: skip
 
 
+def rejected_note(host, index, example):
+    return (f"{host}: {index} was made before 0.6.5, so its EZ date fields (e.g. {example}) "
+            "have another format: format differs: records with a value in the new format are "
+            "rejected by this index. Fix: delete the index and re-ingest, then re-run "
+            "idx_enrich_triage/intel")  # fmt: skip
+
+
 def _said(status):
     return [w for w in status.get("warnings", []) if "was made before 0.6.5" in w]
 
@@ -145,6 +173,15 @@ def test_a_scan_into_indices_made_before_0_6_5_says_so_once_per_index(ez_scan, s
         (line,) = [w for w in said if f"-{artifact}-0 was made" in w]
         index = line.split(": ", 1)[1].split(" was made")[0]
         assert line == note("dev01", index, example)
+
+
+def test_a_scan_into_indices_without_ignore_malformed_says_their_records_are_rejected(ez_scan):
+    said = _said(ez_scan(mapping(im=False), 10))
+    assert len(said) == len(EXAMPLE)
+    for artifact, example in EXAMPLE.items():
+        (line,) = [w for w in said if f"-{artifact}-0 was made" in w]
+        index = line.split(": ", 1)[1].split(" was made")[0]
+        assert line == rejected_note("dev01", index, example)
 
 
 def test_two_hosts_into_one_index_are_said_once(ez_scan):
