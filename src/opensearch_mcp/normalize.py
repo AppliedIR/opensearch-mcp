@@ -158,7 +158,6 @@ _TRANSFORMS = {
     "name": lambda v: (_split(v)[1] or None) if isinstance(v, str) else v,
     "domain": lambda v: (_split(v)[0] or None) if isinstance(v, str) else None,
     "realm_name": lambda v: _realm(v)[0] or None,
-    "realm_domain": lambda v: _realm(v)[1] or None,
     "guid": _guid,
     "registry_type": _registry_type,
     "registry_dword": _registry_dword,
