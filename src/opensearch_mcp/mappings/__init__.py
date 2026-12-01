@@ -646,6 +646,24 @@ def _toward(field: str, have: dict, want: dict) -> tuple[dict, list[str]]:
     return upd, changes
 
 
+_FORMAT_DIFFERS = (
+    "; format differs: values in the new format are kept in the record but not indexed on"
+    " this field"
+)
+
+
+def _kept_unindexed(upd: dict | None, want: dict) -> bool:
+    """A date the index keeps with ignore_malformed but parses with another
+    format than the template's: a value only the template's format reads is
+    stored in the record, and its date isn't indexed (a range misses it)."""
+    return (
+        isinstance(upd, dict)
+        and upd.get("type") == want.get("type") == "date"
+        and upd.get("ignore_malformed") is True
+        and upd.get("format") != want.get("format")
+    )
+
+
 def patch_case_indices(client, audit=None, templates: dict | None = None) -> dict[str, Any]:
     """Bring every open case index a non-evtx template governs toward the
     template's declared fields.
@@ -659,7 +677,9 @@ def patch_case_indices(client, audit=None, templates: dict | None = None) -> dic
     the two changes OpenSearch accepts on a mapped field (see _toward), each
     logged "updated <index> <field> <param> old→new". Every other difference
     is logged "mismatch <index> <field>" and left as it is: OpenSearch refuses
-    a change of type, and refuses the whole body with it. The two puts are
+    a change of type, and refuses the whole body with it. A date whose format
+    differs is logged so too, saying that a value in the template's format is
+    kept in the record but not indexed on that field. The two puts are
     apart, and each index is apart, so one refusal costs nothing else. evtx
     indices are patch_evtx_indices'. Records already stored keep the mapping
     they were indexed with."""
@@ -712,11 +732,12 @@ def patch_case_indices(client, audit=None, templates: dict | None = None) -> dic
                     "template": want,
                 }
                 logger.warning(
-                    "mismatch %s %s: the index maps %s, the template declares %s; left as it is",
+                    "mismatch %s %s: the index maps %s, the template declares %s; left as it is%s",
                     index,
                     field,
                     json.dumps(have, sort_keys=True) if have else "a parent of it as a leaf",
                     json.dumps(want, sort_keys=True),
+                    _FORMAT_DIFFERS if _kept_unindexed(upd, want) else "",
                 )
         if not lacking and not updates:
             results["unchanged"].append(index)
