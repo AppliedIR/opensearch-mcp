@@ -400,7 +400,9 @@ def _derive(doc: dict) -> None:
         ],
         "related.ip": [doc.get("source.ip"), doc.get("destination.ip"), *resolved],
         "related.hash": hashes,
-        "related.hosts": [doc.get("dns.question.name")],
+        "related.hosts": [
+            doc.get(k) for k in ("source.domain", "destination.domain", "dns.question.name")
+        ],
     }
     for field, values in related.items():
         values = list(

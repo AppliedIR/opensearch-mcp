@@ -267,7 +267,7 @@
         "service.type": {"type": "keyword"},
         "winlog.logon.failure.status": {"type": "keyword"},
         "winlog.logon.failure.sub_status": {"type": "keyword"},
-        "winlog.event_data.NewUACList": {"type": "keyword"},
+        "winlog.event_data.NewUACList": {"type": "keyword", "ignore_above": 8191},
         "process.pid": {"type": "long"},
         "process.executable": {"type": "keyword"},
         "process.parent.pid": {"type": "long"},
