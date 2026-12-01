@@ -398,7 +398,8 @@ def test_table_covered():
             if key not in keyed:
                 expected.add((*key[:2], "*", field))
     # the rows every record without rows of its own takes: the generic test
-    expected |= {("*", "*", "*", f) for f, w in zip(O2_FIELDS, _WANT) if w is not ABSENT}
+    expected |= {("*", "*", "*", f) for want in (_WANT, _WANT2)
+                 for f, w in zip(O2_FIELDS, want) if w is not ABSENT}  # fmt: skip
     uncovered = [
         c for c in rows[1:]
         if len(c) > 3
@@ -849,7 +850,8 @@ _GENERIC = {"TargetUserName": "jdoe", "User": "EXAMPLE\\jdoe", "SubjectUserName"
 _SECOND = {"User": "EXAMPLE\\jdoe", "SubjectUserName": "alice", "Address": "192.0.2.11",
            "NewProcessName": "C:\\Tools\\a.exe",
            "ParentProcessName": "C:\\Tools\\p.exe"}  # fmt: skip
-_WANT = ["jdoe", "EXAMPLE", "alice", "192.0.2.10", "3", "C:\\Tools\\a.exe", "a.exe -x",
+# user.name and user.domain come from one source: TargetUserName "jdoe" has no domain
+_WANT = ["jdoe", ABSENT, "alice", "192.0.2.10", "3", "C:\\Tools\\a.exe", "a.exe -x",
          "C:\\Tools\\p.exe", "C:\\Data\\f.txt", "Get-Date"]  # fmt: skip
 _WANT2 = ["jdoe", "EXAMPLE", "alice", "192.0.2.11", ABSENT, "C:\\Tools\\a.exe", ABSENT,
           "C:\\Tools\\p.exe", ABSENT, ABSENT]  # fmt: skip
@@ -866,6 +868,36 @@ def test_a_record_with_no_rows_of_its_own_keeps_the_generic_fields(key, data, wa
     channel, provider, eid = key
     doc = normalize_event(_record(eid, data, channel=channel, provider=provider))
     assert [doc.get(f, ABSENT) for f in O2_FIELDS] == want
+
+
+# One account: a record's user.name and user.domain both come from the first
+# of TargetUserName and User the record has
+ONE_SOURCE = [
+    ("user-alone", {"User": "CONTOSO\\bob"}, ("bob", "CONTOSO")),
+    ("target-no-domain", {"TargetUserName": "bob", "User": "CONTOSO\\alice"}, ("bob", ABSENT)),
+    ("target-domain", {"TargetUserName": "FABRIKAM\\bob", "User": "CONTOSO\\alice"},
+     ("bob", "FABRIKAM")),
+]  # fmt: skip
+
+
+@pytest.mark.parametrize("data, want", [o[1:] for o in ONE_SOURCE], ids=[o[0] for o in ONE_SOURCE])
+def test_the_user_name_and_domain_come_from_one_source(data, want):
+    doc = normalize_event(_record(_SYS[2], data, channel=_SYS[0], provider=_SYS[1]))
+    assert (doc.get("user.name", ABSENT), doc.get("user.domain", ABSENT)) == want
+
+
+def test_every_domain_row_has_a_name_row_with_its_sources():
+    """A split's two halves come from one source: each domain row's key has
+    the matching name row, with the same sources and values to skip."""
+    name, domain = normalize._transform("name"), normalize._transform("domain")
+    pairs = [
+        (key, target, sources, skip,
+         [(s, k) for t, s, k, f in rows if f is name and t == target[: -len("domain")] + "name"])
+        for key, rows in normalize._FIELDS.items()
+        for target, sources, skip, function in rows if function is domain
+    ]  # fmt: skip
+    assert pairs
+    assert [p[:2] for p in pairs if p[4] != [(p[2], p[3])]] == []
 
 
 def test_an_empty_value_writes_no_field():
