@@ -21,7 +21,7 @@ from unittest.mock import MagicMock, patch
 
 import pytest
 from record_ids_cluster import make_case
-from test_evtx_fields_table import FIELDS, UD, UD_RULE, _nested, fields_put
+from test_evtx_fields_table import FIELDS, NARROW, NARROW_RULES, UD, UD_RULE, _nested, fields_put
 
 from opensearch_mcp import ingest_status, mappings, ops
 from opensearch_mcp import server as srv
@@ -88,11 +88,16 @@ def _mapping(sid=None, table=False):
     if sid:
         winlog = props.setdefault("winlog", {}).setdefault("properties", {})
         winlog["user"] = {"properties": {"identifier": sid}}
-    return {"mappings": {"properties": props, **({"dynamic_templates": [UD]} if table else {})}}
+    return {
+        "mappings": {
+            "properties": props,
+            **({"dynamic_templates": [*NARROW, UD]} if table else {}),
+        }
+    }
 
 
 MISSING, FIELDS_PUT = fields_put(_mapping())
-UD_PUT = {"dynamic_templates": [UD]}
+UD_PUT = {"dynamic_templates": [*NARROW, UD]}
 
 
 LIMIT = "illegal_argument_exception: Limit of total fields [61] exceeded"
@@ -121,13 +126,13 @@ def test_an_old_index_is_given_the_field_and_one_that_has_it_is_sent_nothing():
     result, sent = _patch({"case-a-evtx-0": _mapping(), "case-b-evtx-0": _mapping(
         {"type": "keyword"}, table=True)})  # fmt: skip
     assert sent == [("case-a-evtx-0", put) for put in (UD_PUT, SID_PUT, FIELDS_PUT)]
-    assert result["patched"] == {"case-a-evtx-0": [UD_RULE, FIELD, *MISSING]}
+    assert result["patched"] == {"case-a-evtx-0": [*NARROW_RULES, UD_RULE, FIELD, *MISSING]}
     assert result["unchanged"] == ["case-b-evtx-0"]
 
 
 def test_a_refused_put_is_named_with_its_error_and_its_field():
     result, _ = _patch({"case-a-evtx-0": _mapping()}, refuse={"case-a-evtx-0"})
-    assert result["patched"] == {"case-a-evtx-0": [UD_RULE, *MISSING]}
+    assert result["patched"] == {"case-a-evtx-0": [*NARROW_RULES, UD_RULE, *MISSING]}
     assert result["failed"] == [{"index": "case-a-evtx-0", "error": LIMIT, "field": FIELD}]
 
 
@@ -140,8 +145,8 @@ def test_a_refused_sid_put_never_costs_the_raise_which_goes_first_as_base_sent_i
     raise_put = {**UD_PUT, "properties": {"winlog": {"properties": {
         "event_data": {"properties": props}}}}}  # fmt: skip
     assert sent == [("case-a-evtx-0", put) for put in (raise_put, SID_PUT, FIELDS_PUT)]
-    assert result["patched"] == {"case-a-evtx-0": ["winlog.event_data.Payload", UD_RULE,
-                                                   *MISSING]}  # fmt: skip
+    assert result["patched"] == {"case-a-evtx-0": ["winlog.event_data.Payload", *NARROW_RULES,
+                                                   UD_RULE, *MISSING]}  # fmt: skip
     assert result["failed"] == [{"index": "case-a-evtx-0", "error": LIMIT, "field": FIELD}]
 
 

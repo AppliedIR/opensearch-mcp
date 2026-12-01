@@ -24,7 +24,7 @@ from pathlib import Path
 from unittest.mock import MagicMock, patch
 
 import pytest
-from test_evtx_fields_table import ECS_NEW, TARGETS, UD, UD_RULE, fields_put
+from test_evtx_fields_table import ECS_NEW, NARROW, NARROW_RULES, TARGETS, UD, UD_RULE, fields_put
 
 from opensearch_mcp import ingest_status, mappings
 from opensearch_mcp import server as srv
@@ -84,8 +84,10 @@ def _resolve(m, path):
 def test_an_event_data_string_is_indexed_up_to_8191(field):
     m = _template()
     assert _resolve(m, f"winlog.event_data.{field}") == {**kw(8191), "copy_to": ALL}
-    # the dates rule first (a date-detected value is never a string), then this one
+    # the SACL companions' own rules, then the dates rule (a date-detected value
+    # is never a string), then this one
     assert [list(e)[0] for e in m["dynamic_templates"]] == [
+        *NARROW_RULES,
         "winlog_event_data_dates",
         RULE,
         UD_RULE,
@@ -110,6 +112,8 @@ def test_only_the_event_data_limits_unfielded_set_header_sid_and_table_fields_ch
     for field in ECS_NEW:
         m["properties"].pop(field)
     assert m["dynamic_templates"].pop() == UD
+    # the SACL companions' own rules added with their rows
+    assert [m["dynamic_templates"].pop(0) for _ in NARROW_RULES] == NARROW
     # the fields table's targets, each keyword (0.6.4 had user.name and user.effective.name)
     for field in TARGETS:
         if field not in ("user.name", "user.effective.name"):
@@ -231,7 +235,8 @@ class _Cluster:
         got = {k: v.get("ignore_above") for k, v in ed.items() if v.get("type") == "keyword"}
         got["Data.#text"] = ed["Data"]["properties"]["#text"]["ignore_above"]
         got["Data_raw.keyword"] = ed["Data_raw"]["fields"]["keyword"]["ignore_above"]
-        got["rule"] = m["dynamic_templates"][0][RULE]["mapping"]["ignore_above"]
+        own = next(e[RULE] for e in m["dynamic_templates"] if RULE in e)
+        got["rule"] = own["mapping"]["ignore_above"]
         return got
 
 
@@ -241,7 +246,7 @@ def test_installing_raises_an_existing_indexs_limits_from_its_full_mapping():
     result = mappings.ensure_winlog_pipeline(cluster.client())
     # the raise, the header SID's own put, then the template's fields' own put
     assert cluster.to(IDX) == [{
-        "dynamic_templates": [rule(8191), UD],
+        "dynamic_templates": [*NARROW, rule(8191), UD],
         "properties": {"winlog": {"properties": {"event_data": {"properties": {
             "ContextInfo": kw(8191), "Details": kw(8191), "Payload": kw(8191),
             "Data": {"properties": {"#text": kw(8191)}}}}}}},
@@ -258,7 +263,7 @@ def test_installing_raises_an_existing_indexs_limits_from_its_full_mapping():
     assert result["status"] == "ok" and result["evtx_failed"] == []
     assert result["evtx_patched"] == {IDX: [
         "winlog.event_data.ContextInfo", "winlog.event_data.Data.#text",
-        "winlog.event_data.Details", "winlog.event_data.Payload", RULE, UD_RULE,
+        "winlog.event_data.Details", "winlog.event_data.Payload", RULE, *NARROW_RULES, UD_RULE,
         "winlog.user.identifier", *missing]}  # fmt: skip
 
 

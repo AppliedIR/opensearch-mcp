@@ -17,10 +17,13 @@ The records are synthetic.
 from __future__ import annotations
 
 import json
+import re
+from fnmatch import fnmatchcase
 from pathlib import Path
 from unittest.mock import MagicMock, patch
 
 import pytest
+from test_evtx_ecs_parity import ROWS as PARITY_ROWS
 
 from opensearch_mcp import mappings, normalize
 from opensearch_mcp.normalize import normalize_event
@@ -373,15 +376,23 @@ def _table_rows():
     return [line.split("\t") for line in TSV.read_text().splitlines() if line]
 
 
+def _names(target, field):
+    """Whether a row's target names the field, a {n} target naming each index."""
+    return re.fullmatch(re.escape(target).replace(re.escape("{n}"), r"\d+"), field) is not None
+
+
 def test_table_covered():
-    """Every row of the table has a row above that expects a value from it."""
+    """Every row of the table has a row above, or a row of the ECS parity
+    tests, that expects a value from it."""
     rows = _table_rows()
     assert rows is not None
     keyed = {(c[0], c[1], int(i)) for c in rows[1:] if len(c) > 3 and c[2] != "*"
              for i in c[2].split(",")}  # fmt: skip
     expected = set()
-    for _, rec, field, want in ROWS:
-        system = ALL[rec]["Event"]["System"]
+    sources = [(ALL[rec], field, want) for _, rec, field, want in ROWS]
+    sources += [(rec, field, want) for _, rec, field, want in PARITY_ROWS if want is not None]
+    for rec, field, want in sources:
+        system = rec["Event"]["System"]
         if want is not ABSENT:
             provider = system["Provider"]["#attributes"]["Name"]
             key = (system["Channel"], provider, system["EventID"])
@@ -394,8 +405,8 @@ def test_table_covered():
     uncovered = [
         c for c in rows[1:]
         if len(c) > 3
-        and not any((c[0], c[1], i if i == "*" else int(i), c[3]) in expected
-                    for i in c[2].split(","))
+        and not any(e[:3] == (c[0], c[1], i if i == "*" else int(i)) and _names(c[3], e[3])
+                    for i in c[2].split(",") for e in expected)
     ]  # fmt: skip
     assert uncovered == []
 
@@ -452,8 +463,12 @@ def test_table_valid():
 
 
 def test_every_target_is_in_the_template_and_none_is_derived():
+    """A {n} target is in the template when its own rule, ahead of the raw
+    event-data rule, maps its fields."""
     targets = {c[3] for c in _table_rows()[1:]}
-    assert (sorted(targets - set(TPROPS)), sorted(targets & DERIVED)) == ([], [])
+    absent = [t for t in targets if t not in TPROPS
+              and _resolve(NARROW, t.replace("{n}", "0")) is None]  # fmt: skip
+    assert (sorted(absent), sorted(targets & DERIVED)) == ([], [])
 
 
 @pytest.mark.parametrize("target", TARGETS)
@@ -576,6 +591,12 @@ def test_the_loader_gives_each_listed_id_the_row(tmp_path):
 LIMIT = "illegal_argument_exception: Limit of total fields [61] exceeded"
 UD_RULE, EVTX_RULE = "winlog_user_data_strings", "winlog_event_data_strings"
 UD = next(e for e in TMAP["dynamic_templates"] if UD_RULE in e)
+# the SACL companions' own rules, first in the template (D1: no copy_to)
+NARROW_RULES = [
+    "winlog_event_data_new_sacl_descriptions",
+    "winlog_event_data_old_sacl_descriptions",
+]
+NARROW = [e for n in NARROW_RULES for e in TMAP["dynamic_templates"] if n in e]
 FIELDS = [f for f in TPROPS if f != SID]
 NEW = [f for f in FIELDS if f != "event.code"]  # what an index mapping only event.code lacks
 
@@ -654,7 +675,7 @@ ECS_NEW = [
     "winlog.event_data.NewUACList",
     "process.args", "process.args_count", "process.parent.args", "process.parent.args_count",
     "registry.hive", "registry.key", "network.type", "network.protocol", "dns.resolved_ip",
-    "related.hosts",
+    "related.hosts", "sysmon.dns.status", "registry.data.type", "registry.data.strings",
 ]  # fmt: skip
 
 
@@ -680,21 +701,21 @@ IDX = "case-a-evtx-0"
 
 def test_patch_old_index_is_given_every_template_field():
     result, sent = _patch({IDX: _index()})
-    want = [(IDX, {"dynamic_templates": [UD]}), (IDX, {"properties": _nested(NEW)})]
-    assert (sent, result["patched"]) == (want, {IDX: [UD_RULE, *NEW]})
+    want = [(IDX, {"dynamic_templates": [*NARROW, UD]}), (IDX, {"properties": _nested(NEW)})]
+    assert (sent, result["patched"]) == (want, {IDX: [*NARROW_RULES, UD_RULE, *NEW]})
 
 
 def test_patch_sends_only_the_fields_not_mapped_yet():
     """user.name and user.effective.name keyword as the template maps them,
     group.name as a dynamic text field: none of the three is sent again."""
     mapped = ["user.name", "user.effective.name", "group.name"]
-    result, sent = _patch({IDX: _index(*mapped, rules=[UD])})
+    result, sent = _patch({IDX: _index(*mapped, rules=[*NARROW, UD])})
     rest = [f for f in NEW if f not in mapped]
     assert (sent, result["patched"]) == ([(IDX, {"properties": _nested(rest)})], {IDX: rest})
 
 
 def test_patch_a_parent_mapped_as_a_leaf_is_given_no_sub_field():
-    index = _index(rules=[UD])
+    index = _index(rules=[*NARROW, UD])
     index["mappings"]["properties"]["user"] = {"properties": {"target": {"type": "keyword"}}}
     result, _ = _patch({IDX: index})
     assert [f for f in result["patched"][IDX] if f.startswith("user.target.")] == []
@@ -707,29 +728,86 @@ def test_a_field_under_a_parent_mapped_as_a_leaf_counts_as_mapped():
 
 
 def test_patch_an_index_with_every_field_and_rule_is_sent_nothing():
-    result, sent = _patch({IDX: _index(*NEW, rules=[_own(8191), UD])})
+    result, sent = _patch({IDX: _index(*NEW, rules=[*NARROW, _own(8191), UD])})
     assert (sent, result["unchanged"]) == ([], [IDX])
 
 
 @pytest.mark.parametrize("limit, raised", [(8191, []), (1024, [EVTX_RULE])], ids=["at", "below"])
 def test_patch_the_user_data_rule_reaches_an_old_index(limit, raised):
     """At the limits (no put without the rule) and below them (the raise and
-    the rule in one put), the index's own rule kept, the template's appended."""
+    the rule in one put), the index's own rule kept, the template's appended,
+    the SACL companions' rules first."""
     result, sent = _patch({IDX: _index(*NEW, rules=[_own(limit)])})
-    want = [(IDX, {"dynamic_templates": [_own(8191), UD]})]
-    assert (sent, result["patched"]) == (want, {IDX: [*raised, UD_RULE]})
+    want = [(IDX, {"dynamic_templates": [*NARROW, _own(8191), UD]})]
+    assert (sent, result["patched"]) == (want, {IDX: [*raised, *NARROW_RULES, UD_RULE]})
 
 
 def test_patch_a_refused_put_is_named_with_its_fields():
     result, _ = _patch({IDX: _index()}, refuse=True)
-    assert (result["patched"], result["failed"]) == (
-        {IDX: [UD_RULE]}, [{"index": IDX, "error": LIMIT, "fields": NEW}])  # fmt: skip
+    failed = [{"index": IDX, "error": LIMIT, "fields": NEW}]
+    assert (result["patched"], result["failed"]) == ({IDX: [*NARROW_RULES, UD_RULE]}, failed)
 
 
 def test_patch_a_refused_put_never_costs_the_header_sid():
     result, sent = _patch({IDX: _index(sid=False)}, refuse=True)
     want = {"properties": _nested(NEW)}
-    assert (result["patched"], [b for _, b in sent][-1]) == ({IDX: [UD_RULE, SID]}, want)
+    assert (result["patched"], [b for _, b in sent][-1]) == (
+        {IDX: [*NARROW_RULES, UD_RULE, SID]}, want)  # fmt: skip
+
+
+def test_patch_an_index_with_the_sacl_rules_but_no_user_data_rule_is_given_only_it():
+    result, sent = _patch({IDX: _index(*NEW, rules=[*NARROW, _own(8191)])})
+    want = [(IDX, {"dynamic_templates": [*NARROW, _own(8191), UD]})]
+    assert (sent, result["patched"]) == (want, {IDX: [UD_RULE]})
+
+
+def test_patch_an_index_with_the_user_data_rule_is_given_the_sacl_rules_first():
+    result, sent = _patch({IDX: _index(*NEW, rules=[_own(8191), UD])})
+    want = [(IDX, {"dynamic_templates": [*NARROW, _own(8191), UD]})]
+    assert (sent, result["patched"]) == (want, {IDX: NARROW_RULES})
+
+
+RAW = next(e for e in TMAP["dynamic_templates"] if EVTX_RULE in e)
+
+
+def _resolve(rules, field):
+    """The mapping a new string field takes from `rules`, the first whose
+    path_match takes it, as OpenSearch tries them in order."""
+    for entry in rules:
+        ((_, rule),) = entry.items()
+        if rule.get("match_mapping_type") == "string" and fnmatchcase(field, rule["path_match"]):
+            return rule["mapping"]
+    return None
+
+
+@pytest.mark.parametrize(
+    "rules", [[_own(1024)], [RAW], [RAW, UD]], ids=["own-rule", "copying-rule", "with-ud"]
+)
+@pytest.mark.parametrize("name", ["NewSdSacl0Description", "OldSdSacl12Description"])
+def test_patch_a_sacl_companion_new_to_an_old_index_takes_no_catch_all(rules, name):
+    """D1 on an upgraded index: the rules the patch leaves map a companion
+    keyword at the rule's limit, with no copy_to."""
+    _, sent = _patch({IDX: _index(*NEW, rules=rules)})
+    (put,) = [b["dynamic_templates"] for _, b in sent if "dynamic_templates" in b]
+    want = {"type": "keyword", "ignore_above": 8191}
+    assert _resolve(put, f"winlog.event_data.{name}") == want
+
+
+# holds on the code before this change: a known limit
+def test_patch_a_sacl_companion_an_old_index_already_maps_stays_in_the_catch_all():
+    """A field's mapping can't change once made: a companion an old index
+    mapped from its catch-all keeps its copy_to, and only its limit is raised."""
+    index = _index(*NEW, rules=[_own(1024), UD])
+    old = {"type": "keyword", "ignore_above": 1024, "copy_to": "winlog.event_data_all"}
+    index["mappings"]["properties"]["winlog"]["properties"]["event_data"] = {
+        "properties": {"NewSdSacl0Description": old}
+    }
+    c = MagicMock()
+    c.indices.get_mapping.return_value = {IDX: index}
+    mappings.patch_evtx_indices(c)
+    bodies = [k.kwargs["body"] for k in c.indices.put_mapping.call_args_list]
+    ed = bodies[0]["properties"]["winlog"]["properties"]["event_data"]["properties"]
+    assert ed["NewSdSacl0Description"] == {**old, "ignore_above": 8191}
 
 
 # --- `*` rows: a channel and provider's every id, or every record --------------

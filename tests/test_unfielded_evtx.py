@@ -35,7 +35,7 @@ from unittest.mock import MagicMock, patch
 
 import pytest
 from opensearchpy.exceptions import RequestError, TransportError
-from test_evtx_fields_table import UD, UD_RULE, fields_put
+from test_evtx_fields_table import NARROW, NARROW_RULES, UD, UD_RULE, fields_put
 from test_evtx_long_fields import _Cluster, _index_064, kw, rule
 from test_partial_shard_answers import Cluster, failures, run, tools  # noqa: F401 (fixture)
 
@@ -88,8 +88,10 @@ def test_an_unfielded_term_searches_every_declared_field_and_the_catch_all():
 
 def test_the_dates_rule_comes_before_the_strings_rule_and_both_copy():
     rules = _installed()["mappings"]["dynamic_templates"]
-    assert [list(e)[0] for e in rules] == [DATES, STRINGS, "winlog_user_data_strings"]
-    dates, strings = rules[0][DATES], rules[1][STRINGS]
+    # after the SACL companions' own rules (no copy_to: D1), which take no other name
+    assert [list(e)[0] for e in rules] == [*NARROW_RULES, DATES, STRINGS, UD_RULE]
+    named = {k: v for e in rules for k, v in e.items()}
+    dates, strings = named[DATES], named[STRINGS]
     assert dates["match_mapping_type"] == "date"
     assert dates["mapping"] == {"type": "date", "copy_to": [ALL, DATES_ALL]}
     assert strings["mapping"] == {**kw(8191), "copy_to": ALL}
@@ -356,13 +358,13 @@ def test_the_patch_raises_an_indexs_own_rule_then_maps_the_header_sid_and_table_
     missing, fields = fields_put(index)
     assert sent[-2:] == [SID_PUT, fields]
     (put,) = sent[:-2]  # the user-data rule reaches every one of them
-    tail = [UD_RULE, SID, *missing]
+    tail = [*NARROW_RULES, UD_RULE, SID, *missing]
     if rules is None:
         want = {"patched": {IDX: tail}, "unchanged": [], "failed": []}
-        assert put == {"dynamic_templates": [*index["mappings"]["dynamic_templates"], UD]}
+        assert put == {"dynamic_templates": [*NARROW, *index["mappings"]["dynamic_templates"], UD]}
         assert result == want
         return
-    assert put["dynamic_templates"] == [*rules, UD]
+    assert put["dynamic_templates"] == [*NARROW, *rules, UD]
     if not any(DATES in e for e in index["mappings"]["dynamic_templates"]):
         assert ALL not in json.dumps(put) and "event_data_all" not in json.dumps(put)
         assert "event_data_dates_all" not in json.dumps(put)

@@ -494,7 +494,7 @@ def test_every_cite_a_generic_row_names_has_its_source_and_page():
 
 CONSTANTS = ["levels", "opcodes", "keywords", "security_tasks", "modules",
              "logon_failure_status", "service_types", "samr_user_account",
-             "dns_status"]  # fmt: skip
+             "dns_status", "ace_types", "ace_flags", "ace_rights", "sid_aliases"]  # fmt: skip
 
 
 @pytest.mark.parametrize("name", CONSTANTS)
@@ -614,6 +614,14 @@ def test_each_sacl_companion_describes_the_ace_of_its_number(side, other):
         f"winlog.event_data.{side}Sacl{i}Description": text for i, (_, text) in enumerate(_ACES)
     }
     assert got == want
+
+
+# the ACE Strings page gives ZA the constant it gives XA: ZA's comes from
+# [MS-DTYP] section 2.5.1.1 (Object Access Allowed Callback), by token
+def test_za_and_xa_name_different_ace_types():
+    types = normalize._ACE_TYPES
+    assert (types["ZA"], types["XA"]) == (
+        "ACCESS_ALLOWED_CALLBACK_OBJECT_ACE_TYPE", "ACCESS_ALLOWED_CALLBACK_ACE_TYPE")  # fmt: skip
 
 
 _N_TARGET = "winlog.event_data.NewSdSacl{n}Description"
