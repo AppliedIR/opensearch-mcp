@@ -650,18 +650,23 @@ _FORMAT_DIFFERS = (
     "; format differs: values in the new format are kept in the record but not indexed on"
     " this field"
 )
+_FORMAT_REJECTED = (
+    "; format differs: records with a value in the new format are rejected by this index"
+)
 
 
-def _kept_unindexed(upd: dict | None, want: dict) -> bool:
-    """A date the index keeps with ignore_malformed but parses with another
-    format than the template's: a value only the template's format reads is
-    stored in the record, and its date isn't indexed (a range misses it)."""
-    return (
+def _format_note(upd: dict | None, want: dict) -> str:
+    """What a date parsed with another format than the template's does to a
+    value only the template's format reads: with ignore_malformed the record is
+    stored and its date isn't indexed (a range misses it); without it, the
+    whole record is rejected. "" when the field isn't such a date."""
+    if not (
         isinstance(upd, dict)
         and upd.get("type") == want.get("type") == "date"
-        and upd.get("ignore_malformed") is True
         and upd.get("format") != want.get("format")
-    )
+    ):
+        return ""
+    return _FORMAT_DIFFERS if upd.get("ignore_malformed") is True else _FORMAT_REJECTED
 
 
 def patch_case_indices(client, audit=None, templates: dict | None = None) -> dict[str, Any]:
@@ -678,8 +683,9 @@ def patch_case_indices(client, audit=None, templates: dict | None = None) -> dic
     logged "updated <index> <field> <param> old→new". Every other difference
     is logged "mismatch <index> <field>" and left as it is: OpenSearch refuses
     a change of type, and refuses the whole body with it. A date whose format
-    differs is logged so too, saying that a value in the template's format is
-    kept in the record but not indexed on that field. The two puts are
+    differs is logged so too, saying what a value in the template's format
+    does: kept in the record but not indexed on that field (ignore_malformed),
+    or its whole record rejected by the index. The two puts are
     apart, and each index is apart, so one refusal costs nothing else. evtx
     indices are patch_evtx_indices'. Records already stored keep the mapping
     they were indexed with."""
@@ -737,7 +743,7 @@ def patch_case_indices(client, audit=None, templates: dict | None = None) -> dic
                     field,
                     json.dumps(have, sort_keys=True) if have else "a parent of it as a leaf",
                     json.dumps(want, sort_keys=True),
-                    _FORMAT_DIFFERS if _kept_unindexed(upd, want) else "",
+                    _format_note(upd, want),
                 )
         if not lacking and not updates:
             results["unchanged"].append(index)
