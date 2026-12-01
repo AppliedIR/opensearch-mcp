@@ -1585,9 +1585,9 @@ def _stale_dates_hint(client, scope: str, query: str, time_field: str = "") -> s
     stale = stale_date_indices(client, scope, named, rejecting)
     return " ".join(
         (
-            f"{index} was made before 0.6.5; its EZ date fields' {REJECTED}:"
+            f"{index} has an older date mapping; its EZ date fields' {REJECTED}:"
             if index in rejecting
-            else f"{index} was made before 0.6.5; its EZ date fields aren't read as dates, so "
+            else f"{index} has an older date mapping; its EZ date fields aren't read as dates, so "
             "date ranges on them miss its records:"
         )
         + " delete the index and re-ingest, then re-run idx_enrich_triage/intel"

@@ -221,10 +221,10 @@ def stale_date_fields(
     client, index: str, why: list | None = None, rejecting: list | None = None
 ) -> list[str] | None:
     """The csv template's date fields (the EZ tools' date columns) that `index`
-    maps as dates without the template's format: an index made before 0.6.5,
-    whose EZ dates go unparsed until it is rebuilt from the template. None when
-    the mapping can't be read, and why in `why` when given. `rejecting` gets
-    True when one is _rejecting."""
+    maps as dates without the template's format: an index made before the
+    template declared that format, whose EZ dates go unparsed until it is
+    rebuilt from the template. None when the mapping can't be read, and why in
+    `why` when given. `rejecting` gets True when one is _rejecting."""
     try:
         got = client.indices.get_mapping(index=index)[index]["mappings"].get("properties", {})
     except Exception as e:

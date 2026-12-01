@@ -93,7 +93,7 @@ def _csv(path: Path, cols: list[str], rows: list[list[str]]) -> Path:
 OLD, NEW = "case-0640c0ffee01-mft-0", "case-0650c0ffee02-mft-0"
 RANGE = "Created0x10:[2023-01-21 TO 2023-01-21||+1d]"
 STALE = (
-    f"{OLD} was made before 0.6.5; its EZ date fields aren't read as dates, so date ranges "
+    f"{OLD} has an older date mapping; its EZ date fields aren't read as dates, so date ranges "
     "on them miss its records: delete the index and re-ingest, then re-run "
     "idx_enrich_triage/intel"
 )
@@ -138,8 +138,8 @@ def test_a_range_on_an_ez_date_of_an_index_made_before_0_6_5_says_so(two_indices
 
 
 REJECTED = (
-    f"{OLD} was made before 0.6.5; its EZ date fields' format differs: records with a value in "
-    "the new format are rejected by this index: delete the index and re-ingest, then re-run "
+    f"{OLD} has an older date mapping; its EZ date fields' format differs: records with a value "
+    "in the new format are rejected by this index: delete the index and re-ingest, then re-run "
     "idx_enrich_triage/intel"
 )
 
@@ -154,7 +154,7 @@ def test_an_old_index_without_ignore_malformed_says_its_records_are_rejected(two
 
 @pytest.mark.parametrize("tool", sorted(QUERIES))
 def test_a_fresh_index_gives_no_such_hint(two_indices, tool):
-    assert "made before 0.6.5" not in QUERIES[tool](NEW).get("hint", "")
+    assert "has an older date mapping" not in QUERIES[tool](NEW).get("hint", "")
 
 
 def test_a_query_naming_no_ez_date_reads_only_the_sort_check(two_indices):

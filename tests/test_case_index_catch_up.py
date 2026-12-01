@@ -491,7 +491,9 @@ def test_a_dotted_ez_date_mapped_without_the_format_is_named_by_the_note_and_the
     stale = mappings.stale_date_indices(client, "case-c1-*", {"file.created"}, by_index)
     assert (stale, by_index) == ({LNK: ["file.created"]}, {LNK})
     hint = server._stale_dates_hint(client, "case-c1-*", RANGE)
-    assert hint.startswith(f"{LNK} was made before 0.6.5; its EZ date fields' {FORMAT_REJECTED}:")
+    assert hint.startswith(
+        f"{LNK} has an older date mapping; its EZ date fields' {FORMAT_REJECTED}:"
+    )
 
 
 @pytest.mark.parametrize("form", ["nested", "flat"])
@@ -514,7 +516,7 @@ def test_after_the_install_logs_the_format_the_hint_names_the_same_field(caplog)
     said = [m for m in caplog.messages if m.startswith(f"mismatch {LNK} file.created")]
     assert len(said) == 1 and FORMAT_DIFFERS in said[0]
     after = _leaves(cluster.state[LNK]["mappings"]["properties"])
-    want = f"{LNK} was made before 0.6.5; its EZ date fields aren't read as dates"
+    want = f"{LNK} has an older date mapping; its EZ date fields aren't read as dates"
     for client in (cluster.client(), _flat_client(LNK, after)):
         rejecting: list = []
         assert mappings.stale_date_fields(client, LNK, rejecting=rejecting) == ["file.created"]
@@ -543,6 +545,6 @@ def _ensure(cluster) -> dict:
 def test_a_refused_catch_up_put_makes_the_install_partial_and_names_the_index(refuse):
     cluster = _Cluster({LNK: _made_before(LNK), TASKS: _made_before(TASKS)}, refuse=refuse)
     result = _ensure(cluster)
-    assert result["case_indices_failed"] == refuse
     assert result["status"] == ("partial" if refuse else "ok")
+    assert result["case_indices_failed"] == refuse
     assert cluster.puts(TASKS) != []

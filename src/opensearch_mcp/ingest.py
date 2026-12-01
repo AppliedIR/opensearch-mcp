@@ -1046,7 +1046,7 @@ def _ingest_hosts(
                         example = TOOLS[tool_name].time_field
                         example = example if example in stale else stale[0]
                         replaced.append(
-                            f"{index_name} was made before 0.6.5, so its EZ date fields "
+                            f"{index_name} has an older date mapping, so its EZ date fields "
                             f"(e.g. {example}) "
                             + (
                                 f"have another format: {REJECTED}."

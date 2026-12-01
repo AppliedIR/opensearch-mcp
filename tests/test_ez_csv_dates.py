@@ -147,21 +147,21 @@ def ez_scan(tmp_path, monkeypatch):
 
 
 def note(host, index, example):
-    return (f"{host}: {index} was made before 0.6.5, so its EZ date fields (e.g. {example}) "
+    return (f"{host}: {index} has an older date mapping, so its EZ date fields (e.g. {example}) "
             "aren't read as dates: date-range queries and timelines on them miss its records. "
             "Fix: delete the index and re-ingest, then re-run "
             "idx_enrich_triage/intel")  # fmt: skip
 
 
 def rejected_note(host, index, example):
-    return (f"{host}: {index} was made before 0.6.5, so its EZ date fields (e.g. {example}) "
+    return (f"{host}: {index} has an older date mapping, so its EZ date fields (e.g. {example}) "
             "have another format: format differs: records with a value in the new format are "
             "rejected by this index. Fix: delete the index and re-ingest, then re-run "
             "idx_enrich_triage/intel")  # fmt: skip
 
 
 def _said(status):
-    return [w for w in status.get("warnings", []) if "was made before 0.6.5" in w]
+    return [w for w in status.get("warnings", []) if "has an older date mapping" in w]
 
 
 @pytest.mark.parametrize("stored", [10, 0], ids=["first-ingest", "nothing-new"])
