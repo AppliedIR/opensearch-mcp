@@ -488,9 +488,9 @@ TRANSFORMS = [
     ("hashes:SHA256", "MD5=12,SHA256=AB", "ab"), ("hashes:imphash", "SHA1=12,IMPHASH=CD", "cd"),
     ("hashes:sha1", "MD5=12,SHA256=AB", None),
 ]  # fmt: skip
-# split_args carries the split shell32.CommandLineToArgvW gave each line on
-# Windows 11 (the measured rows), and a line with "" inside quotes; a blank
-# line has no arguments
+# a command line's process.args is the split shell32.CommandLineToArgvW gave
+# each line on Windows 11 (the measured rows), and a line with "" inside
+# quotes; a blank line has no arguments
 W11 = json.loads((Path(__file__).parent / "fixtures" / "argv_windows11.json").read_text())
 ARGS = [(r["s"], r["argv"]) for r in W11["rows"]] + [
     ('a "x""y z"', ["a", 'x"y', "z"]),
@@ -501,7 +501,9 @@ ARGS = [(r["s"], r["argv"]) for r in W11["rows"]] + [
 
 @pytest.mark.parametrize("value, want", ARGS)
 def test_a_command_line_splits_as_windows_splits_it(value, want):
-    assert normalize._transform("split_args")(value) == want
+    doc = {"process.command_line": value}
+    normalize._derive(doc)
+    assert doc.get("process.args") == want
 
 
 @pytest.mark.parametrize("name, value, want", TRANSFORMS)

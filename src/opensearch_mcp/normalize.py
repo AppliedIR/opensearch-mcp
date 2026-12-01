@@ -85,7 +85,6 @@ _TRANSFORMS = {
     "realm_name": lambda v: _realm(v)[0] or None,
     "realm_domain": lambda v: _realm(v)[1] or None,
     "guid": _guid,
-    "split_args": lambda v: _argv(str(v)) if str(v).strip() else None,
     "const": None,  # the row's sources are the value, always a list
 }
 # The transforms a row names with a parameter, as name:parameter
