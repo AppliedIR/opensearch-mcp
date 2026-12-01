@@ -60,11 +60,10 @@ HEADER = {"event.code", "winlog.event_id", "winlog.channel", "host.name", "@time
           "winlog.keywords", "log.level", "winlog.activity_id", "winlog.related_activity_id",
           "winlog.process.pid", "winlog.process.thread.id"}  # fmt: skip
 # the fields computed from other ECS fields after the table
-DERIVED = {"process.name", "process.parent.name", "dll.name", "file.name", "file.directory",
-           "file.extension", "registry.hive", "registry.key", "registry.value",
+DERIVED = {"process.name", "process.parent.name", "file.name", "file.directory",
+           "file.extension", "registry.hive", "registry.key",
            "process.args", "process.args_count", "process.parent.args",
-           "process.parent.args_count", "network.type", "network.transport",
-           "network.direction", "network.protocol", "network.community_id", "dns.answers",
+           "process.parent.args_count", "network.type", "network.protocol",
            "dns.resolved_ip", "related.user", "related.ip", "related.hash",
            "related.hosts"}  # fmt: skip
 # the fields a cited constant table gives and no table row writes (a const

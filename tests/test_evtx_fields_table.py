@@ -23,6 +23,7 @@ from pathlib import Path
 from unittest.mock import MagicMock, patch
 
 import pytest
+from test_evtx_ecs_parity import DERIVED
 from test_evtx_ecs_parity import ROWS as PARITY_ROWS
 
 from opensearch_mcp import mappings, normalize
@@ -44,10 +45,6 @@ TARGETS = [
     "user.effective.name", "user.effective.domain", "user.effective.id",
     "group.name", "group.domain", "group.id",
 ]  # fmt: skip
-# the fields derived after the table (normalize._derive): never a row's target
-DERIVED = {"process.name", "process.parent.name", "dll.name", "file.name", "file.directory",
-           "file.extension", "registry.hive", "registry.key", "registry.value",
-           "related.user", "related.ip", "related.hash"}  # fmt: skip
 SID = "winlog.user.identifier"
 DOM = "S-1-5-21-1111111111-2222222222-3333333333"
 ABSENT = object()
