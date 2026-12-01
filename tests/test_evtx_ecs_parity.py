@@ -191,9 +191,10 @@ ROWS = [
     # holds on the code before this change: no bit set gives no list
     ("uac-list-none", _sec(4720, {"NewUacValue": "0x0"}), "winlog.event_data.NewUACList",
      None),
-    # a command line gives its arguments, split as Windows splits them, and their count
+    # a command line gives its arguments, split as Windows splits them, and their count:
+    # one backslash before a quote is a literal quote, and the quoted part stays open
     ("args-4688", _sec(4688, {"CommandLine": "cmd.exe /c \"dir C:\\\""}), "process.args",
-     ["cmd.exe", "/c", "dir C:\\"]),
+     ["cmd.exe", "/c", 'dir C:"']),
     ("args-count-4688", _sec(4688, {"CommandLine": "cmd.exe /c whoami"}),
      "process.args_count", 3),
     ("args-count-sysmon", _sysmon(1, {"CommandLine": "svchost.exe -k netsvcs"}),
