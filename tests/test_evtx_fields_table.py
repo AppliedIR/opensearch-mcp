@@ -127,6 +127,11 @@ PAYLOADS = {
     "K4771": {"TargetUserName": "asmith", "TargetSid": f"{DOM}-1003", "IpAddress": "-",
               "IpPort": "0"},
     "N4776": {"TargetUserName": "asmith", "Workstation": "WKS-EXAMPLE05"},
+    # a failed logon's status codes, a service's type and an account's flags
+    "X4625": {"Status": "0xc000006d", "SubStatus": "0xc000006a"},
+    "X4697": {"ServiceType": "0x10"},
+    "X4720": {"NewUacValue": "0x15"},
+    "X4738": {"NewUacValue": "0x210"},
     **{f"F{eid}": FULL for eid in _IDS},
 }  # fmt: skip
 RECORDS = {
@@ -143,6 +148,7 @@ RECORDS = {
     "N4776": _record(4776, PAYLOADS["N4776"]),
     "K4770": _record(4770, PAYLOADS["K4770"]),
     "W4673": _record(4673, PAYLOADS["W4673"]),
+    **{f"X{eid}": _record(eid, PAYLOADS[f"X{eid}"]) for eid in (4625, 4697, 4720, 4738)},
     **{f"A{eid}": _record(eid, payload) for eid, payload in _ACTED.items()},
     **{f"F{eid}": _record(eid, FULL) for eid in _IDS},
     # a remote interactive logon, logoff or failure: the logon type
@@ -304,6 +310,18 @@ ROWS += [
     ("a-4733-member", "A4733", "user.target.id", f"{DOM}-1006"),
     ("a-4731-no-member", "A4731", ("user.target.id",), ABSENT),
 ]
+# a code's text, and a flags value's names, from the cited table
+ROWS += [
+    ("x-failure-status", "X4625", "winlog.logon.failure.status",
+     "This is either due to a bad username or authentication information"),
+    ("x-failure-sub-status", "X4625", "winlog.logon.failure.sub_status",
+     "User logon with misspelled or bad password"),
+    ("x-service-type", "X4697", "service.type", "Win32 Own Process"),
+    ("x-uac-created", "X4720", "winlog.event_data.NewUACList",
+     ["USER_ACCOUNT_DISABLED", "USER_PASSWORD_NOT_REQUIRED", "USER_NORMAL_ACCOUNT"]),
+    ("x-uac-changed", "X4738", "winlog.event_data.NewUACList",
+     ["USER_NORMAL_ACCOUNT", "USER_DONT_EXPIRE_PASSWORD"]),
+]  # fmt: skip
 # a rename: the target is the account as it stood, the change its new name
 ROWS += [
     ("a-4781-target-name", "A4781", "user.target.name", "asmith"),
