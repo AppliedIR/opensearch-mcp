@@ -8,6 +8,7 @@ paths and tests).
 
 from __future__ import annotations
 
+import copy
 import fnmatch
 import json
 import logging
@@ -388,6 +389,8 @@ def install_all_templates(client, audit=None, stamp_indices: str = "") -> dict[s
           "skipped":   [template_name, ...],    # file missing on disk
           "components": {component-install sub-result dict},
           "patched_indices": {patch_flattened_indices sub-result dict},
+          "stamp_fields": {put_stamp_fields sub-result dict},
+          "case_indices": {patch_case_indices sub-result dict},
         }
     """
     comp_results = install_component_templates(client)
@@ -398,6 +401,7 @@ def install_all_templates(client, audit=None, stamp_indices: str = "") -> dict[s
         "components": comp_results,
     }
     loaded: list[Any] = []
+    put: dict[str, dict] = {}  # the templates this install put, by name
     for tpl_name, filename in _TEMPLATES_REGISTRY:
         # one template's whole load and install: whatever goes wrong is that
         # template's failure, and the others are still installed
@@ -413,6 +417,7 @@ def install_all_templates(client, audit=None, stamp_indices: str = "") -> dict[s
             loaded.append(body)
             client.indices.put_index_template(name=tpl_name, body=body)
             results["installed"].append(tpl_name)
+            put[tpl_name] = body
         except Exception as e:
             why = f"{filename} couldn't be loaded: {e}" if loading else str(e)
             logger.warning("install_all_templates: %s failed: %s", tpl_name, why)
@@ -425,6 +430,18 @@ def install_all_templates(client, audit=None, stamp_indices: str = "") -> dict[s
         results["patched_indices"] = {"patched": [], "failed": [{"index": "*", "error": str(e)}]}
     # the case's indices made before the stamp fields were mapped
     results["stamp_fields"] = put_stamp_fields(client, audit, stamp_indices)
+    # the case's indices made before their template declared a field
+    try:
+        results["case_indices"] = patch_case_indices(client, audit, put)
+    except Exception as e:  # never cost the install its per-template results
+        logger.warning("install_all_templates: catching case indices up failed: %s", e)
+        results["case_indices"] = {
+            "patched": {},
+            "updated": {},
+            "mismatched": {},
+            "unchanged": [],
+            "failed": [{"index": "*", "error": str(e)}],
+        }
     return results
 
 
@@ -584,6 +601,169 @@ def _mapped(mapping: dict, field: str) -> bool:
     return True
 
 
+def _lacking(mapping: dict, fields, skip=()) -> list[str]:
+    """The dotted `fields` (a template's declared ones) an index's mapping
+    doesn't map yet, less `skip`."""
+    return [f for f in fields if f not in skip and not _mapped(mapping, f)]
+
+
+def _field_at(mapping: dict, field: str) -> dict | None:
+    """An index's mapping of the dotted `field`; None where a parent of it is
+    mapped as a leaf."""
+    node: Any = mapping
+    for part in field.split("."):
+        props = node.get("properties") if isinstance(node, dict) else None
+        node = props.get(part) if isinstance(props, dict) else None
+        if not isinstance(node, dict):
+            return None
+    return node
+
+
+def _toward(field: str, have: dict, want: dict) -> tuple[dict, list[str]]:
+    """`have` (an index's mapping of `field`) with the two changes OpenSearch
+    accepts on a mapped field made toward `want` (the template's): a date the
+    template declares ignore_malformed gets it, and a .keyword sub-field's
+    ignore_above is raised (never lowered) to the template's. Returns the
+    mapping and each change as "<field> <param> old→new"."""
+    upd = copy.deepcopy(have)
+    changes: list[str] = []
+    if have.get("type") == want.get("type") == "date":
+        if want.get("ignore_malformed") is True and have.get("ignore_malformed") is not True:
+            upd["ignore_malformed"] = True
+            changes.append(f"{field} ignore_malformed false→true")
+    sub_have = (have.get("fields") or {}).get("keyword")
+    sub_want = (want.get("fields") or {}).get("keyword")
+    if (
+        have.get("type") == want.get("type")
+        and isinstance(sub_have, dict)
+        and isinstance(sub_want, dict)
+        and sub_have.get("type") == sub_want.get("type") == "keyword"
+    ):
+        low, high = sub_have.get("ignore_above"), sub_want.get("ignore_above")
+        if isinstance(low, int) and isinstance(high, int) and low < high:
+            upd["fields"]["keyword"]["ignore_above"] = high
+            changes.append(f"{field}.keyword ignore_above {low}→{high}")
+    return upd, changes
+
+
+def patch_case_indices(client, audit=None, templates: dict | None = None) -> dict[str, Any]:
+    """Bring every open case index a non-evtx template governs toward the
+    template's declared fields.
+
+    A template applies only when an index is made, and an ingest writes into
+    the case's existing index: so an index made before its template declared a
+    field maps that field by guess, or not yet. `templates` is {name: body} of
+    the templates this install put. For each open index one of them governs,
+    one put_mapping maps every declared field it doesn't map yet, as the
+    template maps it. On a field it maps differently, a second put makes only
+    the two changes OpenSearch accepts on a mapped field (see _toward), each
+    logged "updated <index> <field> <param> old→new". Every other difference
+    is logged "mismatch <index> <field>" and left as it is: OpenSearch refuses
+    a change of type, and refuses the whole body with it. The two puts are
+    apart, and each index is apart, so one refusal costs nothing else. evtx
+    indices are patch_evtx_indices'. Records already stored keep the mapping
+    they were indexed with."""
+    results: dict[str, Any] = {
+        "patched": {},
+        "updated": {},
+        "mismatched": {},
+        "unchanged": [],
+        "failed": [],
+    }
+    templates = templates or {}
+    patterns = sorted({p for n in templates for p in _TEMPLATE_PATTERNS.get(n, (0, []))[1]})
+    if not patterns:
+        return results
+    try:
+        current = client.indices.get_mapping(
+            index=",".join(patterns),
+            expand_wildcards="open",
+            allow_no_indices=True,
+            ignore_unavailable=True,
+        )
+    except Exception as e:
+        logger.warning("patch_case_indices: reading mappings failed: %s", e)
+        results["failed"].append({"index": ",".join(patterns), "error": str(e)})
+        return results
+    if not isinstance(current, dict):
+        return results
+    for index, body in sorted(current.items()):
+        name = governing_template(index)
+        if name not in templates or name == _TEMPLATE_NAME:
+            continue
+        mapping = body.get("mappings", {}) if isinstance(body, dict) else {}
+        fields = templates[name]["template"]["mappings"]["properties"]
+        lacking = _lacking(mapping, fields)
+        updates: dict[str, dict] = {}
+        changes: list[str] = []
+        for field, want in fields.items():
+            if field in lacking:
+                continue
+            have = _field_at(mapping, field)
+            if have == want:
+                continue
+            upd, made = (have, []) if have is None else _toward(field, have, want)
+            if made:
+                updates[field] = upd
+                changes += made
+            if upd != want:
+                results["mismatched"].setdefault(index, {})[field] = {
+                    "index": have,
+                    "template": want,
+                }
+                logger.warning(
+                    "mismatch %s %s: the index maps %s, the template declares %s; left as it is",
+                    index,
+                    field,
+                    json.dumps(have, sort_keys=True) if have else "a parent of it as a leaf",
+                    json.dumps(want, sort_keys=True),
+                )
+        if not lacking and not updates:
+            results["unchanged"].append(index)
+            continue
+        if lacking:
+            try:
+                client.indices.put_mapping(
+                    index=index, body={"properties": _template_props(lacking, fields)}
+                )
+                results["patched"][index] = lacking
+            except Exception as e:  # one index's refusal doesn't stop the others
+                logger.warning("patch_case_indices: %s's template fields failed: %s", index, e)
+                results["failed"].append({"index": index, "error": str(e), "fields": lacking})
+        if updates:
+            try:
+                client.indices.put_mapping(
+                    index=index, body={"properties": _template_props(list(updates), updates)}
+                )
+                results["updated"][index] = changes
+                for change in changes:
+                    logger.info("updated %s %s", index, change)
+            except Exception as e:
+                logger.warning("patch_case_indices: %s's updates failed: %s", index, e)
+                results["failed"].append(
+                    {"index": index, "error": str(e), "fields": list(updates)}
+                )
+    if audit is not None and (results["patched"] or results["updated"] or results["failed"]):
+        from opensearch_mcp import ops
+
+        ops.write(
+            audit,
+            "patch_case_indices",
+            params={
+                "patched": results["patched"],
+                "updated": results["updated"],
+                "mismatched": sorted(
+                    f"{i} {f}" for i, m in results["mismatched"].items() for f in m
+                ),
+            },
+            summary=f"{len(results['patched'])} case index(es) given their template's "
+            f"fields, {len(results['updated'])} updated toward it"
+            + (f", {len(results['failed'])} failed" if results["failed"] else ""),
+            extra={"failed": results["failed"]} if results["failed"] else None,
+        )
+    return results
+
+
 def _template_props(fields: list[str], template: dict) -> dict:
     """put_mapping properties mapping each dotted field as the template does."""
     out: dict = {}
@@ -668,7 +848,7 @@ def patch_evtx_indices(client, audit=None) -> dict[str, Any]:
         sacl_missing = [e for e in sacl if next(iter(e)) not in named]
         raised = [*sacl_missing, *raised]
         sid_missing = _SID not in _event_data(mapping, "user")
-        missing = [f for f in fields if f != "winlog.user.identifier" and not _mapped(mapping, f)]
+        missing = _lacking(mapping, fields, skip=("winlog.user.identifier",))
         if not props and raised == rules and not sid_missing and not missing:
             results["unchanged"].append(index)
             continue
