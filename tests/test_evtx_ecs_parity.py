@@ -80,6 +80,8 @@ _NET = {"SourceIp": "192.0.2.15", "DestinationIp": "198.51.100.10", "Destination
 _SB = {"ScriptBlockId": "0f3c2a1e-6b7d-4e8f-9a0b-1c2d3e4f5a6b", "ScriptBlockText": "Get-Date",
        "MessageNumber": "1", "MessageTotal": "3"}  # fmt: skip
 _HOST = "\tHostName=ConsoleHost\r\n\tHostVersion=5.1\r\n"
+# the SACL Microsoft's 4907 page shows as an example NewSd
+_SACL = "S:ARAI(AU;CISA;KA;;;S-1-5-21-3457937927-2839227994-823803824-1104)"
 
 # (id, record, field, value)
 ROWS = [
@@ -203,6 +205,51 @@ ROWS = [
     ("args-none", _sec(4688, {"NewProcessName": "C:\\x.exe"}), "process.args", None),
     ("args-count-none", _sec(4688, {"NewProcessName": "C:\\x.exe"}), "process.args_count",
      None),
+    # a DNS query's status is the name Microsoft's System Error Codes pages give its code
+    ("dns-status-success", _sysmon(22, {"QueryStatus": "0"}), "sysmon.dns.status",
+     "ERROR_SUCCESS"),
+    ("dns-status-timeout", _sysmon(22, {"QueryStatus": "1460"}), "sysmon.dns.status",
+     "ERROR_TIMEOUT"),
+    ("dns-status-name-error", _sysmon(22, {"QueryStatus": "9003"}), "sysmon.dns.status",
+     "DNS_ERROR_RCODE_NAME_ERROR"),
+    ("dns-status-no-records", _sysmon(22, {"QueryStatus": "9501"}), "sysmon.dns.status",
+     "DNS_INFO_NO_RECORDS"),
+    # holds on the code before this change: a code the table lacks, or no status, gives none
+    ("dns-status-unknown", _sysmon(22, {"QueryStatus": "8999"}), "sysmon.dns.status", None),
+    ("dns-status-none", _sysmon(22, {"QueryName": "dc01.example.test"}), "sysmon.dns.status",
+     None),
+    # a registry value's type is Microsoft's name for the type its details name, and a
+    # number's data is its decimal string
+    ("registry-type-dword", _sysmon(13, {"Details": "DWORD (0x00000001)"}),
+     "registry.data.type", "REG_DWORD"),
+    ("registry-strings-dword", _sysmon(13, {"Details": "DWORD (0x00000001)"}),
+     "registry.data.strings", ["1"]),
+    ("registry-type-qword", _sysmon(13, {"Details": "QWORD (0x00000001-0x00000002)"}),
+     "registry.data.type", "REG_QWORD"),
+    # stays RED until a measured Windows record shows how the two halves are written
+    ("registry-strings-qword", _sysmon(13, {"Details": "QWORD (0x00000001-0x00000002)"}),
+     "registry.data.strings", ["4294967298"]),
+    # holds on the code before this change: a string value names no number type
+    ("registry-type-string", _sysmon(13, {"Details": "C:\\Example\\a.exe"}),
+     "registry.data.type", None),
+    # a SACL gives one line per ACE: each field's tokens by Microsoft's constant names,
+    # in the ACE string's field order
+    ("sacl-new", _sec(4907, {"OldSd": "S:AI", "NewSd": _SACL}),
+     "winlog.event_data.NewSdSacl0Description",
+     ["SYSTEM_AUDIT_ACE_TYPE; CONTAINER_INHERIT_ACE | SUCCESSFUL_ACCESS_ACE_FLAG; "
+      "KEY_ALL_ACCESS; ; ; S-1-5-21-3457937927-2839227994-823803824-1104"]),
+    ("sacl-alias", _sec(4907, {"OldSd": "S:AI", "NewSd": "S:ARAI(AU;SAFA;DCLCRPCRSDWDWO;;;WD)"}),
+     "winlog.event_data.NewSdSacl0Description",
+     ["SYSTEM_AUDIT_ACE_TYPE; SUCCESSFUL_ACCESS_ACE_FLAG | FAILED_ACCESS_ACE_FLAG; "
+      "ADS_RIGHT_DS_DELETE_CHILD | ADS_RIGHT_ACTRL_DS_LIST | ADS_RIGHT_DS_READ_PROP | "
+      "ADS_RIGHT_DS_CONTROL_ACCESS | DELETE | WRITE_DAC | WRITE_OWNER; ; ; SDDL_EVERYONE"]),
+    ("sacl-old", _sec(4907, {"OldSd": _SACL, "NewSd": "S:AI"}),
+     "winlog.event_data.OldSdSacl0Description",
+     ["SYSTEM_AUDIT_ACE_TYPE; CONTAINER_INHERIT_ACE | SUCCESSFUL_ACCESS_ACE_FLAG; "
+      "KEY_ALL_ACCESS; ; ; S-1-5-21-3457937927-2839227994-823803824-1104"]),
+    # holds on the code before this change: a SACL with no ACE gives no line
+    ("sacl-no-ace", _sec(4907, {"OldSd": "S:AI", "NewSd": _SACL}),
+     "winlog.event_data.OldSdSacl0Description", None),
     # holds on the code before this change: the rows above are not vacuous
     ("process-name", _sec(4688, {"NewProcessName": "C:\\x.exe"}), "process.name", "x.exe"),
 ]  # fmt: skip
@@ -386,7 +433,8 @@ def test_every_cite_a_generic_row_names_has_its_source_and_page():
 
 
 CONSTANTS = ["levels", "opcodes", "keywords", "security_tasks", "modules",
-             "logon_failure_status", "service_types", "samr_user_account"]  # fmt: skip
+             "logon_failure_status", "service_types", "samr_user_account",
+             "dns_status"]  # fmt: skip
 
 
 @pytest.mark.parametrize("name", CONSTANTS)
