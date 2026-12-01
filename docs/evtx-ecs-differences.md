@@ -27,6 +27,7 @@ ECS types below are from [ECS v9.5.0, generated/csv/fields.csv](https://raw.gith
 
 ## Known limits
 
+- **A registry number we can't read is kept as its raw text.** `registry.data.strings` holds a DWORD's data as its decimal string. DWORD data with more than 16 hex digits, or with no number, is kept there as the record's text (for example `DWORD (0xZZ)`).
 - **SACL companion fields on an index that already mapped them.** An index created before 0.6.6.3 may already map a SACL companion field through its event-data catch-all. Upgrading that index keeps the catch-all mapping, including its `copy_to`; the upgrade only raises the field's length limit. Indices created on 0.6.6.3 map the field on its own.
 
 ## Per-channel residuals
