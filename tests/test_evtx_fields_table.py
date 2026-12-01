@@ -23,7 +23,7 @@ from pathlib import Path
 from unittest.mock import MagicMock, patch
 
 import pytest
-from test_evtx_ecs_parity import DERIVED
+from test_evtx_ecs_parity import DERIVE_ROWS, DERIVED, TYPES, _typed
 from test_evtx_ecs_parity import ROWS as PARITY_ROWS
 
 from opensearch_mcp import mappings, normalize
@@ -467,6 +467,36 @@ def test_every_target_is_in_the_template_and_none_is_derived():
     absent = [t for t in targets if t not in TPROPS
               and _resolve(NARROW, t.replace("{n}", "0")) is None]  # fmt: skip
     assert (sorted(absent), sorted(targets & DERIVED)) == ([], [])
+
+
+# documents that between them reach every branch of _derive: the derivation
+# rows' own, and one with the inputs those rows leave out
+_REACH = [r[1] for r in DERIVE_ROWS] + [
+    {"process.executable": "C:\\a.exe", "process.parent.executable": "C:\\p.exe",
+     "process.command_line": "a.exe -x", "file.path": "C:\\d\\f.txt",
+     "file.hash.sha256": "ab", "user.name": "u"},
+]  # fmt: skip
+
+
+def _derived_fields() -> set[str]:
+    """Every field _derive writes over the documents that reach its branches."""
+    written = set()
+    for doc in _REACH:
+        before, doc = set(doc), dict(doc)
+        normalize._derive(doc)
+        written |= set(doc) - before
+    return written
+
+
+def test_the_derived_set_is_every_field_derive_writes():
+    assert sorted(_derived_fields()) == sorted(DERIVED)
+
+
+@pytest.mark.parametrize(
+    "field", sorted({c[3] for c in (_table_rows() or [[]])[1:]} | _derived_fields())
+)
+def test_every_field_the_table_or_derive_writes_is_declared_with_its_type(field):
+    assert _typed(field.replace("{n}", "0")) == TYPES.get(field, "keyword")
 
 
 @pytest.mark.parametrize("target", TARGETS)
