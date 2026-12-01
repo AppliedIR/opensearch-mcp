@@ -60,3 +60,12 @@ WES-OPCODE	Microsoft Learn	https://learn.microsoft.com/en-us/windows/win32/wes/e
 NET-LEVEL	Microsoft Learn	https://learn.microsoft.com/en-us/dotnet/api/system.diagnostics.eventing.reader.standardeventlevel
 NET-KEYWORDS	Microsoft Learn	https://learn.microsoft.com/en-us/dotnet/api/system.diagnostics.eventing.reader.standardeventkeywords
 MS-SAMR-UAC	Microsoft Learn	https://learn.microsoft.com/en-us/openspecs/windows_protocols/ms-samr/b10cfda1-f24f-441b-8f43-80cb93e786ec
+MS-SEC-0-499	Microsoft Learn	https://raw.githubusercontent.com/MicrosoftDocs/win32/bc82a65f74ef2c4f2f44a3d7db5f7cfebfdc3583/desktop-src/Debug/system-error-codes--0-499-.md
+MS-SEC-1300-1699	Microsoft Learn	https://raw.githubusercontent.com/MicrosoftDocs/win32/bc82a65f74ef2c4f2f44a3d7db5f7cfebfdc3583/desktop-src/Debug/system-error-codes--1300-1699-.md
+MS-SEC-9000-11999	Microsoft Learn	https://raw.githubusercontent.com/MicrosoftDocs/win32/bc82a65f74ef2c4f2f44a3d7db5f7cfebfdc3583/desktop-src/Debug/system-error-codes--9000-11999-.md
+MS-ACE	Microsoft Learn	https://raw.githubusercontent.com/MicrosoftDocs/win32/bc82a65f74ef2c4f2f44a3d7db5f7cfebfdc3583/desktop-src/SecAuthZ/ace-strings.md
+MS-SIDSTR	Microsoft Learn	https://raw.githubusercontent.com/MicrosoftDocs/win32/bc82a65f74ef2c4f2f44a3d7db5f7cfebfdc3583/desktop-src/SecAuthZ/sid-strings.md
+MS-REGTYPES	Microsoft Learn	https://raw.githubusercontent.com/MicrosoftDocs/win32/bc82a65f74ef2c4f2f44a3d7db5f7cfebfdc3583/desktop-src/SysInfo/registry-value-types.md
+MS-SDDL	Microsoft Learn	https://learn.microsoft.com/en-us/windows/win32/secauthz/security-descriptor-string-format
+ECS-REG	ECS	https://www.elastic.co/guide/en/ecs/current/ecs-registry.html
+MS-DTYP	Microsoft Open Specifications	https://winprotocoldoc.z19.web.core.windows.net/MS-DTYP/%5bMS-DTYP%5d-241119.docx

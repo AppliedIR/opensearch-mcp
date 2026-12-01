@@ -507,6 +507,12 @@ def patch_flattened_indices(client, index_patterns: list[str]) -> dict[str, Any]
 _EVENT_DATA = "winlog.event_data"
 _EVTX_RULE = "winlog_event_data_strings"
 _UD_RULE = "winlog_user_data_strings"
+# the SACL companions' own rules (D1: no copy_to), first so a companion never
+# falls to the event-data catch-all
+_SACL_RULES = (
+    "winlog_event_data_new_sacl_descriptions",
+    "winlog_event_data_old_sacl_descriptions",
+)
 
 
 def _evtx_limits() -> tuple[dict[str, int], int]:
@@ -621,9 +627,11 @@ def patch_evtx_indices(client, audit=None) -> dict[str, Any]:
     every other field the template declares, as the template maps it, where
     the index doesn't map it yet, after the SID's, so its refusal never costs
     the SID. The first put also adds the template's user-data rule to an index
-    whose rules lack it. A refused SID put is named with its field, a refused
-    field put with its fields. A limit is never lowered, and an index already
-    at the template's limits with every rule and field is sent nothing.
+    whose rules lack it, last, and the SACL companions' rules it lacks, first:
+    a companion an index already maps keeps its mapping. A refused SID put is
+    named with its field, a refused field put with its fields. A limit is
+    never lowered, and an index already at the template's limits with every
+    rule and field is sent nothing.
     Records already stored keep the limit they were indexed with and the
     fields they were indexed with."""
     results: dict[str, Any] = {"patched": {}, "unchanged": [], "failed": []}
@@ -631,6 +639,7 @@ def patch_evtx_indices(client, audit=None) -> dict[str, Any]:
     template = _load_json(_EVTX_TEMPLATE_FILE)["template"]["mappings"]
     fields = template["properties"]
     ud = next(e for e in template["dynamic_templates"] if _UD_RULE in e)
+    sacl = [e for e in template["dynamic_templates"] if next(iter(e)) in _SACL_RULES]
     try:
         current = client.indices.get_mapping(
             index=_TEMPLATE_PATTERN,
@@ -655,6 +664,9 @@ def patch_evtx_indices(client, audit=None) -> dict[str, Any]:
         ud_missing = not any(isinstance(e, dict) and _UD_RULE in e for e in rules)
         if ud_missing:
             raised = [*raised, ud]
+        named = {k for e in rules if isinstance(e, dict) for k in e}
+        sacl_missing = [e for e in sacl if next(iter(e)) not in named]
+        raised = [*sacl_missing, *raised]
         sid_missing = _SID not in _event_data(mapping, "user")
         missing = [f for f in fields if f != "winlog.user.identifier" and not _mapped(mapping, f)]
         if not props and raised == rules and not sid_missing and not missing:
@@ -671,6 +683,7 @@ def patch_evtx_indices(client, audit=None) -> dict[str, Any]:
             try:
                 client.indices.put_mapping(index=index, body=put)
                 patched += sorted(low) + ([_EVTX_RULE] if rule_low else [])
+                patched += [next(iter(e)) for e in sacl_missing]
                 patched += [_UD_RULE] if ud_missing else []
             except Exception as e:  # one index's refusal doesn't stop the others
                 logger.warning("patch_evtx_indices: %s failed: %s", index, e)

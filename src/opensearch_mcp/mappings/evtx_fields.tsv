@@ -84,3 +84,8 @@ Security	Microsoft-Windows-Security-Auditing	4625	winlog.logon.failure.status	St
 Security	Microsoft-Windows-Security-Auditing	4625	winlog.logon.failure.sub_status	SubStatus	-	code:logon_failure_status	MSL4625
 Security	Microsoft-Windows-Security-Auditing	4697	service.type	ServiceType	-	code:service_types	MSL4697 ECS-SVC
 Security	Microsoft-Windows-Security-Auditing	4720,4738	winlog.event_data.NewUACList	NewUacValue	-	flags:samr_user_account	MSL4720 MSL4738 MS-SAMR-UAC
+Security	Microsoft-Windows-Security-Auditing	4907	winlog.event_data.NewSdSacl{n}Description	NewSd	-	sacl	MSL4907 MS-SDDL MS-ACE MS-SIDSTR
+Security	Microsoft-Windows-Security-Auditing	4907	winlog.event_data.OldSdSacl{n}Description	OldSd	-	sacl	MSL4907 MS-SDDL MS-ACE MS-SIDSTR
+Microsoft-Windows-Sysmon/Operational	Microsoft-Windows-Sysmon	*	sysmon.dns.status	QueryStatus		code:dns_status	MS-SEC-0-499 MS-SEC-1300-1699 MS-SEC-9000-11999
+Microsoft-Windows-Sysmon/Operational	Microsoft-Windows-Sysmon	*	registry.data.type	Details		registry_type	MS-REGTYPES
+Microsoft-Windows-Sysmon/Operational	Microsoft-Windows-Sysmon	*	registry.data.strings	Details		registry_dword	ECS-REG

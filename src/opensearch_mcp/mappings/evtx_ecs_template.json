@@ -15,6 +15,26 @@
     "mappings": {
       "dynamic_templates": [
         {
+          "winlog_event_data_new_sacl_descriptions": {
+            "path_match": "winlog.event_data.NewSdSacl*Description",
+            "match_mapping_type": "string",
+            "mapping": {
+              "type": "keyword",
+              "ignore_above": 8191
+            }
+          }
+        },
+        {
+          "winlog_event_data_old_sacl_descriptions": {
+            "path_match": "winlog.event_data.OldSdSacl*Description",
+            "match_mapping_type": "string",
+            "mapping": {
+              "type": "keyword",
+              "ignore_above": 8191
+            }
+          }
+        },
+        {
           "winlog_event_data_dates": {
             "path_match": "winlog.event_data.*",
             "match_mapping_type": "date",
@@ -293,7 +313,10 @@
         "network.type": {"type": "keyword"},
         "network.protocol": {"type": "keyword"},
         "dns.resolved_ip": {"type": "ip"},
-        "related.hosts": {"type": "keyword"}
+        "related.hosts": {"type": "keyword"},
+        "sysmon.dns.status": {"type": "keyword"},
+        "registry.data.type": {"type": "keyword"},
+        "registry.data.strings": {"type": "keyword"}
       }
     }
   },

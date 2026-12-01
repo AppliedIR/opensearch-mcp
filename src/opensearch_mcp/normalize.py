@@ -71,6 +71,81 @@ def _hash(algo: str, value) -> str | None:
     return None
 
 
+# A number's registry details start with its type (measured, Sysmon's
+# registry value set), named here as Microsoft's Registry Value Types page names it
+_REGISTRY_TYPES = {"DWORD (": "REG_DWORD", "QWORD (": "REG_QWORD"}
+
+
+def _registry_type(value) -> str | None:
+    """The registry value type a number's details name, else None."""
+    text = str(value)
+    return next(
+        (name for prefix, name in _REGISTRY_TYPES.items() if text.startswith(prefix)), None
+    )
+
+
+def _registry_dword(value) -> list[str] | None:
+    """A DWORD's data as its decimal string, as ECS writes a number in
+    registry.data.strings, else None (a QWORD's two halves are not read)."""
+    text = str(value)
+    if not (text.startswith("DWORD (") and text.endswith(")")):
+        return None
+    number = _num(text[len("DWORD (") : -1])
+    return [str(number)] if number is not None else None
+
+
+def _sacl_aces(descriptor: str) -> list[str]:
+    """The ACE strings of a security descriptor string's SACL (its S: part),
+    in order, without their parentheses. A parenthesis inside an ACE (a
+    condition) or a quoted string stays part of it."""
+    aces: list[str] = []
+    depth, start, in_sacl, quoted = 0, 0, False, False
+    for i, ch in enumerate(descriptor):
+        if quoted:
+            quoted = ch != '"'
+        elif ch == '"' and depth:
+            quoted = True
+        elif ch == "(":
+            start = i + 1 if depth == 0 else start
+            depth += 1
+        elif ch == ")" and depth:
+            depth -= 1
+            if depth == 0 and in_sacl:
+                aces.append(descriptor[start:i])
+        elif ch == ":" and depth == 0 and i:
+            in_sacl = descriptor[i - 1] == "S"  # a component's tag: O, G, D or S
+    return aces
+
+
+def _tokens(table: dict, text: str) -> str:
+    """Two-letter tokens by their constant names, joined by " | "; a token
+    the table lacks as given."""
+    return " | ".join(table.get(text[i : i + 2], text[i : i + 2]) for i in range(0, len(text), 2))
+
+
+def _ace_text(ace: str) -> str:
+    """One ACE string's fields, joined by "; " in their order: the type, flags
+    and rights by Microsoft's constant names (hex rights as given), the object
+    GUIDs as given, the SID by its Sddl.h alias name or as given, and any
+    later field as given. An empty field stays empty."""
+    fields = ace.split(";", 6)
+    makers = [
+        lambda f: _ACE_TYPES.get(f, f),
+        lambda f: _tokens(_ACE_FLAGS, f),
+        lambda f: f if f.lower().startswith("0x") else _tokens(_ACE_RIGHTS, f),
+        str,
+        str,
+        lambda f: _SID_ALIASES.get(f, f),
+    ]
+    return "; ".join((makers[i] if i < len(makers) else str)(f) for i, f in enumerate(fields))
+
+
+def _sacl(value) -> list[str] | None:
+    """One string per ACE of a security descriptor's SACL, in ACE order (a
+    row's {n} target numbers them), else None."""
+    return [_ace_text(ace) for ace in _sacl_aces(str(value))] or None
+
+
 # What a row's transform makes of a source value; None means no value
 _TRANSFORMS = {
     "none": lambda v: v,
@@ -85,6 +160,9 @@ _TRANSFORMS = {
     "realm_name": lambda v: _realm(v)[0] or None,
     "realm_domain": lambda v: _realm(v)[1] or None,
     "guid": _guid,
+    "registry_type": _registry_type,
+    "registry_dword": _registry_dword,
+    "sacl": _sacl,
     "const": None,  # the row's sources are the value, always a list
 }
 # The transforms a row names with a parameter, as name:parameter
@@ -130,6 +208,23 @@ def _transform(name: str):
     return lambda v: _PARAMETERISED[kind](param, v)
 
 
+# A target's index: the item's number in the list its transform gives, each
+# item written to the field so numbered
+_INDEX = "{n}"
+
+
+def _index_ok(cells: list[str]) -> bool:
+    """Whether a row's cells hold the index only where it may be: once, in
+    the target's last dotted name and beside other text there."""
+    target = cells[3]
+    if any(_INDEX in c for i, c in enumerate(cells) if i != 3):
+        return False
+    last = target.rpartition(".")[2]
+    return target.count(_INDEX) == 0 or (
+        _INDEX in last and last != _INDEX and target.count(_INDEX) == 1
+    )
+
+
 def load_fields_table(path) -> dict[tuple, list[tuple]]:
     """The evtx fields table: for each (channel, provider, event id), its rows
     (target, sources, values to skip, transform function) in file order. A
@@ -162,6 +257,8 @@ def load_fields_table(path) -> dict[tuple, list[tuple]]:
             ) from None
         if not cite.strip() or not all(i.isdigit() or i == "*" for i in ids):
             raise ValueError(f"{path}:{n}: cite or event id not valid: {cells}")
+        if not _index_ok(cells):
+            raise ValueError(f"{path}:{n}: {_INDEX} is an index in a target's last name only")
         for eid in ids:
             rows = table.setdefault((channel, provider, eid if eid == "*" else int(eid)), [])
             if any(row[0] == target for row in rows):
@@ -215,6 +312,11 @@ _LEVEL_NAMES = load_constant_table(_MAPPINGS / "evtx_const_levels.tsv", _code)
 _OPCODE_NAMES = load_constant_table(_MAPPINGS / "evtx_const_opcodes.tsv", _code)
 _TASK_NAMES = load_constant_table(_MAPPINGS / "evtx_const_security_tasks.tsv", _code)
 _MODULES = load_constant_table(_MAPPINGS / "evtx_const_modules.tsv", str)
+# The SDDL tokens of an ACE string, and the SID aliases, by Microsoft's names
+_ACE_TYPES = load_constant_table(_MAPPINGS / "evtx_const_ace_types.tsv", str)
+_ACE_FLAGS = load_constant_table(_MAPPINGS / "evtx_const_ace_flags.tsv", str)
+_ACE_RIGHTS = load_constant_table(_MAPPINGS / "evtx_const_ace_rights.tsv", str)
+_SID_ALIASES = load_constant_table(_MAPPINGS / "evtx_const_sid_aliases.tsv", str)
 _KEYWORD_BITS = {text: bit for bit, text in _KEYWORD_NAMES.items()}
 _FAILURE_BIT, _SUCCESS_BIT = _KEYWORD_BITS["Audit Failure"], _KEYWORD_BITS["Audit Success"]
 # every field the table names, in the order it first names them
@@ -512,6 +614,10 @@ def normalize_event(data: dict) -> dict:
             if value is None or str(value) in skip:
                 continue
             value = function(value)
+            if value is not None and _INDEX in target:  # item i to the field numbered i
+                items = value if isinstance(value, list) else [value]
+                doc.update({target.replace(_INDEX, str(i)): v for i, v in enumerate(items)})
+                break
             if value is not None:
                 doc[target] = value
                 break
