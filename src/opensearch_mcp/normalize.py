@@ -92,14 +92,41 @@ _TRANSFORMS = {
 _PARAMETERISED = {"kv": _kv, "hashes": _hash}
 
 
+def _code_text(table: dict, value) -> str | None:
+    """The text a cited table gives a numeric code, else None."""
+    return table.get(_num(value))
+
+
+def _flag_names(table: dict, value) -> list[str] | None:
+    """The names of the bits a numeric value sets, in the cited table's
+    order, else None. A set bit the table lacks gives no name."""
+    n = _num(value)
+    names = [text for bit, text in table.items() if n is not None and bit and n & bit == bit]
+    return names or None
+
+
+# The transforms whose parameter names a cited constant table, as
+# name:table (mappings/evtx_const_<table>.tsv)
+_TABLE_TRANSFORMS = {"code": _code_text, "flags": _flag_names}
+
+
 def _transform(name: str):
     """The function a row's transform cell names, or None for const; raises
-    KeyError on a name that isn't one, or a parameter that is empty or has
-    spaces around it."""
+    KeyError on a name that isn't one, a parameter that is empty or has
+    spaces around it, or a constant table that isn't there (ValueError on
+    one it can't trust)."""
     if name in _TRANSFORMS:
         return _TRANSFORMS[name]
     kind, sep, param = name.partition(":")
-    if not sep or not param or param != param.strip() or kind not in _PARAMETERISED:
+    if not sep or not param or param != param.strip():
+        raise KeyError(name)
+    if kind in _TABLE_TRANSFORMS:
+        path = _MAPPINGS / f"evtx_const_{param}.tsv"
+        if not (param.isascii() and param.replace("_", "").isalnum()) or not path.is_file():
+            raise KeyError(name)
+        table, apply = load_constant_table(path, _code), _TABLE_TRANSFORMS[kind]
+        return lambda v: apply(table, v)
+    if kind not in _PARAMETERISED:
         raise KeyError(name)
     return lambda v: _PARAMETERISED[kind](param, v)
 

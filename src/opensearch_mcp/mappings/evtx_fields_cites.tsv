@@ -59,3 +59,4 @@ WES-LEVEL	Microsoft Learn	https://learn.microsoft.com/en-us/windows/win32/wes/ev
 WES-OPCODE	Microsoft Learn	https://learn.microsoft.com/en-us/windows/win32/wes/eventmanifestschema-opcodetype-complextype
 NET-LEVEL	Microsoft Learn	https://learn.microsoft.com/en-us/dotnet/api/system.diagnostics.eventing.reader.standardeventlevel
 NET-KEYWORDS	Microsoft Learn	https://learn.microsoft.com/en-us/dotnet/api/system.diagnostics.eventing.reader.standardeventkeywords
+MS-SAMR-UAC	Microsoft Learn	https://learn.microsoft.com/en-us/openspecs/windows_protocols/ms-samr/b10cfda1-f24f-441b-8f43-80cb93e786ec

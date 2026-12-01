@@ -1,0 +1,8 @@
+code	text	cite
+0x1	Kernel Driver	MSL4697
+0x2	File System Driver	MSL4697
+0x8	Recognizer Driver	MSL4697
+0x10	Win32 Own Process	MSL4697
+0x20	Win32 Share Process	MSL4697
+0x110	Interactive Own Process	MSL4697
+0x120	Interactive Share Process	MSL4697
