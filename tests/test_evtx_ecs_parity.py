@@ -13,6 +13,8 @@ The records are synthetic, in the shapes pyevtx-rs gives.
 from __future__ import annotations
 
 import json
+import re
+from fnmatch import fnmatchcase
 from pathlib import Path
 
 import pytest
@@ -21,9 +23,31 @@ from opensearch_mcp import normalize
 from opensearch_mcp.normalize import normalize_event
 
 SRC = Path(normalize.__file__).resolve().parent / "mappings"
-TPROPS = json.loads((SRC / "evtx_ecs_template.json").read_text())["template"]["mappings"][
-    "properties"
-]
+TMAPPINGS = json.loads((SRC / "evtx_ecs_template.json").read_text())["template"]["mappings"]
+TPROPS, TDYNAMIC = TMAPPINGS["properties"], TMAPPINGS["dynamic_templates"]
+
+
+# the dynamic template for raw event data (D1): it declares no computed field
+RAW_RULE = "winlog_event_data_strings"
+
+
+def _mapping(field, raw=False) -> dict | None:
+    """The mapping a string field takes: its property, else the first dynamic
+    template whose path_match takes it, as OpenSearch tries them in order. The
+    raw event-data template counts only with raw."""
+    if field in TPROPS:
+        return TPROPS[field]
+    for entry in TDYNAMIC:
+        ((name, rule),) = entry.items()
+        if rule.get("match_mapping_type") == "string" and fnmatchcase(field, rule["path_match"]):
+            return rule["mapping"] if raw or name != RAW_RULE else None
+    return None
+
+
+def _typed(field) -> str | None:
+    return (_mapping(field) or {}).get("type")
+
+
 AUD = "Microsoft-Windows-Security-Auditing"
 SYSMON_CH, SYSMON = "Microsoft-Windows-Sysmon/Operational", "Microsoft-Windows-Sysmon"
 PS_CH, PS = "Microsoft-Windows-PowerShell/Operational", "Microsoft-Windows-PowerShell"
@@ -272,11 +296,18 @@ def _row_targets(system) -> set[str]:
     return {r[0] for r in rows}
 
 
+def _owns(owner: set[str], field: str) -> bool:
+    """Whether an owner names the field, a {n} target naming each index."""
+    return field in owner or any(
+        "{n}" in t and re.fullmatch(re.escape(t).replace(r"\{n\}", r"\d+"), field) for t in owner
+    )
+
+
 def _owner_faults(rec) -> dict[str, int]:
     """Each field the record's document holds that has no owner or more than one."""
     doc = normalize_event(rec)
     owners = (HEADER, DERIVED, CONSTANT, RAW, _row_targets(rec["Event"]["System"]))
-    counts = {f: sum(f in o for o in owners) for f in doc}
+    counts = {f: sum(_owns(o, f) for o in owners) for f in doc}
     return {f: n for f, n in counts.items() if n != 1}
 
 
@@ -315,14 +346,14 @@ def test_a_field_two_owners_write_is_a_fault(monkeypatch):
 @pytest.mark.parametrize("rec", [r[1] for r in ROWS], ids=IDS)
 def test_every_field_written_is_declared_with_its_type(rec):
     doc = normalize_event(rec)
-    types = {f: TPROPS.get(f, {}).get("type") for f in doc if f not in RAW}
-    want = {f: TYPES.get(f, types[f] if f in TPROPS else "declared") for f in types}
+    types = {f: _typed(f) for f in doc if f not in RAW}
+    want = {f: TYPES.get(f, types[f] if _mapping(f) else "declared") for f in types}
     assert types == want
 
 
 @pytest.mark.parametrize("field", [r[2] for r in ROWS], ids=IDS)
 def test_the_field_is_declared_with_its_type(field):
-    assert TPROPS.get(field, {}).get("type") == TYPES.get(field, "keyword")
+    assert _typed(field) == TYPES.get(field, "keyword")
 
 
 _ANSWERS = [{"type": "CNAME", "data": "a.example.test"}, {"type": "A", "data": "192.0.2.4"},
@@ -390,7 +421,7 @@ def test_a_derivation_writes_only_derived_fields(doc):
 
 @pytest.mark.parametrize("field", sorted({r[2] for r in DERIVE_ROWS}))
 def test_the_derived_field_is_declared_with_its_type(field):
-    assert TPROPS.get(field, {}).get("type") == TYPES.get(field, "keyword")
+    assert _typed(field) == TYPES.get(field, "keyword")
 
 
 def _computed_event_data_names() -> set[str]:
@@ -413,10 +444,35 @@ def test_a_computed_event_data_name_is_no_raw_data_name():
 def test_a_computed_event_data_field_is_kept_out_of_the_raw_catch_all():
     # the catch-all is for raw values (D1): a computed field has its own
     # mapping, the event-data rule's limit without its copy_to
+    # mapping (a {n} name's fields, by the first index and a later one: a template)
     names = _computed_event_data_names()
-    props = {n: TPROPS.get(f"winlog.event_data.{n}") for n in sorted(names)}
+    fields = {n.replace("{n}", i) for n in names for i in ("0", "12")}
+    props = {f: _mapping(f"winlog.event_data.{f}") for f in sorted(fields)}
     want = {"type": "keyword", "ignore_above": 8191}
-    assert ("NewUACList" in names, props) == (True, dict.fromkeys(names, want))
+    assert ("NewUACList" in names, props) == (True, dict.fromkeys(props, want))
+
+
+_COMPANION = {"type": "keyword", "ignore_above": 8191}
+
+
+def test_a_sacl_companion_takes_its_own_narrow_template_first():
+    first = [next(iter(e.values()))["path_match"] for e in TDYNAMIC[:2]]
+    got = {f: _mapping(f"winlog.event_data.{f}") for f in
+           ("NewSdSacl0Description", "NewSdSacl12Description", "OldSdSacl0Description",
+            "OldSdSacl12Description")}  # fmt: skip
+    assert (first, got) == (
+        ["winlog.event_data.NewSdSacl*Description", "winlog.event_data.OldSdSacl*Description"],
+        dict.fromkeys(got, _COMPANION),
+    )
+
+
+# holds on the code before this change: a raw name like a companion's stays in the catch-all
+@pytest.mark.parametrize(
+    "name", ["NewSdSomethingSacl0Description", "NewSdSacl0", "SdSacl0Description"]
+)
+def test_a_name_like_a_sacl_companion_stays_in_the_raw_catch_all(name):
+    raw = next(e[RAW_RULE] for e in TDYNAMIC if RAW_RULE in e)
+    assert _mapping(f"winlog.event_data.{name}", raw=True) == raw["mapping"]
 
 
 def test_every_cite_the_fields_table_names_is_in_the_cites_file():
@@ -533,3 +589,61 @@ def test_a_constant_table_keeps_its_file_order(tmp_path):
     path.write_text("code\ttext\tcite\n0x2\tb\tX\n1\ta\tX\n")
     table = normalize.load_constant_table(path, normalize._code)
     assert list(table.items()) == [(2, "b"), (1, "a")]
+
+
+# each ACE of a three-ACE SACL, and the string its numbered companion holds
+_ACES = [
+    ("(AU;CISA;KA;;;S-1-5-21-3457937927-2839227994-823803824-1104)",
+     "SYSTEM_AUDIT_ACE_TYPE; CONTAINER_INHERIT_ACE | SUCCESSFUL_ACCESS_ACE_FLAG; "
+     "KEY_ALL_ACCESS; ; ; S-1-5-21-3457937927-2839227994-823803824-1104"),
+    ("(AU;SAFA;DCLCRPCRSDWDWO;;;WD)",
+     "SYSTEM_AUDIT_ACE_TYPE; SUCCESSFUL_ACCESS_ACE_FLAG | FAILED_ACCESS_ACE_FLAG; "
+     "ADS_RIGHT_DS_DELETE_CHILD | ADS_RIGHT_ACTRL_DS_LIST | ADS_RIGHT_DS_READ_PROP | "
+     "ADS_RIGHT_DS_CONTROL_ACCESS | DELETE | WRITE_DAC | WRITE_OWNER; ; ; SDDL_EVERYONE"),
+    ("(AU;FA;0x1200a9;;;SY)",
+     "SYSTEM_AUDIT_ACE_TYPE; FAILED_ACCESS_ACE_FLAG; 0x1200a9; ; ; SDDL_LOCAL_SYSTEM"),
+]  # fmt: skip
+
+
+@pytest.mark.parametrize("side, other", [("NewSd", "OldSd"), ("OldSd", "NewSd")])
+def test_each_sacl_companion_describes_the_ace_of_its_number(side, other):
+    sacl = "S:ARAI" + "".join(ace for ace, _ in _ACES)
+    doc = normalize_event(_sec(4907, {side: sacl, other: "S:AI"}))
+    got = {k: v for k, v in doc.items() if "Sacl" in k}
+    want = {
+        f"winlog.event_data.{side}Sacl{i}Description": text for i, (_, text) in enumerate(_ACES)
+    }
+    assert got == want
+
+
+_N_TARGET = "winlog.event_data.NewSdSacl{n}Description"
+
+
+def _n_row(channel="Security", provider=AUD, target=_N_TARGET, sources="NewSd", skip="-",
+           cite="X") -> str:  # fmt: skip
+    return f"{channel}\t{provider}\t4907\t{target}\t{sources}\t{skip}\tnone\t{cite}\n"
+
+
+# holds on the code before this change: {n} is an index inside a target's last name
+def test_a_target_may_hold_an_index(tmp_path):
+    path = tmp_path / "evtx_fields.tsv"
+    path.write_text(_HEAD + _n_row())
+    assert [r[0] for r in normalize.load_fields_table(path)[("Security", AUD, 4907)]] == [
+        _N_TARGET
+    ]
+
+
+@pytest.mark.parametrize(
+    "cells",
+    [{"channel": "Security{n}"}, {"provider": AUD + "{n}"}, {"sources": "NewSd{n}"},
+     {"skip": "{n}"}, {"cite": "X{n}"}, {"target": "winlog.{n}.Description"},
+     {"target": "winlog.event_data.{n}"}, {"target": "winlog.event_data.A{n}B{n}"},
+     {"target": "winlog.event_data.A{n}.B"}],
+    ids=["channel", "provider", "sources", "skip", "cite", "not-the-last-name", "the-whole-name",
+         "twice", "then-a-name"],
+)  # fmt: skip
+def test_an_index_anywhere_else_raises(tmp_path, cells):
+    path = tmp_path / "evtx_fields.tsv"
+    path.write_text(_HEAD + _n_row(**cells))
+    with pytest.raises(ValueError):
+        normalize.load_fields_table(path)
