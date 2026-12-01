@@ -65,10 +65,11 @@ def parse_wer_file(file_path: Path) -> dict:
     slot = next(
         (k[5:] for k, v in sig.items() if k.startswith("name_") and v == "Exception Code"), None
     )
-    doc["wer.exception_code"] = sig.get(f"value_{slot}", "") if slot else ""
+    # a report naming no Exception Code keeps Sig[6], with no error.code
+    doc["wer.exception_code"] = sig.get(f"value_{slot}" if slot else "value_6", "")
     doc["wer.os_version"] = sig.get("dyn_value_1", "")
     doc["wer.report_dir"] = file_path.parent.name
-    if doc["wer.exception_code"]:
+    if slot and doc["wer.exception_code"]:
         doc["error.code"] = doc["wer.exception_code"]
 
     # Full text for searchability
