@@ -164,6 +164,9 @@ _TRANSFORMS = {
     "sacl": _sacl,
     "const": None,  # the row's sources are the value, always a list
 }
+# A DOMAIN\name split's two halves come from one source: the first the record
+# has. A half that source lacks is absent, never taken from the next source.
+_ONE_SOURCE = (_TRANSFORMS["name"], _TRANSFORMS["domain"])
 # The transforms a row names with a parameter, as name:parameter
 _PARAMETERISED = {"kv": _kv, "hashes": _hash}
 
@@ -613,6 +616,8 @@ def normalize_event(data: dict) -> dict:
             if value is None or str(value) in skip:
                 continue
             value = function(value)
+            if value is None and function in _ONE_SOURCE:
+                break
             if value is not None and _INDEX in target:  # item i to the field numbered i
                 items = value if isinstance(value, list) else [value]
                 doc.update({target.replace(_INDEX, str(i)): v for i, v in enumerate(items)})
