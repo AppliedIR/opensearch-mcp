@@ -18,6 +18,7 @@ opensearch-mcp writes Elastic Common Schema (ECS) fields for Windows event logs 
 
 ECS types below are from [ECS v9.5.0, generated/csv/fields.csv](https://raw.githubusercontent.com/elastic/ecs/v9.5.0/generated/csv/fields.csv) (sha256 `47478d2f00febba98fbd4a137c309aa396acaef5667261ba96ff647af5e39c7b`).
 
+- **`user.name` and `user.domain`** in a record with no rows of its own come from one source field: the first of `TargetUserName` and `User` the record has. A `DOMAIN\name` value gives both. A value with no domain, such as `TargetUserName` `bob`, gives `user.name` only: `user.domain` is never taken from another field, which can name another account.
 - **`related.hosts`** is `keyword`, an array, in ECS. We fill it from `source.domain`, `destination.domain` and `dns.question.name` where the record sets them.
 - **`process.command_line`** is `wildcard` in ECS, with a `process.command_line.text` multi-field of type `match_only_text`. Our EVTX template maps it as `text` with a `keyword` sub-field (`ignore_above` 2048), as releases before 0.6.6.3 did. Changing it is a later mapping migration. `process.parent.pid` is `long`, as in ECS.
 - **`log.level`** for level 0 is `information`. Level 0 is `LogAlways` ([StandardEventLevel](https://learn.microsoft.com/en-us/dotnet/api/system.diagnostics.eventing.reader.standardeventlevel)); Security auditing records carry it, and Windows shows them as Information.
