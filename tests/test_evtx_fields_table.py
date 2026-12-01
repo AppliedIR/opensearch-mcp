@@ -877,6 +877,9 @@ ONE_SOURCE = [
     ("target-no-domain", {"TargetUserName": "bob", "User": "CONTOSO\\alice"}, ("bob", ABSENT)),
     ("target-domain", {"TargetUserName": "FABRIKAM\\bob", "User": "CONTOSO\\alice"},
      ("bob", "FABRIKAM")),
+    # the first source binds the name too: an empty name half is no name, never User's
+    ("target-name-empty", {"TargetUserName": "EXAMPLE\\", "User": "CONTOSO\\alice"},
+     (ABSENT, "EXAMPLE")),
 ]  # fmt: skip
 
 
