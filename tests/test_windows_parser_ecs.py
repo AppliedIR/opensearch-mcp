@@ -203,8 +203,8 @@ APPCRASH = _wer(
      ("Fault Module Version", "10.0.19041.2364"), ("Fault Module Timestamp", "a1b2c3d4"),
      ("Exception Code", "c0000005"), ("Exception Offset", "000000000009e8a4")],
 )  # fmt: skip
-# BEX64 as the public report layout gives it (Exception Code is Sig[7]) until a real
-# report is in the samples
+# BEX64 crafted to the public problem-signature layout (Exception Offset Sig[6], Exception
+# Code Sig[7]; learn.microsoft.com/answers/a/12865545); not observed in a real report
 BEX64 = _wer(
     "BEX64",
     [("Application Name", "app.exe"), ("Application Version", "1.0.0.0"),
@@ -305,19 +305,20 @@ RECMD = (
     "Microsoft\\Windows\\CurrentVersion\\RunOnce,Once,RegSz,C:\\Tools\\once.exe,,,,False,"
     "False,2023-01-25 14:31:00,\n"
 )
-# MFTECmd: a stand-in header until a real run's line 1 replaces it
+# MFTECmd $MFT: the header is the tool's measured line 1 (MFTECmd on an mkntfs-made $MFT,
+# the same on two cluster sizes); the row is crafted
 MFT = (
     "EntryNumber,SequenceNumber,InUse,ParentEntryNumber,ParentSequenceNumber,ParentPath,"
     "FileName,Extension,FileSize,ReferenceCount,ReparseTarget,IsDirectory,HasAds,IsAds,SI<FN,"
     "uSecZeros,Copied,SiFlags,NameType,Created0x10,Created0x30,LastModified0x10,"
     "LastModified0x30,LastRecordChange0x10,LastRecordChange0x30,LastAccess0x10,LastAccess0x30,"
     "UpdateSequenceNumber,LogfileSequenceNumber,SecurityId,ObjectIdFileDroid,LoggedUtilStream,"
-    "ZoneIdContents,SourceFile\n"
+    "ZoneIdContents,SourceFile,ResidentDataBase64,ResidentDataHex,ResidentDataASCII\n"
     "105432,3,True,5822,2,.\\Users\\jdoe\\Downloads,tool.exe,.exe,73728,1,,False,False,False,"
     "False,False,False,Archive,DosWindows,2023-01-25 14:30:00.1234567,2023-01-25 14:30:00.1234567,"
     "2023-01-25 14:31:00.1234567,2023-01-25 14:30:00.1234567,2023-01-25 14:32:00.1234567,"
     "2023-01-25 14:30:00.1234567,2023-01-25 14:33:00.1234567,2023-01-25 14:30:00.1234567,"
-    "123456789,0,1234,,,,C:\\$MFT\n"
+    "123456789,0,1234,,,,C:\\$MFT,,,\n"
 )
 PECMD = (
     "SourceFilename,SourceCreated,SourceModified,SourceAccessed,ExecutableName,Hash,Size,"
@@ -440,14 +441,17 @@ def timeline_scan(tmp_path):
     return _csv(tmp_path, "WxTCmd_Activity", WXTCMD, "timeline", "timeline")
 
 
-# LECmd, JLECmd, RBCmd and MFTECmd $J: stand-in headers (the mapped columns and their
-# neighbours) until a real run's line 1 replaces them. Each CSV has a row with the key
-# column and a row without it.
+# LECmd, RBCmd and MFTECmd $J: the headers are the tools' measured line 1 (LECmd on a
+# public sample .lnk, RBCmd on crafted $I version 1 and 2 files, MFTECmd on crafted
+# USN_RECORD_V2 records). JLECmd: a stand-in header (the mapped columns and their
+# neighbours) until a real run's line 1 replaces it. The rows are crafted; each CSV has a
+# row with the key column and a row without it.
 LECMD_HEADER = (
     "SourceFile,SourceCreated,SourceModified,SourceAccessed,TargetCreated,TargetModified,"
     "TargetAccessed,FileSize,RelativePath,WorkingDirectory,FileAttributes,HeaderFlags,"
     "DriveType,VolumeSerialNumber,VolumeLabel,LocalPath,NetworkPath,CommonPath,Arguments,"
-    "TargetIDAbsolutePath,Name"
+    "TargetIDAbsolutePath,TargetMFTEntryNumber,TargetMFTSequenceNumber,MachineID,"
+    "MachineMACAddress,MACVendor,TrackerCreatedOn,ExtraBlocksPresent"
 )
 JLECMD_HEADER = (
     "SourceFile,SourceCreated,SourceModified,SourceAccessed,AppId,AppIdDescription,EntryNumber,"
@@ -455,7 +459,7 @@ JLECMD_HEADER = (
     "TargetAccessed,FileSize,RelativePath,WorkingDirectory,FileAttributes,LocalPath,CommonPath,"
     "TargetIDAbsolutePath,Arguments"
 )
-RBCMD_HEADER = "SourceName,FileType,FileName,FileSize,DeletedOn,Removed"
+RBCMD_HEADER = "SourceName,FileType,FileName,FileSize,DeletedOn"
 USN_HEADER = (
     "Name,Extension,EntryNumber,SequenceNumber,ParentEntryNumber,ParentSequenceNumber,"
     "ParentPath,UpdateSequenceNumber,UpdateTimestamp,UpdateReasons,FileAttributes,"
@@ -473,9 +477,9 @@ def _tables(header, *rows):
 LECMD = _tables(
     LECMD_HEADER,
     {"SourceFile": "C:\\Users\\jdoe\\Desktop\\tool.lnk", **TIMES, "FileSize": "73728",
-     "LocalPath": TOOL, "Name": "Tool shortcut"},
+     "LocalPath": TOOL},
     {"SourceFile": "C:\\Users\\jdoe\\Desktop\\plan.lnk", **TIMES, "FileSize": "2048",
-     "NetworkPath": "\\\\FS01\\share", "CommonPath": "docs\\plan.docx", "Name": "Plan"},
+     "NetworkPath": "\\\\FS01\\share", "CommonPath": "docs\\plan.docx"},
 )  # fmt: skip
 JLECMD = _tables(
     JLECMD_HEADER,
@@ -490,10 +494,9 @@ JLECMD = _tables(
 RBCMD = _tables(
     RBCMD_HEADER,
     {"SourceName": "C:\\$Recycle.Bin\\S-1-5-21-1-2-3-1001\\$IABC123.exe", "FileType": "$I",
-     "FileName": TOOL, "FileSize": "73728", "DeletedOn": "2023-01-25 14:40:00",
-     "Removed": "False"},
+     "FileName": TOOL, "FileSize": "73728", "DeletedOn": "2023-01-25 14:40:00"},
     {"SourceName": "C:\\$Recycle.Bin\\S-1-5-21-1-2-3-1001\\$IDEF456", "FileType": "$I",
-     "FileSize": "4096", "DeletedOn": "2023-01-25 14:41:00", "Removed": "False"},
+     "FileSize": "4096", "DeletedOn": "2023-01-25 14:41:00"},
 )  # fmt: skip
 USN = _tables(
     USN_HEADER,
