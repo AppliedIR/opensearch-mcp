@@ -457,9 +457,20 @@ class TestPatchFlattenedIndices:
 
         patterns = json.loads(_JSON_TEMPLATE.read_text())["index_patterns"]
         patterns += json.loads(_DELIMITED_TEMPLATE.read_text())["index_patterns"]
-        read = client.indices.get_mapping.call_args.kwargs["index"].split(",")
+        read = _flattened_read(client)
         assert sorted(read) == sorted(patterns)
         assert result["patched_indices"]["patched"] == ["old"]
+
+
+def _flattened_read(client) -> list[str]:
+    """The index patterns patch_flattened_indices read, picked by its
+    filter_path: the install reads mappings again after it."""
+    reads = [
+        c
+        for c in client.indices.get_mapping.call_args_list
+        if c.kwargs.get("filter_path") == "*.mappings.dynamic_templates"
+    ]
+    return reads[-1].kwargs["index"].split(",")
 
 
 _ALL_COMPOSING = ["case-*-json-*", "case-*-delim-*", "case-*-zeek-*", "case-*-bodyfile-*"]
@@ -493,7 +504,7 @@ class TestAnUnreadableTemplateFile:
 
     @staticmethod
     def _read(client) -> list[str]:
-        return client.indices.get_mapping.call_args.kwargs["index"].split(",")
+        return _flattened_read(client)
 
     def test_a_template_that_composes_nothing(self, scratch_mappings):
         (scratch_mappings / "csv_template.json").write_text("{ not json")
