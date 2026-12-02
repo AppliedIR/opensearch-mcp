@@ -382,7 +382,7 @@ class TestMissingConnection:
                 mock_client = MagicMock()
                 mock_client.cluster.health.side_effect = Exception("Connection refused")
                 mock_gc.return_value = mock_client
-                with pytest.raises(RuntimeError, match="not running"):
+                with pytest.raises(RuntimeError, match="OpenSearch is not answering"):
                     _get_os()
         finally:
             srv._client = old_client

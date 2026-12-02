@@ -1,6 +1,7 @@
-"""When OpenSearch doesn't answer, a tool's reply says only what it saw and
-gives the examiner the one command that shows the service's state. No reply
-tells anyone to start it: the examiner decides that."""
+"""When OpenSearch doesn't answer, or answers but refuses the credentials, a
+tool's reply says only what it saw and gives the examiner the one command that
+shows the service's state. No reply tells anyone to start it: the examiner
+decides that."""
 
 from __future__ import annotations
 
@@ -9,6 +10,7 @@ from pathlib import Path
 from unittest.mock import MagicMock
 
 import pytest
+from opensearchpy.exceptions import AuthenticationException, AuthorizationException
 
 import opensearch_mcp
 from opensearch_mcp import server as srv
@@ -40,6 +42,24 @@ def test_a_cluster_that_does_not_answer_is_said_as_seen_with_the_status_command(
     for word in ("setup-opensearch.sh", "docker", NEVER, "not running"):
         assert word not in text, (word, text)
     assert srv._client is None  # the next call makes a new client and probes again
+
+
+@pytest.mark.parametrize(
+    "refused, status", [(AuthenticationException, 401), (AuthorizationException, 403)]
+)
+def test_a_cluster_that_refuses_the_credentials_is_said_as_answered(cluster, refused, status):
+    cluster.cluster.health.side_effect = refused(status, "security_exception", {})
+    with pytest.raises(RuntimeError) as e:
+        srv._get_os()
+    text = str(e.value)
+    assert text.startswith(
+        "OpenSearch answered but refused the credentials in ~/.vhir/opensearch.yaml: "
+    ), text
+    assert str(status) in text, text
+    assert text.endswith(STATUS), text
+    for word in ("not answering", "setup-opensearch.sh", "docker", NEVER, "not running"):
+        assert word not in text, (word, text)
+    assert srv._client is None
 
 
 def test_a_cluster_that_answers_gives_its_client(cluster):

@@ -13,6 +13,7 @@ from pathlib import Path
 import pydantic_core
 from mcp.server.fastmcp import FastMCP
 from opensearchpy.exceptions import (
+    AuthenticationException,
     AuthorizationException,
     ConnectionTimeout,
     RequestError,
@@ -443,7 +444,7 @@ def reset_enrichment_state() -> None:
 
 _client = None
 _client_verified = False
-# After saying what it saw, a reply whose cause is OpenSearch not answering gives
+# After saying what it saw (no answer, or its credentials refused), a reply gives
 # the examiner's command that shows the service's state; never one that starts it
 _ASK_STATUS = "Ask the examiner to run: vhir service status"
 
@@ -465,6 +466,12 @@ def _get_os():
             _client.cluster.health(request_timeout=10)  # a probe: its own short limit
             _client_verified = True
             _install_settled, _install_at = False, None  # each verified connection installs
+        except (AuthenticationException, AuthorizationException) as e:  # a 401 or 403 answers
+            _client = None
+            raise RuntimeError(
+                "OpenSearch answered but refused the credentials in ~/.vhir/opensearch.yaml: "
+                f"{e}\n{_ASK_STATUS}"
+            ) from e
         except Exception as e:
             _client = None
             raise RuntimeError(f"OpenSearch is not answering: {e}\n{_ASK_STATUS}") from e

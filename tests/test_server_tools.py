@@ -75,7 +75,7 @@ class TestGetOs:
         mock_client = MagicMock()
         mock_client.cluster.health.side_effect = Exception("Connection refused")
         with patch("opensearch_mcp.server.get_client", return_value=mock_client):
-            with pytest.raises(RuntimeError, match="not running"):
+            with pytest.raises(RuntimeError, match="OpenSearch is not answering"):
                 _get_os()
 
     def test_caches_client_on_second_call(self):
