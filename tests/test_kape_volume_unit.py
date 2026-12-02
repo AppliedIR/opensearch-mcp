@@ -406,7 +406,7 @@ def test_an_lvm_volume_with_no_file_system_beside_one_with_keeps_its_note():
 def no_case_preview(monkeypatch):
     from opensearch_mcp import server
 
-    monkeypatch.setattr(server, "_scan_case_dir", lambda case_id="": None)
+    monkeypatch.setattr(server, "_scan_case_dir", lambda case_id="", res=None: None)
     return lambda image: server._container_scan(image, "ewf", "")
 
 

@@ -368,7 +368,7 @@ def test_a_time_window_keeps_its_wrapper_and_the_check_asks_about_the_index_sear
 @pytest.mark.parametrize("tool", ["idx_count", "idx_aggregate", "idx_timeline"])
 def test_the_unconfirmed_hosts_count_searches_the_same_clause(run, tool, monkeypatch):  # noqa: F811
     q = "winlog.channel:Security AND event.code:4624"
-    monkeypatch.setattr(srv, "_host_review", lambda case_id="": ({"k1"}, ""))
+    monkeypatch.setattr(srv, "_host_review", lambda case_id="", res=None: ({"k1"}, ""))
     cluster = Validating(answer(read(CLEAN)))
     run(cluster, tool, **tools(q, DELIM)[tool])
     searches = [json.loads(c[2]) for c in cluster.calls if c[0] == "search"]

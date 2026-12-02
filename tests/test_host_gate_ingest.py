@@ -402,7 +402,7 @@ def test_a_launch_that_cannot_know_yet_says_where_to_look(gate, monkeypatch):
 
 
 def _review(monkeypatch, keys, note=""):
-    monkeypatch.setattr(srv, "_host_review", lambda case_id="": (set(keys), note))
+    monkeypatch.setattr(srv, "_host_review", lambda case_id="", res=None: (set(keys), note))
 
 
 def test_search_hits_from_unconfirmed_machines_are_marked(monkeypatch):

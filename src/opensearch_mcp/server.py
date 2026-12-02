@@ -471,13 +471,13 @@ _MAX_LIST_ITEMS = 100
 _MAX_NESTING = 64
 
 
-def _host_review(case_id: str = "") -> tuple[set[str], str]:
+def _host_review(case_id: str = "", res: CaseResolution | None = None) -> tuple[set[str], str]:
     """The machine keys the examiner hasn't confirmed (proposed by Start now,
     or new), and the rename-incomplete note while a host operation is
     unfinished. Both empty when the case has no host logs."""
     from sift_common import host_identity as hi
 
-    case_dir = _scan_case_dir(case_id)
+    case_dir = _scan_case_dir(case_id, res)
     if case_dir is None:
         return set(), ""
     try:
@@ -493,11 +493,14 @@ def _host_review(case_id: str = "") -> tuple[set[str], str]:
 
 
 def _annotate_hosts(resp: dict, case_id: str, client=None, index="", query_body=None,
-                    field: str = "", hits=None) -> dict:  # fmt: skip
+                    field: str = "", hits=None, res=None) -> dict:  # fmt: skip
     """Mark what came from machines the examiner hasn't confirmed: each search
     hit (`host_unconfirmed`), or for a count, aggregate or timeline the number
-    of documents, per bucket for an aggregate. Adds the rename-incomplete note."""
-    keys, note = _host_review(case_id)
+    of documents, per bucket for an aggregate. Adds the rename-incomplete note.
+    A query passes its case as it started (`case_id`, and `res`: `_call_case`),
+    so a case switched mid-call doesn't mark its hits with another case's
+    machines."""
+    keys, note = _host_review(case_id, res)
     if note:
         resp["host_note"] = note
     if not keys:
@@ -1012,11 +1015,17 @@ def _with_host_list_hint(resp: dict, case_id: str = "") -> dict:
     return resp
 
 
-def _scan_case_dir(case_id: str = ""):
+def _scan_case_dir(case_id: str = "", res: CaseResolution | None = None):
+    """The folder of `case_id` (else the active case) when it holds a
+    CASE.yaml. With `res`, a call's case as it started, that case's own
+    folder is used when it has this name: the active case isn't read again."""
     from opensearch_mcp.write_context import case_dir_for
 
     cid = case_id or _get_active_case() or ""
-    d = case_dir_for(cid) if cid else None
+    if res is not None and res.outcome == "case" and cid and Path(res.path).name == cid:
+        d = Path(res.path)
+    else:
+        d = case_dir_for(cid) if cid else None
     return d if d is not None and (d / "CASE.yaml").is_file() else None
 
 
@@ -1981,7 +1990,7 @@ def idx_search(
 
     _add_shimcache_reminder(resp, index, docs)
     _query_note(resp, client, index, clause)
-    _annotate_hosts(resp, case_id, hits=result["hits"]["hits"])
+    _annotate_hosts(resp, case_id or active, hits=result["hits"]["hits"], res=res)
     return _logged_query(
         resp,
         res,
@@ -2037,7 +2046,7 @@ def idx_count(
     resp = {"count": count, **_shard_gap(result, case_id)}
     _add_hint(resp, _stale_dates_hint(client, index, query))
     _query_note(resp, client, index, clause)
-    _annotate_hosts(resp, case_id, client, index, clause)
+    _annotate_hosts(resp, case_id or active, client, index, clause, res=res)
     return _logged_query(
         resp,
         res,
@@ -2112,7 +2121,7 @@ def idx_aggregate(
         **_shard_gap(result, case_id),
     }
     _query_note(resp, client, index, clause)
-    _annotate_hosts(resp, case_id, client, index, clause, field)
+    _annotate_hosts(resp, case_id or active, client, index, clause, field, res=res)
     return _logged_query(
         resp,
         res,
@@ -2263,7 +2272,7 @@ def idx_timeline(
         bound = time_from and f'@timestamp:["{time_from}" TO *]'
         _add_hint(resp, _late_note(late, top, "aren't in this timeline", query, bound))
     _query_note(resp, client, index, clause)
-    _annotate_hosts(resp, case_id, client, index, query_body)
+    _annotate_hosts(resp, case_id or active, client, index, query_body, res=res)
     return _logged_query(
         resp,
         res,
@@ -2536,11 +2545,13 @@ def _name_unknown_counts(resp: dict, names: list[str]) -> None:
 
 
 def _failed_artifact_warnings(
-    cid: str, docs_by_index: dict[str, int | None], host_docs=None
+    cid: str, docs_by_index: dict[str, int | None], host_docs=None,
+    res: CaseResolution | None = None,
 ) -> list[str]:
     """One warning per (host, artifact) whose most recent ingest failed and left
     an index: it may hold only part of the artifact. Read from the case audit
-    log, which outlives the ingest status files."""
+    log, which outlives the ingest status files: the audit folder of `res`, the
+    call's case as it started, when given."""
     from sift_common.host_identity import spelling
 
     from opensearch_mcp.ingest import ARTIFACT_NAMES
@@ -2550,7 +2561,7 @@ def _failed_artifact_warnings(
     # an EZ tool's own index suffix; the others, the evtx parser's own entries
     # (ingest_evtx) among them, are indexed by name
     suffix = {n: TOOLS[n].index_suffix if n in TOOLS else n for n in ARTIFACT_NAMES}
-    audit_dir = audit._get_audit_dir()  # where the ingest workers' entries go
+    audit_dir = audit._get_audit_dir(res)  # where the ingest workers' entries go
     dirs = [audit_dir] if audit_dir else []
     # and the case's own audit dir when it isn't the active case's
     if cid and not any(s in cid for s in ("..", "/", "\\")):
@@ -3007,7 +3018,7 @@ def idx_case_summary(case_id: str = "", include_fields: bool = False) -> dict:
             except Exception:
                 return None, True
 
-        partial = _failed_artifact_warnings(cid, docs_by_index, host_docs)
+        partial = _failed_artifact_warnings(cid, docs_by_index, host_docs, res)
     except OSError as e:
         partial = [f"Could not read the ingest audit log: {e}"]
     if partial:
@@ -4788,7 +4799,7 @@ def idx_list_detections(
     limit = min(limit, 500)
     client = _get_os()
     active, res = _call_case()
-    hb_index = _hayabusa_index(active, client=client)
+    hb_index = _hayabusa_index(active, client=client) if active else ""
 
     # Fetch more than requested when filtering by severity (API doesn't support it)
     fetch_size = limit * 3 if severity else limit
@@ -4816,7 +4827,7 @@ def idx_list_detections(
                 if hb_count:
                     resp["suggestion"] = (
                         f"Sigma detectors unavailable. {hb_count:,} Hayabusa alerts available. "
-                        f"Query: {_hayabusa_query(_HAYABUSA_TOP_QUERY, hb_index, client=client)}"
+                        f"Query: {_hayabusa_query(_HAYABUSA_TOP_QUERY, hb_index, active, client)}"
                     )
                 else:
                     resp["suggestion"] = "Sigma detectors unavailable on OpenSearch 3.5. " + (
@@ -4827,7 +4838,7 @@ def idx_list_detections(
             except Exception:
                 resp["suggestion"] = (
                     "Sigma detectors unavailable. Check Hayabusa: "
-                    f"{_hayabusa_query('Level:*', hb_index, client=client)}"
+                    f"{_hayabusa_query('Level:*', hb_index, active, client)}"
                 )
             return _logged_query(  # the normal answer on OpenSearch 3.5: recorded too
                 resp,
@@ -4881,7 +4892,7 @@ def idx_list_detections(
             if hb_count:
                 hayabusa_hint = (
                     f"No Sigma detections. {hb_count:,} Hayabusa alerts available. "
-                    f"Query: {_hayabusa_query(_HAYABUSA_TOP_QUERY, hb_index, client=client)}"
+                    f"Query: {_hayabusa_query(_HAYABUSA_TOP_QUERY, hb_index, active, client)}"
                 )
             else:
                 hayabusa_hint = "No Sigma detections (disabled on OpenSearch 3.5). " + (
@@ -4943,7 +4954,7 @@ def idx_host_inventory(case_id: str = "", offset: int = 0, limit: int = 50) -> d
     from sift_common import host_identity as hi
 
     active, res = _call_case(case_id)
-    case_dir = _scan_case_dir(case_id or active)
+    case_dir = _scan_case_dir(case_id or active, res)
     if case_dir is None:
         return {"error": "No case: give case_id, or activate a case first."}
     try:
