@@ -26,8 +26,8 @@ ORDER = [
     (["amcache", "mft", "shimcache"], "amcache"),
     (["mft", "shimcache"], "event_logs_security"),
 ]
-HINT_START = "Call suggest_tools("
-HINT_TAIL = "on sift-mcp for deep analysis tools beyond OpenSearch queries"
+HINT_START = "sift-mcp's suggest_tools lists the tools for "
+HINT_TAIL = "for deep analysis beyond OpenSearch queries."
 
 _CHILD = """
 import json, sys

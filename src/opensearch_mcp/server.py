@@ -3584,8 +3584,8 @@ def idx_ingest_status(case_id: str = "") -> dict:
                     example_type = "amcache"
                     break
             next_steps.append(
-                f"Call suggest_tools(artifact_type='{example_type}') on sift-mcp "
-                "for deep analysis tools beyond OpenSearch queries"
+                f"sift-mcp's suggest_tools lists the tools for {example_type} artifacts, "
+                "for deep analysis beyond OpenSearch queries."
             )
             s["next_steps"] = next_steps
 
