@@ -1499,16 +1499,18 @@ def test_a_call_not_recorded_leaves_out_the_hosts_its_warning_crowds_out(
         assert "not recorded" in out["warning"] and ("hosts_note" in out or at), at
 
 
-def test_a_call_with_no_case_keeps_the_hosts_its_shorter_note_leaves_room_for(
+def test_a_call_with_no_case_leaves_out_the_hosts_its_note_crowds_out_and_says_where(
     run,  # noqa: F811
     monkeypatch,
 ):
-    pad, call = _edge(run, monkeypatch)  # an audit_id would crowd the hosts out here
-    monkeypatch.setattr(srv.audit, "record", lambda **kw: AuditOutcome("no_case"))
-    out = call(pad)
-    assert out["audit"].startswith("not recorded") and "audit_id" not in out
-    assert out["hosts"] and "hosts_note" not in out and TYPES[0] in out["artifacts"]
-    assert len(_sent(out)) <= LIMIT
+    pad, call = _edge(run, monkeypatch)  # the hosts fit by a few bytes, with an audit_id
+    monkeypatch.setattr(srv.audit, "record", lambda **kw: OUTCOMES["no_case"])  # longer
+    out = call(pad - 1)
+    assert out["audit"] == _note(OUTCOMES["no_case"]) and "audit_id" not in out
+    assert len(_sent(out)) <= LIMIT and TYPES[0] in out["artifacts"] and "hosts" not in out
+    note = out["hosts_note"]  # what was left out, and the tool that lists it
+    assert "left out" in note and "idx_host_inventory" in note
+    assert callable(srv.idx_host_inventory)
 
 
 def _ladders(monkeypatch):
