@@ -5,6 +5,9 @@ preview, the shard-capacity refusal and the launch.
 The MCP tool runs up to the spawn (test_ingest_log_path.launch: the cluster,
 the spawn and the status are stubbed). The real srv.audit.log is wrapped, so
 each call's params are what the writer was given.
+
+An include or exclude name the run doesn't know is refused before any entry, so
+no entry records a scope the run would have ignored.
 """
 
 from __future__ import annotations
@@ -16,7 +19,8 @@ import pytest
 from _helpers import make_windows_tree
 from test_ingest_log_path import launch  # noqa: F401
 
-from opensearch_mcp import shard_capacity
+from opensearch_mcp import ingest, shard_capacity
+from opensearch_mcp.tools import TOOLS
 
 GIVEN = {
     "hostname": "h",
@@ -156,3 +160,43 @@ def test_guard_a_case_relative_path_is_recorded_as_read(logged, given):
     recorded = _entry(seen)["params"]["path"]
     assert recorded == str(case_dir / given), recorded
     assert recorded != given
+
+
+# Every name the run tests include and exclude against: the EZ tools, the plaso
+# and custom artifact sets, and the CLI's "evtx" switch
+KNOWN = set(TOOLS) | ingest._PLASO_ARTIFACTS | ingest._CUSTOM_ARTIFACTS | {"evtx"}
+
+
+def _preview(srv, evidence, **given) -> dict:
+    return srv.idx_ingest(path=str(evidence / "host-a"), dry_run=True, **given)
+
+
+@pytest.mark.parametrize("arg", ["include", "exclude"])
+@pytest.mark.parametrize("given", [["jumplist"], ["mft,bogus"]], ids=["typo", "joined"])
+def test_red_a_name_the_run_does_not_know_is_refused(logged, arg, given):
+    srv, evidence, seen = logged
+    got = _preview(srv, evidence, **{arg: given})
+    unknown = given[0].split(",")[-1]
+    assert "error" in got, got
+    assert arg in got["error"] and repr(unknown) in got["error"], got
+    assert not [k for k in seen if k.get("tool") == "idx_ingest"], seen
+
+
+def test_red_the_refusal_lists_every_accepted_name(logged):
+    srv, evidence, _seen = logged
+    got = _preview(srv, evidence, include=["jumplist"])
+    listed = got.get("error", "").partition("Accepted names: ")[2].removesuffix(".")
+    assert set(listed.split(", ")) == KNOWN, got
+
+
+def test_ctl_every_known_name_is_accepted(logged):
+    srv, evidence, _seen = logged
+    got = _preview(srv, evidence, include=sorted(KNOWN))
+    assert "error" not in got, got
+
+
+@pytest.mark.parametrize("given", [[" MFT "], []], ids=["case-and-space", "empty"])
+def test_ctl_a_name_as_the_cli_reads_it_and_an_empty_list_are_accepted(logged, given):
+    srv, evidence, _seen = logged
+    got = _preview(srv, evidence, include=given, exclude=given)
+    assert "error" not in got, got
