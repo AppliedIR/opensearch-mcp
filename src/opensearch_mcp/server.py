@@ -210,7 +210,8 @@ _UNVALUED_ADVICE = (  # 8,191: triage.value's ignore_above (triage_remote and th
     "Values triage judged SUSPICIOUS in these artifacts are missing from the hosts above, not "
     "absent, for one of two causes. Triage judged them before it recorded which value it judged: "
     "running idx_enrich_triage again records them. Or a value is longer than 8,191 characters, "
-    "so it is kept in its record but can't be searched: idx_get_event reads it there."
+    "so a search for it finds nothing: once its records are found another way, by host, time "
+    "or a shorter field, in the indices named, idx_get_event reads them whole."
 )
 _DETECTIONS_ADVICE = (
     "The Hayabusa alerts in these indices could not be counted, so their rules are missing from "
@@ -270,7 +271,8 @@ def _case_leads(client, cid: str, scope, names=(), beside=None) -> dict | None:
         ]
 
     hosts: dict = {}
-    # a: up to three of the indices holding a value; m: how many hold it (exact below 3000)
+    # a: up to three of the indices holding a value; m: how many hold it (approximate above
+    # 3000, the cardinality's precision_threshold)
     why = {"r": {"top_hits": {"size": 1, "_source": ["triage.reason"]}},
            "a": {"terms": {"field": "_index", "size": 3}},
            "m": {"cardinality": {"field": "_index"}}}  # fmt: skip
