@@ -210,15 +210,26 @@ _DETECTIONS_ADVICE = (
     "The Hayabusa alerts in these indices could not be counted, so their rules are missing from "
     "the hosts above, not absent: idx_list_detections lists the alerts by severity."
 )
+_LEADS_LEFT_OUT = (
+    "The leads (each host's suspicious values and top rules) are left out to fit beside the "
+    "first artifact type: {}."
+)
+_LEADS_ELSEWHERE = {  # by include_fields: where the AI finds them then
+    True: "this tool returns them with include_fields false",
+    False: (
+        "idx_list_detections lists the alerts by severity, and idx_search finds the records "
+        "triage judged SUSPICIOUS"
+    ),
+}
 
 
-def _case_leads(client, cid: str, scope, names=(), beside=None) -> dict:
+def _case_leads(client, cid: str, scope, names=(), beside=None) -> dict | None:
     """Per host, the top 3 values triage judged SUSPICIOUS (the value each stamp records) and
     the top 3 Hayabusa rules high and above, fitted to a quarter of the reply, and to `beside`
     (the reply's size with them, when given): each list shortens before any host is left out.
     An artifact stamped before triage recorded the value it judged, or that a count could not
-    read, is named with what to do for what it holds: never left out silently. {} when even
-    the shortest leads don't fit beside."""
+    read, is named with what to do for what it holds: never left out silently. {} when there
+    are none; None when even the shortest leads don't fit beside (the caller says so)."""
     from fnmatch import fnmatchcase
 
     from opensearch_mcp.case_scope import artifact_type
@@ -301,7 +312,7 @@ def _case_leads(client, cid: str, scope, names=(), beside=None) -> dict:
     if k == 0:  # one each does not fit: the hosts with the most alerts first
         out, _ = fit_reply(lambda n: cut(1, n), len(order), size)
     if beside and beside(out) > REPLY_BYTES:  # the page's first type comes before the leads
-        return {}
+        return None
     return out
 
 
@@ -3552,8 +3563,11 @@ def idx_case_summary(case_id: str = "", include_fields: bool = False, offset: in
         return no_hosts(types_page(n))
 
     # The leads, on the first page only, take the room its first type leaves (that type is
-    # judged above without them): they shorten, and the next types go to the next page
-    pad = {"returned": 10**9, "next_offset": 10**9, "page_note": "n" * 1000, "audit_id": "a" * 64}
+    # judged above without them): they shorten, and the next types go to the next page. With
+    # no room even for the shortest, the first page says they are left out and where they are
+    left_out = _LEADS_LEFT_OUT.format(_LEADS_ELSEWHERE[bool(include_fields)])
+    pad = {"returned": 10**9, "next_offset": 10**9, "page_note": "n" * 1000, "audit_id": "a" * 64,
+           "leads_note": left_out}  # fmt: skip
     least = types_page(min(1, len(types)))
     if types and _reply_bytes(_cut_to({**least, **pad}, _MAX_FIELD_CHARS)) > REPLY_BYTES:
         least = bare(1)  # the first type fits only with every host list left out
@@ -3561,9 +3575,12 @@ def idx_case_summary(case_id: str = "", include_fields: bool = False, offset: in
     def beside(leads: dict) -> int:  # the first page's least, as sent, with these leads
         return _reply_bytes(_cut_to({**least, "leads": leads, **pad}, _MAX_FIELD_CHARS))
 
-    case_indices = [i["index"] for i in indices]
-    if not offset and (leads := _case_leads(client, cid, scope, case_indices, beside=beside)):
-        resp["leads"] = leads
+    if not offset:
+        leads = _case_leads(client, cid, scope, [i["index"] for i in indices], beside=beside)
+        if leads:
+            resp["leads"] = leads
+        elif leads is None:  # some, but none fit
+            resp["leads_note"] = left_out
 
     how = "artifact types' fields" if include_fields else "artifact types"
     less = "include_fields false returns the artifact types without their fields"
