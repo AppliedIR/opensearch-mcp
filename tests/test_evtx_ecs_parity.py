@@ -114,6 +114,23 @@ _KSTAT = "winlog.event_data.StatusDescription"
 # the SACL Microsoft's 4907 page shows as an example NewSd
 _SACL = "S:ARAI(AU;CISA;KA;;;S-1-5-21-3457937927-2839227994-823803824-1104)"
 
+def _gen(data):
+    """A record no row is keyed to: it takes the generic rows."""
+    return _rec(1, "Application", "Example", data)
+
+
+def _ud(inner):
+    """A generic record whose payload is UserData's one element."""
+    rec = _gen(None)
+    rec["Event"]["UserData"] = {"Op": inner}
+    return rec
+
+
+def _sys(rec, **system):
+    rec["Event"]["System"].update(system)
+    return rec
+
+
 _GROUP_SID = "S-1-5-21-1004336348-1177238915-682003330-1105"
 _GROUP = {"TargetUserName": "Sales", "TargetDomainName": "EXAMPLE", "TargetSid": _GROUP_SID}
 _MEMBER = {"MemberName": "CN=bob,CN=Users,DC=example,DC=test",
@@ -182,6 +199,36 @@ ROWS = [
     ("user-domain-alone", _sysmon(1, {"User": "SYSTEM"}), "user.domain", None),
     ("target-name-alone", _rec(1, "Application", "Example", {"TargetUserName": "alice"}),
      "user.name", "alice"),
+    # a placeholder is not copied into an ECS field (D6)
+    ("placeholder-logon-type", _sec(4624, {"LogonType": "-"}), "winlog.logon.type", None),
+    ("placeholder-user-name", _gen({"TargetUserName": "-"}), "user.name", None),
+    ("placeholder-user-domain", _gen({"User": "-"}), "user.domain", None),
+    ("placeholder-user-effective", _gen({"SubjectUserName": "-"}), "user.effective.name", None),
+    ("placeholder-source-ip", _gen({"IpAddress": "-", "Address": "192.0.2.7"}), "source.ip",
+     "192.0.2.7"),
+    ("placeholder-logon-type-generic", _gen({"LogonType": "-"}), "winlog.logon.type", None),
+    ("placeholder-executable", _gen({"Image": "-"}), "process.executable", None),
+    ("placeholder-command-line", _gen({"CommandLine": "-"}), "process.command_line", None),
+    ("placeholder-parent", _gen({"ParentImage": "-"}), "process.parent.executable", None),
+    ("placeholder-file-path", _gen({"TargetFilename": "-"}), "file.path", None),
+    ("placeholder-script-block", _gen({"ScriptBlockText": "-"}), "script_block_text", None),
+    ("placeholder-dns-status", _sysmon(22, {"QueryStatus": "-"}), "sysmon.dns.status", None),
+    ("placeholder-registry-type", _sysmon(13, {"Details": "-"}), "registry.data.type", None),
+    ("placeholder-registry-strings", _sysmon(13, {"Details": "-"}), "registry.data.strings",
+     None),
+    # a placeholder half of DOMAIN\name is no value either
+    ("placeholder-name-half", _gen({"User": "EXAMPLE\\-"}), "user.name", None),
+    ("placeholder-domain-half", _gen({"User": "-\\bob"}), "user.domain", None),
+    ("placeholder-domain-half-name", _gen({"User": "-\\bob"}), "user.name", "bob"),
+    # a generic row copies a scalar, as text, and skips anything else
+    ("generic-nested", _ud({"User": {"Inner": "x"}}), "user.name", None),
+    ("generic-nested-executable", _ud({"Image": ["a", "b"]}), "process.executable", None),
+    ("generic-number-as-text", _ud({"User": 42}), "user.name", "42"),
+    ("generic-number-logon-type", _ud({"LogonType": 3}), "winlog.logon.type", "3"),
+    # a level the record doesn't give, or doesn't give as a number, is no level
+    ("level-missing", _sec(4624, {}), "log.level", None),
+    ("level-not-a-number", _sys(_sec(4624, {}), Level="high"), "log.level", None),
+    ("level-zero", _sys(_sec(4624, {}), Level="0"), "log.level", "information"),
     ("entity-id", _sysmon(1, {"ProcessGuid": _PGUID}), "process.entity_id", _PGUID),
     ("pid", _sysmon(1, {"ProcessId": "12732"}), "process.pid", 12732),
     ("md5", _sysmon(1, {"Hashes": "MD5=12BBD805189F0097AC8014343A02BCEF,SHA256=AA"}),
