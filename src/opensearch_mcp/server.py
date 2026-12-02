@@ -2973,6 +2973,16 @@ def idx_case_summary(case_id: str = "", include_fields: bool = False) -> dict:
     )
 
 
+_INGEST_UNRECORDED = ("password",)  # secret: never in an audit entry
+
+
+def _ingest_entry_params(args: dict, **extras) -> dict:
+    """idx_ingest's audit params, the one builder for its four entries: every
+    argument as the call used it (`args`), except the secret ones, then the
+    entry's own extras."""
+    return {**{k: v for k, v in args.items() if k not in _INGEST_UNRECORDED}, **extras}
+
+
 @server.tool()
 def idx_ingest(
     path: str,
@@ -3018,6 +3028,7 @@ def idx_ingest(
         dry_run: Preview without indexing (default True). Set False to execute
             immediately if path and parameters are confirmed.
     """
+    args = dict(locals())  # the first statement: only the arguments, copied
     import subprocess as _check_sp
     import sys
     from pathlib import Path
@@ -3027,6 +3038,7 @@ def idx_ingest(
 
     active = _active_case()  # one read: the input's folder and the run's case
     path, path_err = _case_path(path, active)
+    args["path"] = path  # as the call uses it: the path read, not the one given
     path_err = path_err or _validate_path(path)
     if path_err:
         return {"error": path_err}
@@ -3068,11 +3080,7 @@ def idx_ingest(
             _with_host_list_hint(resp, case_id)
             aid = audit.log(
                 tool="idx_ingest",
-                params={
-                    "path": path,
-                    "dry_run": True,
-                    "container": container_type,
-                },
+                params=_ingest_entry_params(args, container=container_type),
                 result_summary=f"container preview: {container_type}",
                 **_audit_case(active),
             )
@@ -3141,7 +3149,7 @@ def idx_ingest(
 
         aid = audit.log(
             tool="idx_ingest",
-            params={"path": path, "dry_run": True},
+            params=_ingest_entry_params(args),
             result_summary=f"discovery: {len(hosts)} hosts",
             **_audit_case(active),
         )
@@ -3177,7 +3185,7 @@ def idx_ingest(
     if not ok:
         aid = audit.log(
             tool="idx_ingest",
-            params={"path": path, "dry_run": False},
+            params=_ingest_entry_params(args),
             result_summary=f"aborted: {reason[:120]}",
             **_audit_case(active),
         )
@@ -3294,13 +3302,7 @@ def idx_ingest(
     resp = _answer_after_gate(resp, case_id, proc.pid, run_id)
     aid = audit.log(
         tool="idx_ingest",
-        params={
-            "path": path,
-            "dry_run": False,
-            "hosts": host_names,
-            "pid": proc.pid,
-            "run_id": run_id,
-        },
+        params=_ingest_entry_params(args, hosts=host_names, pid=proc.pid, run_id=run_id),
         result_summary=_launch_summary(
             resp, f"started ingest (pid {proc.pid}) for {len(hosts)} hosts"
         ),
