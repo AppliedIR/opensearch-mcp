@@ -5,6 +5,7 @@ next run waiting for one starts. Values are synthetic."""
 
 from __future__ import annotations
 
+import contextlib
 import fcntl
 import functools
 import os
@@ -33,46 +34,77 @@ from opensearch_mcp import ingest_status
 pytestmark = pytest.mark.host_gate
 
 
-def _no_lock_held(gate):
-    with open(gate.tmp / "status" / "slots.lock", "a") as lock:
+@pytest.fixture(autouse=True)
+def _home(tmp_path, monkeypatch):
+    """Each row's HOME is its own: nothing it runs writes outside tmp_path."""
+    (tmp_path / "home").mkdir()
+    monkeypatch.setenv("HOME", str(tmp_path / "home"))
+
+
+@contextlib.contextmanager
+def _ended(g, t, run=RUN):
+    """However the row ends, its run is cancelled and its thread joined
+    before the fixture's patches are undone."""
+    try:
+        yield
+    finally:
+        with contextlib.suppress(hi.HostLogError):  # already cancelled, or it wrote
+            host_gate.cancel(g.case_dir, run, "ex1")
+        t.join(15)
+
+
+def _no_lock_held(g):
+    with open(g.tmp / "status" / "slots.lock", "a") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)  # nothing holds it
-    with hi.case_lock(gate.case_dir, shared=False):
+    with hi.case_lock(g.case_dir, shared=False):
         pass  # nor the case lock
 
 
 def test_a_run_cancelled_in_its_place_wait_leaves_the_place_to_the_next(gate, monkeypatch, others):  # noqa: F811
+    """GUARD (os): this passes before the fix too. A CANCELLED status holds no
+    place, so the next run starting is not new here; the fix's RED for a
+    cancel in the place wait is sift's test_place_wait_cancel.py."""
     monkeypatch.setattr(cli, "_SLOT_POLL", 0.05, raising=False)
     first, *_ = _running(others, 3)
     command, args = _delimited(gate)
     t, out = gate.start(command, args)
-    gate.waiting()
-    host_gate.start_now(gate.case_dir, RUN, "ex1")
-    _until(lambda: _slot_wait(gate))
     nxt = (gate.case_id, others("run-next"), "run-next")
     started: list[bool] = []
+    stop = threading.Event()
 
     def take():  # another run, in its own process, waits for a place too
         waiting = functools.partial(
             ingest_status.write_status, *nxt, host_gate.AWAITING, [], {}, "t0", message=SLOT_WAIT
         )
-        while not ingest_status.take_slot(*nxt, waiting):
+        while not stop.is_set():
+            if ingest_status.take_slot(*nxt, waiting):
+                started.append(True)
+                return
             time.sleep(0.05)
-        started.append(True)
 
     taker = threading.Thread(target=take, daemon=True)
-    taker.start()
-    host_gate.cancel(gate.case_dir, RUN, "ex1")
-    t.join(15)
-    assert out == {"exit": 1} and gate.writes == []
-    data = gate.status()
-    assert data["status"] == host_gate.CANCELLED
-    assert data["error"] == f"run {RUN} was cancelled in the Hosts tab"
-    time.sleep(0.3)
-    assert started == []  # three still run
-    _end(first)
-    taker.join(15)
-    assert started == [True]  # the cancelled run held no place
-    _no_lock_held(gate)
+    with _ended(gate, t):
+        try:
+            gate.waiting()
+            host_gate.start_now(gate.case_dir, RUN, "ex1")
+            _until(lambda: _slot_wait(gate))
+            taker.start()
+            host_gate.cancel(gate.case_dir, RUN, "ex1")
+            t.join(15)
+            assert out == {"exit": 1} and gate.writes == []
+            data = gate.status()
+            assert data["status"] == host_gate.CANCELLED
+            assert data["error"] == f"run {RUN} was cancelled in the Hosts tab"
+            time.sleep(0.3)
+            assert started == []  # three still run
+            _end(first)
+            taker.join(15)
+            assert started == [True]  # the cancelled run held no place
+            _no_lock_held(gate)
+        finally:
+            stop.set()
+            if taker.is_alive():
+                taker.join(15)
 
 
 def test_a_run_with_no_host_wait_is_cancelled_in_its_place_wait(gate, monkeypatch, others):  # noqa: F811
@@ -80,15 +112,17 @@ def test_a_run_with_no_host_wait_is_cancelled_in_its_place_wait(gate, monkeypatc
     _running(others, 3)
     command, args = _listed(gate)  # the host list names its hosts: no host wait
     t, out = gate.start(command, args)
-    _until(lambda: _slot_wait(gate) and RUN in hi.load(gate.case_dir).placing)
-    assert RUN not in hi.load(gate.case_dir).waits
-    host_gate.cancel(gate.case_dir, RUN, "ex1")
-    t.join(15)
-    assert out == {"exit": 1} and gate.writes == []
-    data = gate.status()
-    assert data["status"] == host_gate.CANCELLED
-    assert data["error"] == f"run {RUN} was cancelled in the Hosts tab"
-    _no_lock_held(gate)
+    with _ended(gate, t):
+        # its place wait is recorded after its status is written
+        _until(lambda: hi.load(gate.case_dir).placing.get(RUN) and _slot_wait(gate))
+        assert RUN not in hi.load(gate.case_dir).waits
+        host_gate.cancel(gate.case_dir, RUN, "ex1")
+        t.join(15)
+        assert out == {"exit": 1} and gate.writes == []
+        data = gate.status()
+        assert data["status"] == host_gate.CANCELLED
+        assert data["error"] == f"run {RUN} was cancelled in the Hosts tab"
+        _no_lock_held(gate)
 
 
 def test_a_cli_run_without_a_run_id_is_cancelled_before_it_writes(gate, monkeypatch, capsys):  # noqa: F811
@@ -103,14 +137,15 @@ def test_a_cli_run_without_a_run_id_is_cancelled_before_it_writes(gate, monkeypa
     monkeypatch.setattr(host_gate, "wait_for_hosts", wait_then_cancel)
     command, args = _delimited(gate)
     t, out = gate.start(command, args)
-    _until(lambda: run in hi.load(gate.case_dir).waits)
-    host_gate.start_now(gate.case_dir, run, "ex1")
-    t.join(15)
-    assert out == {"exit": 1} and gate.writes == []
-    state = hi.load(gate.case_dir)
-    assert run in state.cancelled and run in state.placing  # its start was never recorded
-    assert f"Cancelled: run {run} was cancelled in the Hosts tab" in capsys.readouterr().err
-    _no_lock_held(gate)
+    with _ended(gate, t, run):
+        _until(lambda: run in hi.load(gate.case_dir).waits)
+        host_gate.start_now(gate.case_dir, run, "ex1")
+        t.join(15)
+        assert out == {"exit": 1} and gate.writes == []
+        state = hi.load(gate.case_dir)
+        assert run in state.cancelled and run in state.placing  # its start was never recorded
+        assert f"Cancelled: run {run} was cancelled in the Hosts tab" in capsys.readouterr().err
+        _no_lock_held(gate)
 
 
 def test_a_cancel_after_the_run_started_writing_is_refused(gate):  # noqa: F811
