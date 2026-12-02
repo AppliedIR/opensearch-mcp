@@ -1295,13 +1295,18 @@ def _no_index_matched(
     which case it read, as `_logged_query` does."""
     if not _searched_nothing(result):
         return None
-    err = {
-        "error": f"No open index matches {index!r}: nothing was searched. "
-        "Check the case id or index pattern."
-    }
+    why = f"No open index matches {index!r}: nothing was searched. "
+    why += "Check the case id or index pattern."
+    return _refused(why, tool, params, res, queried, "no open index matched")
+
+
+def _refused(why: str, tool: str, params: dict, res, queried: str = "", summary: str = "") -> dict:
+    """The error reply `why`, audited as tool's call in its case (`res`, taken as
+    it started), naming the case a query named (`queried`)."""
+    err = {"error": why}
     entry = {"params": params}
     _entry_case(res, queried, entry)
-    if aid := audit.log(tool, result_summary="no open index matched", case_dir=res, **entry):
+    if aid := audit.log(tool, result_summary=summary or why, case_dir=res, **entry):
         err["audit_id"] = aid
     return err
 
@@ -2087,11 +2092,15 @@ def idx_search(
     if err:
         return {"error": err}
     limit, offset = min(limit, 200), max(0, int(offset))
+    params = {"query": query, "index": requested, "scope": index, "limit": limit,
+              "offset": offset, "sort": sort, "compact": compact,
+              "time_from": time_from, "time_to": time_to}  # fmt: skip
     if offset >= _HITS_REACHED:  # OpenSearch refuses a search that reaches past it
-        return {"error": f"offset {offset} is past the first {_HITS_REACHED:,} hits, the most "
-                "this tool reaches by offset: narrow the query, by a time range or a filter on a "
-                "field, to reach the hits after them"}  # fmt: skip
-    limit = min(limit, _HITS_REACHED - offset)
+        return _refused(f"offset {offset} is past the first {_HITS_REACHED:,} hits, the most "
+                        "this tool reaches by offset: narrow the query, by a time range or a "
+                        "filter on a field, to reach the hits after them",
+                        "idx_search", params, res, case_id)  # fmt: skip
+    limit = params["limit"] = min(limit, _HITS_REACHED - offset)
 
     sort_field, colon, sort_order = sort.rpartition(":")
     if not colon:  # no order word
@@ -2100,7 +2109,7 @@ def idx_search(
         client, index, sort_field, sort_order, bool(time_from or time_to)
     )
     if err:
-        return {"error": err}
+        return _refused(err, "idx_search", params, res, case_id)
     sort_spec = {"order": sort_order.lower() or "desc"}
     if sort_field not in ("_score", "_doc"):  # not fields: no unmapped_type
         sort_spec["unmapped_type"] = unmapped
@@ -2129,9 +2138,6 @@ def idx_search(
         index=index,
         body=search_body,
     )
-    params = {"query": query, "index": requested, "scope": index, "limit": limit,
-              "offset": offset, "sort": sort, "compact": compact,
-              "time_from": time_from, "time_to": time_to}  # fmt: skip
     if err := _no_index_matched(result, index, "idx_search", params, res, case_id):
         return err
 
@@ -2294,9 +2300,10 @@ def idx_aggregate(
     if err:
         return {"error": err}
     limit = min(limit, 500)
+    params = {"field": field, "query": query, "index": requested, "scope": index, "limit": limit}
     refusal, note = _field_refusal(client, index, field)
     if refusal:
-        return refusal
+        return _refused(refusal["error"], "idx_aggregate", params, res, case_id)
 
     clause = _query_clause(query)
     result = _os_call(
@@ -2309,7 +2316,6 @@ def idx_aggregate(
             "track_total_hits": True,  # total_docs is reported; otherwise it stops at 10,000
         },
     )
-    params = {"field": field, "query": query, "index": requested, "scope": index, "limit": limit}
     if err := _no_index_matched(result, index, "idx_aggregate", params, res, case_id):
         return err
 
@@ -2579,9 +2585,10 @@ def idx_field_values(
     if err:
         return {"error": err}
     limit = min(limit, 500)
+    params = {"field": field, "query": query, "index": requested, "scope": index, "limit": limit}
     refusal, note = _field_refusal(client, index, field)
     if refusal:
-        return refusal
+        return _refused(refusal["error"], "idx_field_values", params, res, case_id)
 
     clause = _query_clause(query)
     result = _os_call(
@@ -2593,7 +2600,6 @@ def idx_field_values(
             "size": 0,
         },
     )
-    params = {"field": field, "query": query, "index": requested, "scope": index, "limit": limit}
     if err := _no_index_matched(result, index, "idx_field_values", params, res, case_id):
         return err
 
