@@ -36,7 +36,7 @@ def _sent(texts: list[str]) -> int:
 def test_a_query_naming_a_byte_returns_with_its_audit_id(tmp_path, monkeypatch):
     monkeypatch.setenv("VHIR_EXAMINER", "tester")
     monkeypatch.setenv("VHIR_AUDIT_DIR", str(tmp_path / "audit"))
-    out = srv._logged_query({"hits": [{"name": BYTE}]}, tool="idx_search",
+    out = srv._logged_query({"hits": [{"name": BYTE}]}, srv.audit.resolve(), tool="idx_search",
                             params={"query": "x"}, result_summary={})  # fmt: skip
     assert out["hits"] == [{"name": BYTE}]
     assert out.get("audit_id")
