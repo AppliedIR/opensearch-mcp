@@ -107,6 +107,10 @@ _NET = {"SourceIp": "192.0.2.15", "DestinationIp": "198.51.100.10", "Destination
 _SB = {"ScriptBlockId": "0f3c2a1e-6b7d-4e8f-9a0b-1c2d3e4f5a6b", "ScriptBlockText": "Get-Date",
        "MessageNumber": "1", "MessageTotal": "3"}  # fmt: skip
 _HOST = "\tHostName=ConsoleHost\r\n\tHostVersion=5.1\r\n"
+# the Kerberos events' readable companions of TicketOptions, TicketEncryptionType, Status
+_TOPT = "winlog.event_data.TicketOptionsDescription"
+_TENC = "winlog.event_data.TicketEncryptionTypeDescription"
+_KSTAT = "winlog.event_data.StatusDescription"
 # the SACL Microsoft's 4907 page shows as an example NewSd
 _SACL = "S:ARAI(AU;CISA;KA;;;S-1-5-21-3457937927-2839227994-823803824-1104)"
 
@@ -220,6 +224,37 @@ ROWS = [
     # holds on the code before this change: no bit set gives no list
     ("uac-list-none", _sec(4720, {"NewUacValue": "0x0"}), "winlog.event_data.NewUACList",
      None),
+    # a Kerberos request's ticket options give the names of their set flags, numbered
+    # from the left (MSB 0) as the event pages number them, in the pages' order
+    ("ticket-options-tgt", _sec(4768, {"TicketOptions": "0x40810010"}), _TOPT,
+     ["Forwardable", "Renewable", "Name-canonicalize", "Renewable-ok"]),
+    ("ticket-options-service", _sec(4769, {"TicketOptions": "0x60810010"}), _TOPT,
+     ["Forwardable", "Forwarded", "Renewable", "Name-canonicalize", "Renewable-ok"]),
+    ("ticket-options-preauth", _sec(4771, {"TicketOptions": "0x40810010"}), _TOPT,
+     ["Forwardable", "Renewable", "Name-canonicalize", "Renewable-ok"]),
+    ("ticket-options-last-bit", _sec(4769, {"TicketOptions": "0x1"}), _TOPT, ["Validate"]),
+    # holds on the code before this change: a reserved or unused bit gives no name
+    ("ticket-options-unused", _sec(4768, {"TicketOptions": "0x80000004"}), _TOPT, None),
+    # a ticket's encryption type is the suite name its page gives
+    ("ticket-encryption", _sec(4769, {"TicketEncryptionType": "0x12"}), _TENC,
+     "AES256-CTS-HMAC-SHA1-96"),
+    ("ticket-encryption-rc4", _sec(4768, {"TicketEncryptionType": "0x17"}), _TENC, "RC4-HMAC"),
+    # holds on the code before this change: a failure's 0xffffffff names no suite
+    ("ticket-encryption-failure", _sec(4768, {"TicketEncryptionType": "0xffffffff"}), _TENC,
+     None),
+    # a ticket request's result code is the code name its page's table gives
+    ("kerberos-status-none", _sec(4768, {"Status": "0x0"}), _KSTAT, "KDC_ERR_NONE"),
+    ("kerberos-status-tgt", _sec(4768, {"Status": "0x1D"}), _KSTAT, "KDC_ERR_SVC_UNAVAILABLE"),
+    ("kerberos-status-service", _sec(4769, {"Status": "0x1b"}), _KSTAT,
+     "KDC_ERR_MUST_USE_USER2USER"),
+    ("kerberos-status-etype", _sec(4769, {"Status": "0xe"}), _KSTAT, "KDC_ERR_ETYPE_NOTSUPP"),
+    # a pre-authentication failure's code takes 4771's own table, whose names differ
+    ("kerberos-status-preauth", _sec(4771, {"Status": "0x18"}), _KSTAT,
+     "KDC_ERR_PREAUTH_FAILED"),
+    ("kerberos-status-preauth-etype", _sec(4771, {"Status": "0xe"}), _KSTAT,
+     "KDC_ERR_ETYPE_NOSUPP"),
+    # holds on the code before this change: a code the table lacks gives no text
+    ("kerberos-status-unknown", _sec(4769, {"Status": "0x99"}), _KSTAT, None),
     # a command line gives its arguments, split as Windows splits them, and their count:
     # one backslash before a quote is a literal quote, and the quoted part stays open
     ("args-4688", _sec(4688, {"CommandLine": "cmd.exe /c \"dir C:\\\""}), "process.args",
@@ -509,7 +544,9 @@ def test_every_cite_a_generic_row_names_has_its_source_and_page():
 
 CONSTANTS = ["levels", "opcodes", "keywords", "security_tasks", "modules",
              "logon_failure_status", "service_types", "samr_user_account",
-             "dns_status", "ace_types", "ace_flags", "ace_rights", "sid_aliases"]  # fmt: skip
+             "dns_status", "ace_types", "ace_flags", "ace_rights", "sid_aliases",
+             "kerberos_ticket_options", "kerberos_encryption_types", "kerberos_status",
+             "kerberos_preauth_status"]  # fmt: skip
 
 
 @pytest.mark.parametrize("name", CONSTANTS)
