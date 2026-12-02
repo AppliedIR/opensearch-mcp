@@ -86,7 +86,7 @@ def run_tool_and_get_csv(
     Converts all paths to UNC for Windows accessibility.
 
     ``produced_by`` gets the ids of what produced the CSVs: the staging step
-    (which records the copy and keeps the wintools call's audit id) and the
+    (which records the copy) and the
     wintools call's audit id.
     """
     import shutil
