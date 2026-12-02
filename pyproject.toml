@@ -6,7 +6,7 @@ build-backend = "hatchling.build"
 name = "opensearch-mcp"
 version = "0.6.6.2"
 description = "OpenSearch MCP server for forensic evidence indexing and querying"
-requires-python = ">=3.10"
+requires-python = ">=3.11"
 license = {text = "MIT"}
 dependencies = [
     "opensearch-py>=2.4",
