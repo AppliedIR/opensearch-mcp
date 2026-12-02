@@ -301,7 +301,7 @@ Also:
 
 ## Requirements
 
-- Python 3.10+
+- Python 3.11+
 - Docker (for OpenSearch)
 - 8GB+ RAM recommended (OpenSearch heap + parsing)
 
