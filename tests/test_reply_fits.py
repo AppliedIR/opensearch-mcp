@@ -822,6 +822,7 @@ def test_no_tool_has_an_output_schema_so_its_reply_is_sent_once():
 
 
 # --- the manifest requires the sift-common with fit_reply -------------------------
+# Not checked here: 0.6.6.2 meets the >=0.6.6 floor but has no fit_reply.
 
 
 def test_the_manifest_pins_a_sift_common_with_fit_reply():
