@@ -17,6 +17,7 @@ scope the run would have ignored, or a narrowing it doesn't name.
 from __future__ import annotations
 
 import inspect
+import json
 from unittest import mock
 
 import pytest
@@ -416,3 +417,101 @@ def test_ctl_a_name_as_the_cli_reads_it_and_an_empty_list_are_accepted(logged, i
     srv, evidence, _seen = logged
     got = _preview(srv, evidence, include=include, exclude=exclude)
     assert "error" not in got, got
+
+
+# Written out by hand from tools.py (tiers, the include keeps tier 1, full runs
+# every EZ tool) and ingest.py (plaso and custom names only when included or no
+# include; evtx unless excluded), not from planned_run, which ingest() uses too.
+# The default call runs amcache, shimcache, registry, registry_user, shellbags
+# (tier 1), jumplists, lnk, recyclebin (tier 2), prefetch, srum, plaso, the eight
+# custom artifacts and evtx; full adds mft, usn and timeline.
+BY_HAND = [
+    (
+        {"include": ["amcache"]},
+        "Amcache runs anyway (tier 1). This include limits the other artifacts to "
+        "those named; not run: defender, firewall, httperr, iis, jumplists, lnk, plaso, "
+        "prefetch, recyclebin, srum, ssh, tasks, transcripts, wer.",
+    ),
+    (
+        {"include": ["amcache"], "exclude": ["lnk"]},
+        "Amcache runs anyway (tier 1). This include limits the other artifacts to "
+        "those named; not run: defender, firewall, httperr, iis, jumplists, plaso, "
+        "prefetch, recyclebin, srum, ssh, tasks, transcripts, wer. Excluding lnk "
+        "changes nothing: the include leaves it out.",
+    ),
+    (
+        {"include": ["prefetch"]},
+        "Prefetch runs anyway (by default). This include limits the other artifacts to "
+        "those named; not run: defender, firewall, httperr, iis, jumplists, lnk, plaso, "
+        "recyclebin, srum, ssh, tasks, transcripts, wer.",
+    ),
+    (
+        {"include": ["mft"]},
+        "This include limits the other artifacts to those named; not run: defender, "
+        "firewall, httperr, iis, jumplists, lnk, plaso, prefetch, recyclebin, srum, ssh, "
+        "tasks, transcripts, wer.",
+    ),
+    (
+        {"include": ["mft"], "full": True},
+        "Mft runs anyway (with full). This include limits the other artifacts to those "
+        "named; not run: defender, firewall, httperr, iis, plaso, prefetch, srum, ssh, "
+        "tasks, transcripts, wer.",
+    ),
+    ({"exclude": ["mft"]}, "Excluding mft changes nothing: it doesn't run without full."),
+    (
+        {"exclude": ["registry", "registry_user"]},
+        "Excluding registry_user changes nothing: excluding registry already drops it.",
+    ),
+]
+
+
+@pytest.mark.parametrize(
+    "given, note",
+    BY_HAND,
+    ids=["amcache", "amcache-less-lnk", "prefetch", "mft", "mft-full", "less-mft", "reg-pair"],
+)
+def test_red_the_note_is_as_written_by_hand(logged, given, note):
+    """Kills a planned_run mutant the planned_run-derived rows share with the code
+    (they move together): planned_run's custom set emptied, or tools.py's include
+    keeping tier 2 (`cfg.tier != 1` -> `cfg.tier > 2`)."""
+    srv, evidence, _seen = logged
+    got = _preview(srv, evidence, **{"full": False, **given})
+    assert got.get("scope_note", "") == note, got
+
+
+def _written(srv) -> list:
+    """The entries the real writer put in the case's opensearch-mcp.jsonl."""
+    log = srv._active_case()[1] / "audit" / "opensearch-mcp.jsonl"
+    return [json.loads(line) for line in log.read_text().splitlines() if line.strip()]
+
+
+def _text(summary) -> str:
+    """A written result_summary's text (the writer keeps a dict, wraps a string)."""
+    return " ".join(map(str, summary.values())) if isinstance(summary, dict) else str(summary)
+
+
+# The default call's names, all included: one "runs anyway" clause each, a note
+# past 500 characters
+EVERY_DEFAULT = (
+    "amcache shimcache registry registry_user shellbags jumplists lnk recyclebin "
+    "prefetch srum plaso transcripts defender iis httperr tasks wer firewall ssh evtx"
+).split()
+
+
+@pytest.mark.parametrize(
+    "given", [{"include": ["jumplist"]}, {"include": EVERY_DEFAULT}], ids=["refusal", "long-note"]
+)
+def test_red_the_written_entry_holds_the_params_and_the_whole_text(logged, monkeypatch, given):
+    """The real audit writer, into the fixture's tmp case (the spawn stubbed): the
+    entry on disk, not what the writer was given. Kills a writer that cuts or
+    changes the entry (sift_common's _summarize cuts a string summary at 500)."""
+    for name in ("VHIR_AUDIT_DIR", "VHIR_CASE_DIR"):
+        monkeypatch.delenv(name, raising=False)
+    srv, evidence, seen = logged
+    got = _preview(srv, evidence, **given, **SECRET)
+    text = got.get("error") or got.get("scope_note", "")
+    assert text and ("error" in got or len(text) > 500), got
+    (written,) = [e for e in _written(srv) if e.get("tool") == "idx_ingest"]
+    assert written["params"] == json.loads(json.dumps(_entry(seen)["params"], default=str))
+    assert SECRET["password"] not in json.dumps(written)
+    assert text in _text(written["result_summary"]), written["result_summary"]
