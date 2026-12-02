@@ -19,7 +19,7 @@ from opensearchpy.exceptions import (
 )
 from opensearchpy.exceptions import ConnectionError as OSConnectionError
 from sift_common import close_tool_arguments, show_tool_replies, visible_surrogates
-from sift_common.audit import AuditWriter, is_case
+from sift_common.audit import AuditWriter, CaseResolution, is_case
 
 from opensearch_mcp.client import REQUEST_TIMEOUT, get_client
 from opensearch_mcp.ingest_counts import NOTE as _COUNTS_NOTE
@@ -673,12 +673,20 @@ def _resolve_index(index: str, case_id: str, client=None) -> tuple[str, str]:
         return "", str(e)
 
 
-def _search_index(index: str, case_id: str, client) -> tuple[str, str]:
+def _call_case(case_id: str = "") -> tuple[str, CaseResolution]:
+    """A query's case, taken as the call starts, before it searches: the
+    active case's id when no `case_id` is given (what an implicit query
+    searches), and the case its entry and saved response go to. Neither is
+    read again, so a case switched mid-call moves neither."""
+    return ("" if case_id else _get_active_case() or ""), audit.resolve()
+
+
+def _search_index(index: str, case_id: str, client, active: str) -> tuple[str, str]:
     """(index expression, error) a search tool queries. Only an implicit
     search is refused with no active case: an explicit `index` is then
     searched as given, and a `case_id` names its indices from its case
-    folder. With an active case, an `index` stays inside it. The active case
-    is read once, so the check and the expression agree."""
+    folder. With an active case (`active`, read once as the call starts), an
+    `index` stays inside it, so the check and the expression agree."""
     if case_id:
         from opensearch_mcp.write_context import case_dir_for
 
@@ -689,7 +697,7 @@ def _search_index(index: str, case_id: str, client) -> tuple[str, str]:
                 "resolved; pass index= or activate it."
             )
         return _resolve_index(index, case_id, client)
-    case_id = _get_active_case() or ""
+    case_id = active
     if not case_id:
         if not index:
             return "", "No active case. Run 'vhir case activate' first, or pass case_id or index."
@@ -1272,17 +1280,18 @@ def _searched_nothing(result: dict) -> bool:
 
 
 def _no_index_matched(
-    result: dict, index: str, tool: str, params: dict, queried: str = ""
+    result: dict, index: str, tool: str, params: dict, res: CaseResolution, queried: str = ""
 ) -> dict | None:
-    """An error when nothing was searched, audited as tool's call; a query naming
-    another case (`queried`) says which case it read, as `_logged_query` does."""
+    """An error when nothing was searched, audited as tool's call in its case
+    (`res`, taken as it started); a query naming another case (`queried`) says
+    which case it read, as `_logged_query` does."""
     if not _searched_nothing(result):
         return None
     err = {
         "error": f"No open index matches {index!r}: nothing was searched. "
         "Check the case id or index pattern."
     }
-    res, entry = audit.resolve(), {"params": params}  # one case per call, as a query
+    entry = {"params": params}
     _entry_case(res, queried, entry)
     if aid := audit.log(tool, result_summary="no open index matched", case_dir=res, **entry):
         err["audit_id"] = aid
@@ -1597,21 +1606,21 @@ def _entry_case(res, queried: str, entry: dict) -> Path | None:
     return root
 
 
-def _logged_query(resp: dict, queried: str = "", **entry) -> dict:
+def _logged_query(resp: dict, res: CaseResolution, queried: str = "", **entry) -> dict:
     """Write a query's audit entry, and save its response, as returned to the
     AI, beside it: `extractions/<audit id>/response.json`, its SHA-256 on the
     entry, so a quote of the response can be checked against what the AI was
-    given. A query naming another case (`queried`, the tool's case_id) says
-    which case it read. Returns the response with its audit id; without an
-    entry, the response saying why, and nothing saved."""
+    given. Both go to the call's case (`res`, taken as it started:
+    `_call_case`). A query naming another case (`queried`, the tool's case_id)
+    says which case it read. Returns the response with its audit id; without
+    an entry, the response saying why, and nothing saved."""
     import contextlib
     import hashlib
 
     from sift_common.audit import AuditOutcome, mkdir_in_case
 
-    # One case per call, taken as it starts: the id is minted for it, and the
-    # response and the entry go to it only while it is still a case
-    res = audit.resolve()
+    # The id is minted for the call's case, and the response and the entry go
+    # to it only while it is still a case
     aid = audit._next_audit_id()
     out = {**resp, "audit_id": aid}
     saved = None
@@ -1866,7 +1875,8 @@ def idx_search(
     """
     requested = index
     client = _get_os()
-    index, err = _search_index(index, case_id, client)
+    active, res = _call_case(case_id)
+    index, err = _search_index(index, case_id, client, active)
     if err:
         return {"error": err}
     limit = min(limit, 200)
@@ -1911,7 +1921,7 @@ def idx_search(
     params = {"query": query, "index": requested, "scope": index, "limit": limit,
               "offset": offset, "sort": sort, "compact": compact,
               "time_from": time_from, "time_to": time_to}  # fmt: skip
-    if err := _no_index_matched(result, index, "idx_search", params, case_id):
+    if err := _no_index_matched(result, index, "idx_search", params, res, case_id):
         return err
 
     total = result["hits"]["total"]["value"]
@@ -1974,6 +1984,7 @@ def idx_search(
     _annotate_hosts(resp, case_id, hits=result["hits"]["hits"])
     return _logged_query(
         resp,
+        res,
         tool="idx_search",
         queried=case_id,
         params={**params, **_hit_params(result["hits"]["hits"])},
@@ -2003,7 +2014,8 @@ def idx_count(
     """
     requested = index
     client = _get_os()
-    index, err = _search_index(index, case_id, client)
+    active, res = _call_case(case_id)
+    index, err = _search_index(index, case_id, client, active)
     if err:
         return {"error": err}
     # a search of no records, so the same request records the ingests counted
@@ -2019,7 +2031,7 @@ def idx_count(
         },
     )
     params = {"query": query, "index": requested, "scope": index}
-    if err := _no_index_matched(result, index, "idx_count", params, case_id):
+    if err := _no_index_matched(result, index, "idx_count", params, res, case_id):
         return err
     count = result["hits"]["total"]["value"]
     resp = {"count": count, **_shard_gap(result, case_id)}
@@ -2028,6 +2040,7 @@ def idx_count(
     _annotate_hosts(resp, case_id, client, index, clause)
     return _logged_query(
         resp,
+        res,
         tool="idx_count",
         queried=case_id,
         params={**params, **_ingest_params(result)},
@@ -2061,7 +2074,8 @@ def idx_aggregate(
     """
     requested = index
     client = _get_os()
-    index, err = _search_index(index, case_id, client)
+    active, res = _call_case(case_id)
+    index, err = _search_index(index, case_id, client, active)
     if err:
         return {"error": err}
     limit = min(limit, 500)
@@ -2081,7 +2095,7 @@ def idx_aggregate(
         },
     )
     params = {"field": field, "query": query, "index": requested, "scope": index, "limit": limit}
-    if err := _no_index_matched(result, index, "idx_aggregate", params, case_id):
+    if err := _no_index_matched(result, index, "idx_aggregate", params, res, case_id):
         return err
 
     buckets = [
@@ -2101,6 +2115,7 @@ def idx_aggregate(
     _annotate_hosts(resp, case_id, client, index, clause, field)
     return _logged_query(
         resp,
+        res,
         tool="idx_aggregate",
         queried=case_id,
         params={**params, **_ingest_params(result)},
@@ -2122,7 +2137,8 @@ def idx_get_event(
     if not index or not index.strip():
         return {"error": "Index parameter must not be empty"}
     client = _get_os()
-    _, err = _resolve_index(index, "", client)
+    active, res = _call_case()
+    _, err = _resolve_index(index, active, client)
     if err:
         return {"error": err}
     result = _os_call(client.get, index=index, id=event_id)
@@ -2131,6 +2147,7 @@ def idx_get_event(
     doc["_note"] = "Full document — all fields included, no truncation"
     return _logged_query(
         doc,
+        res,
         tool="idx_get_event",
         params={
             "event_id": event_id,
@@ -2175,7 +2192,8 @@ def idx_timeline(
         return {"error": f"Invalid interval '{interval}'. Use Ns/Nm/Nh/Nd (e.g., 1h, 30m)."}
     requested = index
     client = _get_os()
-    index, err = _search_index(index, case_id, client)
+    active, res = _call_case(case_id)
+    index, err = _search_index(index, case_id, client, active)
     if err:
         return {"error": err}
 
@@ -2218,7 +2236,7 @@ def idx_timeline(
     )
     params = {"query": query, "index": requested, "scope": index, "interval": interval,
               "time_field": time_field, "time_from": time_from, "time_to": time_to}  # fmt: skip
-    if err := _no_index_matched(result, index, "idx_timeline", params, case_id):
+    if err := _no_index_matched(result, index, "idx_timeline", params, res, case_id):
         return err
 
     hist_result = result["aggregations"]["timeline"]
@@ -2248,6 +2266,7 @@ def idx_timeline(
     _annotate_hosts(resp, case_id, client, index, query_body)
     return _logged_query(
         resp,
+        res,
         tool="idx_timeline",
         queried=case_id,
         params={**params, **_ingest_params(result)},
@@ -2275,7 +2294,8 @@ def idx_field_values(
     """
     requested = index
     client = _get_os()
-    index, err = _search_index(index, case_id, client)
+    active, res = _call_case(case_id)
+    index, err = _search_index(index, case_id, client, active)
     if err:
         return {"error": err}
     limit = min(limit, 500)
@@ -2294,7 +2314,7 @@ def idx_field_values(
         },
     )
     params = {"field": field, "query": query, "index": requested, "scope": index, "limit": limit}
-    if err := _no_index_matched(result, index, "idx_field_values", params, case_id):
+    if err := _no_index_matched(result, index, "idx_field_values", params, res, case_id):
         return err
 
     values = [
@@ -2307,6 +2327,7 @@ def idx_field_values(
     _query_note(resp, client, index, clause)
     return _logged_query(
         resp,
+        res,
         tool="idx_field_values",
         queried=case_id,
         params={**params, **_ingest_params(result)},
@@ -2690,8 +2711,9 @@ def idx_case_summary(case_id: str = "", include_fields: bool = False) -> dict:
         artifact_type as _artifact_type,
     )
 
+    active, res = _call_case(case_id)
     try:
-        scope = scope_of(case_id or _get_active_case() or "")
+        scope = scope_of(case_id or active)
     except CaseScopeError as e:
         return {"error": str(e)}
     cid = scope.case_id
@@ -2993,6 +3015,7 @@ def idx_case_summary(case_id: str = "", include_fields: bool = False) -> dict:
     _add_investigation_hints(resp, artifacts, scope.c12)
     return _logged_query(
         resp,
+        res,
         tool="idx_case_summary",
         params={"case_id": cid, **_ingest_params(ingested)},
         result_summary=f"{len(hosts)} hosts, {len(artifacts)} artifact types, {total_docs} docs",
@@ -4764,7 +4787,8 @@ def idx_list_detections(
     """
     limit = min(limit, 500)
     client = _get_os()
-    hb_index = _hayabusa_index(client=client)
+    active, res = _call_case()
+    hb_index = _hayabusa_index(active, client=client)
 
     # Fetch more than requested when filtering by severity (API doesn't support it)
     fetch_size = limit * 3 if severity else limit
@@ -4807,6 +4831,7 @@ def idx_list_detections(
                 )
             return _logged_query(  # the normal answer on OpenSearch 3.5: recorded too
                 resp,
+                res,
                 tool="idx_list_detections",
                 params={"severity": severity, "detector_type": detector_type,
                         "limit": limit, "offset": offset},
@@ -4877,6 +4902,7 @@ def idx_list_detections(
         resp["suggestion"] = hayabusa_hint
     return _logged_query(
         resp,
+        res,
         tool="idx_list_detections",
         params={
             "severity": severity,
@@ -4916,7 +4942,8 @@ def idx_host_inventory(case_id: str = "", offset: int = 0, limit: int = 50) -> d
     from sift_common import host_gate
     from sift_common import host_identity as hi
 
-    case_dir = _scan_case_dir(case_id)
+    active, res = _call_case(case_id)
+    case_dir = _scan_case_dir(case_id or active)
     if case_dir is None:
         return {"error": "No case: give case_id, or activate a case first."}
     try:
@@ -4989,6 +5016,7 @@ def idx_host_inventory(case_id: str = "", offset: int = 0, limit: int = 50) -> d
     }
     return _logged_query(
         resp,
+        res,
         tool="idx_host_inventory",
         params={"case_id": resp["case_id"], "offset": offset, "limit": limit,
                 **_ingest_params(ingested)},

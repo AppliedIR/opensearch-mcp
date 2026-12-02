@@ -58,7 +58,7 @@ def _case(tmp_path, name="case-a"):
 
 
 def _query():
-    return srv._logged_query(dict(RESULT), **ENTRY)
+    return srv._logged_query(dict(RESULT), srv.audit.resolve(), **ENTRY)
 
 
 def _files(root: Path) -> list[str]:

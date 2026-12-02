@@ -78,7 +78,7 @@ def run(monkeypatch):
     monkeypatch.setattr(srv, "_get_active_case", lambda: None)
     logged: list[dict] = []  # what each answer is audited as
 
-    def log_query(resp, **kw):
+    def log_query(resp, res, **kw):
         logged.append(kw)
         return resp
 
