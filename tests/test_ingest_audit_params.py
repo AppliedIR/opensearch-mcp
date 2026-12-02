@@ -6,9 +6,10 @@ The MCP tool runs up to the spawn (test_ingest_log_path.launch: the cluster,
 the spawn and the status are stubbed). The real srv.audit.log is wrapped, so
 each call's params are what the writer was given.
 
-An include or exclude name is accepted only where it changes the run as the run
-works it out (ingest.planned_run); any other is refused, with an entry that says
-so, so no entry records a scope the run would have ignored.
+An include or exclude name the ingest doesn't know, or never runs, is refused,
+with an entry that says so. A known name that changes nothing in the call, as the
+run plans it (ingest.planned_run), is accepted with a note in the reply and the
+entry. So no entry records a scope the run would have ignored.
 """
 
 from __future__ import annotations
@@ -203,47 +204,73 @@ def test_red_a_tool_that_never_runs_gets_its_own_text(logged, arg):
 
 
 @pytest.mark.parametrize(
-    "arg, name",
-    [("include", "evtx"), ("include", "amcache"), ("exclude", "mft")],
-    ids=["include-evtx", "include-tier-1", "exclude-tier-3-without-full"],
+    "given, name",
+    [
+        ({"include": ["evtx"]}, "evtx"),
+        ({"include": ["amcache"]}, "amcache"),
+        ({"exclude": ["mft"]}, "mft"),
+        ({"include": ["mft"], "full": True}, "mft"),
+    ],
+    ids=["evtx-in", "tier1-in", "tier3-out", "full-in"],
 )
-def test_red_a_known_name_that_changes_nothing_here_is_refused(logged, arg, name):
+def test_red_a_known_name_that_changes_nothing_is_accepted_with_a_note(logged, given, name):
     srv, evidence, seen = logged
-    why = _refused(_preview(srv, evidence, **{arg: [name]}), seen, arg, repr(name))
-    assert "change nothing" in why, why
+    got = _preview(srv, evidence, **given)
+    assert "error" not in got, got
+    note = got.get("scope_note", "")
+    assert note.startswith("changes nothing in this run: ") and f"{name} (" in note, got
+    (entry,) = [k for k in seen if k.get("tool") == "idx_ingest"]
+    assert note in str(entry.get("result_summary", "")), entry
+
+
+def test_red_a_name_that_changes_the_run_is_not_in_the_note(logged):
+    srv, evidence, _seen = logged
+    got = _preview(srv, evidence, include=["amcache", "mft"])
+    assert "error" not in got and "amcache (" in got.get("scope_note", ""), got
+    assert "mft (" not in got["scope_note"], got
+
+
+def _never_run() -> set:
+    """The EZ tools the run never plans (evtxecmd: no binary)."""
+    return set(TOOLS) - {t.cli_name for t in ingest.planned_run(None, None, True)[0]}
 
 
 @pytest.mark.parametrize("arg", ["include", "exclude"])
-def test_red_the_refusal_lists_the_names_accepted_in_this_call(logged, arg):
+def test_red_the_refusal_lists_the_accepted_names(logged, arg):
     srv, evidence, _seen = logged
     got = _preview(srv, evidence, **{arg: ["jumplist"]})
-    listed = got.get("error", "").partition(f"Accepted for {arg} in this call: ")[2]
-    want = {n for n in ingest.ARTIFACT_NAMES if _changes(arg, n, False)}
-    assert set(listed.removesuffix(".").split(", ")) == want, got
+    listed = got.get("error", "").partition("Accepted names: ")[2].removesuffix(".")
+    assert set(listed.split(", ")) == ingest.ARTIFACT_NAMES - _never_run(), got
 
 
 @pytest.mark.parametrize("full", [False, True], ids=["default", "full"])
 @pytest.mark.parametrize("arg", ["include", "exclude"])
-def test_guard_a_name_is_accepted_exactly_when_it_changes_the_planned_run(logged, arg, full):
+def test_guard_a_name_is_refused_or_changes_the_run_or_is_noted(logged, arg, full):
     """GUARD: every name the run could act on (what the planned run holds with
-    everything on, the evtx switch, every EZ tool) and one it can't: each is
-    accepted if and only if it changes the planned run. Catches a name the run
-    acts on that is refused, and one accepted that the run ignores."""
+    everything on, the evtx switch, every EZ tool) and one it can't. Refused only
+    when the ingest doesn't know it or never runs it; accepted otherwise, and then
+    either it changes the planned run or the reply notes that it changes nothing,
+    never both."""
     srv, evidence, _seen = logged
     tools, plaso, custom, _logs = ingest.planned_run(None, None, True)
     names = {t.cli_name for t in tools} | plaso | custom | {"evtx", "bogus"} | set(TOOLS)
     wrong = []
     for n in sorted(names):
-        refused = "error" in _preview(srv, evidence, full=full, **{arg: [n]})
-        if refused == _changes(arg, n, full):
+        got = _preview(srv, evidence, full=full, **{arg: [n]})
+        refuse = n == "bogus" or n in _never_run()
+        if "error" in got:
+            ok = refuse
+        else:
+            ok = not refuse and _changes(arg, n, full) != (f"{n} (" in got.get("scope_note", ""))
+        if not ok:
             wrong.append(n)
-    assert not wrong, f"{arg} (full={full}): accepted iff it changes the run fails for {wrong}"
+    assert not wrong, f"{arg} (full={full}): wrong answer for {wrong}"
 
 
-def test_ctl_names_that_change_the_run_are_accepted(logged):
+def test_ctl_names_that_change_the_run_are_accepted_without_a_note(logged):
     srv, evidence, _seen = logged
     got = _preview(srv, evidence, include=["mft", "prefetch"], exclude=["amcache", "evtx"])
-    assert "error" not in got, got
+    assert "error" not in got and "scope_note" not in got, got
 
 
 @pytest.mark.parametrize(
