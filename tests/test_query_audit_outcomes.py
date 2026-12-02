@@ -205,6 +205,7 @@ FIRST = {
     "sift_common.provenance": "0.6.4",
     "sift_common.audit.AuditWriter": "0.1.0",
     "sift_common.audit.AuditOutcome": "0.6.5.2",
+    "sift_common.audit.CaseResolution": "0.6.5.2",
     "sift_common.audit.is_case": "0.6.5.2",
     "sift_common.audit.mkdir_in_case": "0.6.5.2",
     "sift_common.content_hash.content_hash": "0.6.4",
