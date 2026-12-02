@@ -53,6 +53,9 @@ def test_the_too_long_cause_names_no_step_that_needs_an_id_it_does_not_give():
     assert "found another way" in too_long, too_long
     assert all(w in too_long for w in ("host", "time", "a shorter field")), too_long
     assert "in the indices named" in too_long, too_long
+    # idx_get_event cuts a value this long unless asked for that field: the note says so
+    assert all(w in too_long for w in ("triage.value", "field", "whole")), too_long
+    assert not SYNTAX.search(too_long), too_long
 
 
 def test_the_length_the_note_states_is_the_one_every_mapping_ignores_above():

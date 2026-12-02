@@ -211,7 +211,8 @@ _UNVALUED_ADVICE = (  # 8,191: triage.value's ignore_above (triage_remote and th
     "absent, for one of two causes. Triage judged them before it recorded which value it judged: "
     "running idx_enrich_triage again records them. Or a value is longer than 8,191 characters, "
     "so a search for it finds nothing: once its records are found another way, by host, time "
-    "or a shorter field, in the indices named, idx_get_event reads them whole."
+    "or a shorter field, in the indices named, idx_get_event reads them; for a value this long, "
+    "name triage.value as its field to get it whole, in parts."
 )
 _DETECTIONS_ADVICE = (
     "The Hayabusa alerts in these indices could not be counted, so their rules are missing from "
