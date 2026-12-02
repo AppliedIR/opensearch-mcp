@@ -8,6 +8,7 @@ result and says the case is gone. With no case, it says so under `audit`.
 
 from __future__ import annotations
 
+import ast
 import json
 import os
 import pathlib
@@ -211,13 +212,12 @@ def _version(text: str) -> tuple[int, ...]:
 
 
 def test_the_sift_common_floor_carries_every_name_imported_from_it():
-    imported = {
-        f"{m[1]}.{name.split(' as ')[0].strip()}"
+    imported = {  # every `from sift_common... import`, parenthesised ones included
+        f"{node.module}.{alias.name}"
         for p in sorted((Path(__file__).parents[1] / "src").rglob("*.py"))
-        for m in re.finditer(
-            r"^\s*from (sift_common[\w.]*) import ([\w, ]+)$", p.read_text(encoding="utf-8"), re.M
-        )
-        for name in m[2].split(",")
+        for node in ast.walk(ast.parse(p.read_text(encoding="utf-8")))
+        if isinstance(node, ast.ImportFrom) and (node.module or "").split(".")[0] == "sift_common"
+        for alias in node.names
     }
     assert imported - FIRST.keys() == set()
     pyproject = (Path(__file__).parents[1] / "pyproject.toml").read_text()
