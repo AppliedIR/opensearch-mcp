@@ -126,7 +126,11 @@ def test_a_live_run_keeps_a_larger_elapsed_it_wrote(status):
     assert status("running", ago(1), elapsed=600)["elapsed"] == "10m"
 
 
-@pytest.mark.parametrize("started", ["", "not a time", "2026-13-45T00:00:00", ago(-30)])
+@pytest.mark.parametrize(
+    "started",
+    ["", "not a time", "2026-13-45T00:00:00", ago(-30)],
+    ids=["empty", "not-a-time", "invalid-date", "30-min-ahead"],
+)
 def test_a_live_run_whose_start_cant_be_counted_shows_what_it_wrote(status, started):
     assert status("running", started, elapsed=125)["elapsed"] == "2m"
 
