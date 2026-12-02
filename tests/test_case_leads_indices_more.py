@@ -19,22 +19,27 @@ COUNT = {"cardinality": {"field": "_index"}}
 
 
 class _Stub:
-    """Answers the triage count with one host and one value held in `held` indices, three of
-    them named and the count of all beside; every other search empty."""
+    """Answers the triage counts with one host and one value held in `held` indices, three of
+    them named and the count of all beside, whether asked per host (terms) or for the values
+    chosen (filters keyed by host); every other search empty."""
 
     def __init__(self, held):
         self.held, self.asked = held, None
 
     def search(self, index=None, body=None, **kw):
-        if index != TRIAGE or "h" not in body["aggs"]:
+        aggs = body["aggs"]
+        top = aggs.get("p") or aggs.get("h")
+        if index != TRIAGE or not top:
             return {"_shards": {}, "aggregations": {}}
-        self.asked = body["aggs"]["h"]["aggs"]["v"]["aggs"]
+        self.asked = top["aggs"]["v"].get("aggs") or self.asked
         named = [{"key": f"{PREFIX}a{i}-0", "doc_count": 1} for i in range(min(self.held, 3))]
         why = {"hits": {"hits": [{"_source": {"triage.reason": "why"}}]}}
-        counts = {k: {"value": self.held} for k, v in self.asked.items() if v == COUNT}
+        counts = {k: {"value": self.held} for k, v in (self.asked or {}).items() if v == COUNT}
         value = {"key": VALUE, "doc_count": self.held, "a": {"buckets": named}, "r": why, **counts}
-        host = {"key": "H1", "doc_count": self.held, "v": {"buckets": [value]}}
-        return {"_shards": {}, "aggregations": {"h": {"buckets": [host]}}}
+        host = {"doc_count": self.held, "v": {"buckets": [value]}}
+        if "p" in aggs:
+            return {"_shards": {}, "aggregations": {"p": {"buckets": {"H1": host}}}}
+        return {"_shards": {}, "aggregations": {"h": {"buckets": [{"key": "H1", **host}]}}}
 
 
 @pytest.fixture

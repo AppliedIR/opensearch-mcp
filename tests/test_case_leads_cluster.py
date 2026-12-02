@@ -277,6 +277,53 @@ def test_a_value_in_five_indices_names_three_and_counts_the_other_two(rig):
     assert len(row[1]) == 3 and set(row[1]) <= set(arts), row  # the other two are counted
 
 
+def test_a_value_one_shard_leaves_out_of_its_top_values_is_still_counted_whole(rig):
+    """Each shard returns only its top values per host: a value frequent on one shard and
+    outranked on the other keeps every record in its count."""
+    client, new = rig
+    case = new("gshards")
+    ix, keyword = case.index("shards"), {"type": "keyword"}
+    client.indices.create(index=ix, body={
+        "settings": {"number_of_shards": 2, "number_of_replicas": 0},
+        "mappings": {"properties": {f: keyword for f in (
+            "host.id", "triage.verdict", "triage.value", "triage.reason")}}})  # fmt: skip
+    shard: dict = {}  # a routing value for each shard
+    for r in (f"r{i}" for i in range(64)):
+        got = client.search_shards(index=ix, params={"routing": r})
+        shard.setdefault(got["shards"][0][0]["shard"], r)
+    assert set(shard) == {0, 1}, shard
+    split = "C:\\Temp\\split.exe"
+    others = [f"C:\\Temp\\c{i:02}.exe" for i in range(20) for _ in range(2)]  # 2 records each
+    rows = [(shard[0], split)] * 10 + [(shard[1], v) for v in [split, *others]]
+    body: list = []
+    for r, v in rows:
+        stamp = {"triage.verdict": "SUSPICIOUS", "triage.value": v, "triage.reason": REASON}
+        body += [{"index": {"_index": ix, "routing": r}}, {"host.id": "SPLIT1", **stamp}]
+    assert not client.bulk(body=body, refresh=True).get("errors")
+    hosts = srv.idx_case_summary(case_id=case.id)["leads"]["hosts"]
+    [row] = [r for r in hosts["SPLIT1"]["suspicious"] if r[0] == split]
+    assert row == [split, ["shards"], 11, REASON], row  # 10 on one shard, 1 on the other
+
+
+def test_a_value_too_long_to_search_is_read_whole_by_its_field_in_parts(rig):
+    """The route the note on unsearchable values gives: found by host, read by triage.value."""
+    client, new = rig
+    case = new("glong")
+    value = "C:\\Temp\\" + "x" * 40_000 + ".exe"
+    stamp = {"triage.verdict": "SUSPICIOUS", "triage.value": value, "triage.reason": REASON}
+    put(client, case, [("registry", "LONG1", stamp)])
+    found = srv.idx_search(query='host.id:"LONG1"', index=case.index("registry"),
+                           case_id=case.id)  # fmt: skip
+    [hit] = found["results"]
+    parts, at = [], 0
+    while at is not None and len(parts) < 50:
+        page = srv.idx_get_event(event_id=hit["_id"], index=hit["_index"], field="triage.value",
+                                 offset=at)  # fmt: skip
+        parts.append(page["value"])
+        at = page.get("next_offset")
+    assert len(parts) > 1 and "".join(parts) == value, [len(p) for p in parts]
+
+
 def test_each_host_leads_with_its_top_rules_high_and_above(main):
     client, case, _ = main
     hosts = srv.idx_case_summary(case_id=case.id)["leads"]["hosts"]
