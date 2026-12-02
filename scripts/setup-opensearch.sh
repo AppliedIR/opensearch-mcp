@@ -6,6 +6,12 @@ DOCKER_DIR="$SCRIPT_DIR/../docker"
 VHIR_DIR="$HOME/.vhir"
 CONFIG_FILE="$VHIR_DIR/opensearch.yaml"
 OS_URL="https://localhost:9200"
+# The compose project and file setup starts; compose names the data volume
+# <project>_<key>, and the admin password lives in that volume's data
+COMPOSE_PROJECT="docker"
+COMPOSE_FILE="$DOCKER_DIR/docker-compose.yml"
+DATA_VOLUME_KEY="opensearch-data"
+DATA_VOLUME="${COMPOSE_PROJECT}_${DATA_VOLUME_KEY}"
 
 # --- 1. Check Docker ---
 if ! command -v docker &>/dev/null; then
@@ -47,6 +53,17 @@ mkdir -p "$VHIR_DIR"
 if [ -f "$CONFIG_FILE" ]; then
     echo "OpenSearch config exists: $CONFIG_FILE"
     OS_PASSWORD=$(python3 -c "import yaml; print(yaml.safe_load(open('$CONFIG_FILE'))['password'])")
+elif docker volume inspect "$DATA_VOLUME" &>/dev/null; then
+    # Kept data keeps the admin password it was first set up with: a new
+    # one would be refused (401) and OpenSearch would never answer ready
+    echo "Error: OpenSearch has data (docker volume $DATA_VOLUME) but no $CONFIG_FILE,"
+    echo "  which holds that data's admin password. Setup writes no new password over it."
+    echo "  Choose one, then run this script again:"
+    echo "  1. Put the old opensearch.yaml back at $CONFIG_FILE (keeps your indexed cases)."
+    echo "  2. Delete the data and start fresh. This deletes every indexed case in OpenSearch:"
+    printf '     Run: %s\n' "$(printf '%q ' docker compose -p "$COMPOSE_PROJECT" -f "$COMPOSE_FILE" down -v)"
+    printf '  Re-run: bash %q\n' "$SCRIPT_DIR/setup-opensearch.sh"
+    exit 4
 else
     # Generate password that passes zxcvbn score >= 3
     OS_PASSWORD="Vhir_$(openssl rand -hex 12)"
@@ -101,7 +118,7 @@ fi
 # --- 3. Start OpenSearch ---
 export VHIR_OS_PASSWORD="$OS_PASSWORD"
 echo "Starting OpenSearch..."
-docker compose -p docker -f "$DOCKER_DIR/docker-compose.yml" up -d
+docker compose -p "$COMPOSE_PROJECT" -f "$COMPOSE_FILE" up -d
 
 # --- 4. Wait for OpenSearch to be ready ---
 echo -n "Waiting for OpenSearch"
@@ -120,7 +137,12 @@ done
 if [ "$STATUS" != "green" ] && [ "$STATUS" != "yellow" ]; then
     echo ""
     echo "Error: OpenSearch not ready after 180 seconds (status: $STATUS)."
-    echo "Check: docker logs vhir-opensearch"
+    CODE=$(curl -sk -o /dev/null -w '%{http_code}' -u "admin:$OS_PASSWORD" "$OS_URL/_cluster/health" 2>/dev/null || true)
+    if [ "$CODE" = "401" ]; then
+        echo "OpenSearch answered 401: it refuses the admin password in $CONFIG_FILE."
+        echo "  Its data keeps the password it was first set up with: put that opensearch.yaml back."
+    fi
+    printf 'Check: %s\n' "$(printf '%q ' docker compose -p "$COMPOSE_PROJECT" -f "$COMPOSE_FILE" logs opensearch)"
     exit 1
 fi
 echo "Cluster status: $STATUS"
