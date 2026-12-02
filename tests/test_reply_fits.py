@@ -632,5 +632,5 @@ def test_no_tool_has_an_output_schema_so_its_reply_is_sent_once():
 
 def test_the_manifest_pins_a_sift_common_with_fit_reply():
     pyproject = (Path(__file__).parents[1] / "pyproject.toml").read_text()
-    pin = re.search(r'"sift-common>=(\d+)\.(\d+)\.(\d+)",', pyproject)
-    assert pin and tuple(map(int, pin.groups())) >= (0, 6, 6)
+    pin = re.search(r'"sift-common>=([\d.]+)",', pyproject)
+    assert pin and tuple(map(int, pin[1].split("."))) >= (0, 6, 6, 3)
