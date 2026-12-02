@@ -2547,7 +2547,9 @@ def _name_unknown_counts(resp: dict, names: list[str]) -> None:
 
 
 def _failed_artifact_warnings(
-    cid: str, docs_by_index: dict[str, int | None], host_docs=None,
+    cid: str,
+    docs_by_index: dict[str, int | None],
+    host_docs=None,
     res: CaseResolution | None = None,
 ) -> list[str]:
     """One warning per (host, artifact) whose most recent ingest failed and left
