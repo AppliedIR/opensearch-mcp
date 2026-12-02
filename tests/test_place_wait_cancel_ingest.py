@@ -66,9 +66,10 @@ def _no_lock_held(g):
 
 def test_the_sift_common_in_use_has_the_place_wait_calls():
     """PIN: ingest_cli calls these. A sift-common without them fails here, by
-    name, not with an AttributeError inside an ingest."""
-    missing = [n for n in ("start_writing", "record_place_wait") if not hasattr(host_gate, n)]
-    assert missing == [], f"sift_common.host_gate lacks {missing}"
+    name, not with an AttributeError or TypeError inside an ingest."""
+    names = ("start_writing", "record_place_wait")
+    missing = [n for n in names if not callable(getattr(host_gate, n, None))]
+    assert missing == [], f"{host_gate.__file__} lacks {missing}"
 
 
 def test_a_run_cancelled_in_its_place_wait_leaves_the_place_to_the_next(gate, monkeypatch, others):  # noqa: F811
