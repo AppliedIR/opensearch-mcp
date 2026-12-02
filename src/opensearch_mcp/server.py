@@ -3571,17 +3571,16 @@ def idx_ingest_status(case_id: str = "") -> dict:
                 hb_case = ing.get("case_id") or ""
                 hb = _hayabusa_query(_HAYABUSA_TOP_QUERY, _hayabusa_index(hb_case), hb_case)
                 next_steps.append(f"Query Hayabusa alerts: {hb}")
-            # Pick a concrete artifact_type example from what was ingested
+            # The example follows a fixed order, never the set's: evtx, then
+            # prefetch, then amcache, then the default
             example_type = "event_logs_security"
-            for art in artifacts_done:
-                if "evtx" in art:
-                    example_type = "event_logs_security"
-                    break
-                if "prefetch" in art or "pecmd" in art:
-                    example_type = "prefetch"
-                    break
-                if "amcache" in art:
-                    example_type = "amcache"
+            for needles, kind in (
+                (("evtx",), "event_logs_security"),
+                (("prefetch", "pecmd"), "prefetch"),
+                (("amcache",), "amcache"),
+            ):
+                if any(n in art for art in artifacts_done for n in needles):
+                    example_type = kind
                     break
             next_steps.append(
                 f"sift-mcp's suggest_tools lists the tools for {example_type} artifacts, "
