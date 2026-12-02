@@ -204,8 +204,11 @@ def _gate(case_id: str, units: list[str], run_id: str = "") -> None:
                          {"unresolved": summary["unresolved"]}, started,
                          message=summary["message"])  # fmt: skip
 
+    gate_run = run or f"cli-{os.getpid()}"
     try:
-        host_gate.wait_for_hosts(case_dir, run or f"cli-{os.getpid()}", units, on_wait)
+        host_gate.wait_for_hosts(case_dir, gate_run, units, on_wait)
+        if not run:  # no place to wait for: it writes now
+            host_gate.start_writing(case_dir, gate_run)
     except host_gate.RunCancelled as e:
         if run:
             write_status(case_id, os.getpid(), run, CANCELLED, [], {}, started, error=str(e))
@@ -231,6 +234,7 @@ def _gate(case_id: str, units: list[str], run_id: str = "") -> None:
 def _take_slot(case_dir, case_id: str, run: str, started: str) -> None:
     """Start the run once fewer than the most runs are running. Until then it
     waits, says so in its status, and a cancel in the Hosts tab ends it."""
+    from sift_common import host_gate
     from sift_common import host_identity as hi
 
     from opensearch_mcp.ingest_status import (
@@ -247,15 +251,21 @@ def _take_slot(case_dir, case_id: str, run: str, started: str) -> None:
     said = False
     while True:
         took = take_slot(case_id, os.getpid(), run, waiting)
-        # a cancel made while it slept counts even when a place has just freed
-        if run in hi.load(case_dir).cancelled:
-            why = f"run {run} was cancelled in the Hosts tab"
-            write_status(case_id, os.getpid(), run, CANCELLED, [], {}, started, error=why)
-            print(f"Cancelled: {why}", file=sys.stderr)
+        # a cancel made while it slept counts even when a place has just freed;
+        # once its start is recorded, a cancel is refused
+        try:
+            if took:
+                host_gate.start_writing(case_dir, run)
+            elif run in hi.load(case_dir).cancelled:
+                raise host_gate.RunCancelled(f"run {run} was cancelled in the Hosts tab")
+        except host_gate.RunCancelled as e:
+            write_status(case_id, os.getpid(), run, CANCELLED, [], {}, started, error=str(e))
+            print(f"Cancelled: {e}", file=sys.stderr)
             sys.exit(1)
         if took:
             return
         if not said:
+            host_gate.record_place_wait(case_dir, run)
             print(f"Waiting: {SLOT_WAIT}", file=sys.stderr)
             said = True
         time.sleep(_SLOT_POLL)
