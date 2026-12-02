@@ -263,8 +263,9 @@ def _case_leads(client, cid: str, scope, names=(), beside=None) -> dict | None:
         into.update(covered(index) if len(parts) > bool(named) or "?" in named else named)
         return got.get("aggregations", {})
 
-    def per_host(index, query, field, inner=None, into=unread):
-        top = {"terms": {"field": field, "size": 3}, **({"aggs": inner} if inner else {})}
+    def per_host(index, query, field, inner=None, into=unread, wide=False):
+        terms = {"field": field, "size": 3, **({"shard_size": 100} if wide else {})}
+        top = {"terms": terms, **({"aggs": inner} if inner else {})}
         aggs = {"h": {"terms": {"field": "host.id", "size": 1000}, "aggs": {"v": top}}}
         found = ask(index, query, aggs, into).get("h", {}).get("buckets", [])
         return [
@@ -272,14 +273,25 @@ def _case_leads(client, cid: str, scope, names=(), beside=None) -> dict | None:
         ]
 
     hosts: dict = {}
-    # a: up to three of the indices holding a value; m: how many hold it (approximate above
-    # 3000, the cardinality's precision_threshold)
+    # Each shard returns at most shard_size values per host (100 here), so the values chosen
+    # can miss one and the counts beside them can miss records: a second pass over exactly the
+    # values chosen counts them whole. a: up to three of the indices holding a value; m: how
+    # many hold it (approximate above 3000, the cardinality's precision_threshold)
     why = {"r": {"top_hits": {"size": 1, "_source": ["triage.reason"]}},
            "a": {"terms": {"field": "_index", "size": 3}},
            "m": {"cardinality": {"field": "_index"}}}  # fmt: skip
     judged = {"term": {"triage.verdict": "SUSPICIOUS"}}
-    for host, _, values in per_host(_index(cid), judged, "triage.value", why):
-        for v in values:
+    picked = per_host(_index(cid), judged, "triage.value", wide=True)
+    chosen = {h: [v["key"] for v in vs] for h, _, vs in picked if vs}
+    each = {h: {"bool": {"filter": [{"term": {"host.id": h}}, {"terms": {"triage.value": vs}}]}}
+            for h, vs in chosen.items()}  # fmt: skip
+    exact = {"p": {"filters": {"filters": each}, "aggs": {"v": {"terms": {
+        "field": "triage.value", "size": 3}, "aggs": why}}}}  # fmt: skip
+    counted = ask(_index(cid), judged, exact).get("p", {}).get("buckets", {}) if each else {}
+    for host in chosen:
+        found = counted.get(host, {}) if isinstance(counted, dict) else {}
+        values = found.get("v", {}).get("buckets", [])
+        for v in sorted(values, key=lambda b: (-b["doc_count"], b["key"])):  # the exact counts
             hit = (v["r"]["hits"]["hits"] or [{}])[0].get("_source", {})
             where = sorted({artifact_type(a["key"], scope) for a in v["a"]["buckets"]})
             row = [v["key"], where, v["doc_count"], hit.get("triage.reason", "")]
