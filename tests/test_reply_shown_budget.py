@@ -68,8 +68,10 @@ def test_the_reply_measure_is_the_reply_as_sent(name):
 def _search(monkeypatch, name: str, n: int) -> tuple[dict, list[str]]:
     c = MagicMock()
     c.cat.indices.return_value = [{"index": INDEX, "status": "open"}]
-    hits = [{"_id": f"d{i}", "_index": INDEX, "_source": {"file": {"name": name}, "pad": "x" * 300}}
-            for i in range(n)]  # fmt: skip
+    hits = [
+        {"_id": f"d{i}", "_index": INDEX, "_source": {"file": {"name": name}, "pad": "x" * 300}}
+        for i in range(n)
+    ]
     c.search.return_value = {"hits": {"total": {"value": n}, "hits": hits}}
     monkeypatch.setattr(srv, "_get_os", lambda: c)
     monkeypatch.setattr(srv, "_get_active_case", lambda: None)
@@ -84,7 +86,9 @@ def test_a_page_that_fits_only_raw_is_paged_to_fit_as_sent(monkeypatch):
     while lo < hi:
         mid = (lo + hi + 1) // 2
         r, _ = _search(monkeypatch, PLAIN, mid)
-        lo, hi = (mid, hi) if len(r["results"]) == mid and "next_offset" not in r else (lo, mid - 1)
+        lo, hi = (
+            (mid, hi) if len(r["results"]) == mid and "next_offset" not in r else (lo, mid - 1)
+        )
     plain, texts = _search(monkeypatch, PLAIN, lo)
     assert 1 < lo < 200 and _sent(texts) <= REPLY_BYTES
     shown, texts = _search(monkeypatch, BYTE, lo)

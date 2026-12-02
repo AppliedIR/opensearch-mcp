@@ -19,6 +19,7 @@ from opensearchpy.exceptions import (
     TransportError,
 )
 from opensearchpy.exceptions import ConnectionError as OSConnectionError
+from sift_common import NOTE as _SHOWN_NOTE
 from sift_common import (
     REPLY_BYTES,
     close_tool_arguments,
@@ -26,7 +27,6 @@ from sift_common import (
     show_tool_replies,
     visible_surrogates,
 )
-from sift_common import NOTE as _SHOWN_NOTE
 from sift_common.audit import AuditWriter, CaseResolution, is_case
 
 from opensearch_mcp.client import REQUEST_TIMEOUT, get_client
