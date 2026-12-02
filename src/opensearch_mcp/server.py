@@ -288,6 +288,7 @@ def _case_leads(client, cid: str, scope, names=(), beside=None) -> dict | None:
         "field": "triage.value", "size": 3}, "aggs": why}}}}  # fmt: skip
     gap: set = set()  # pass 2 from only some shards: a lower bound, so no row
     counted = ask(_index(cid), judged, exact, gap).get("p", {}).get("buckets", {}) if each else {}
+    gap |= covered(_index(cid)) if gap else set()  # every row goes: name every index it asked
     unread |= gap
     counted = {} if gap else counted
     for host in chosen:
