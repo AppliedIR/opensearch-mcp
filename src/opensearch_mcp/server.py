@@ -287,7 +287,9 @@ def _case_leads(client, cid: str, scope, names=(), beside=None) -> dict | None:
     exact = {"p": {"filters": {"filters": each}, "aggs": {"v": {"terms": {
         "field": "triage.value", "size": 3}, "aggs": why}}}}  # fmt: skip
     gap: set = set()  # pass 2 from only some shards: a lower bound, so no row
-    counted = ask(_index(cid), judged, exact, gap).get("p", {}).get("buckets", {}) if each else {}
+    # pass 2 leaves out the indices pass 1 could not read: named already, they'd drop every row
+    again = ",".join([_index(cid), *(f"-{n}" for n in sorted(unread))])
+    counted = ask(again, judged, exact, gap).get("p", {}).get("buckets", {}) if each else {}
     gap |= covered(_index(cid)) if gap else set()  # every row goes: name every index it asked
     unread |= gap
     counted = {} if gap else counted
