@@ -3323,10 +3323,21 @@ def idx_case_summary(case_id: str = "", include_fields: bool = False, offset: in
     key = "fields_per_type" if include_fields else "artifacts"
     part = fields_per_type if include_fields else artifacts
     types = sorted(part)[offset:]
-    # A type whose fields can't fit a reply alone, even cut, beside the rest (the hosts too) is
-    # named in place of its fields, never a page with no way on: when the rest fit at all
+    def no_hosts(r: dict) -> dict:  # r with every host list left out, and where they are
+        r = {k: v for k, v in r.items() if k not in ("hosts", "host_names")}
+        a = {t: {k: v for k, v in i.items() if k != "hosts"} for t, i in r["artifacts"].items()}
+        note = (f"{len(hosts)} hosts, left out to fit: idx_host_inventory lists the case's "
+                "machines, and idx_aggregate groups one type's indices in this reply by the "
+                f"host.id field, its limit parameter set over {len(hosts)}")  # fmt: skip
+        return {**r, "artifacts": a, "hosts_note": note}
+
+    # A type whose fields can't fit a reply alone, even cut, beside the rest (the hosts too,
+    # unless they can't fit at all) is named in place of its fields, never a page with no way
+    # on: when the rest fit at all
     room = {**resp, key: {}, "returned": 10**9, "next_offset": 10**9, "page_note": "n" * 1000,
             "audit_id": "a" * 64}  # fmt: skip
+    if _reply_bytes(room) > REPLY_BYTES:  # the hosts alone overflow: as bare() sends it
+        room = no_hosts(room)
     alone: dict = {}
     if include_fields and _reply_bytes(room) <= REPLY_BYTES:
         for t in types:
@@ -3347,12 +3358,7 @@ def idx_case_summary(case_id: str = "", include_fields: bool = False, offset: in
         return page
 
     def bare(n: int) -> dict:  # no type fits with the hosts, as sent: every host list is left out
-        r = {k: v for k, v in types_page(n).items() if k not in ("hosts", "host_names")}
-        a = {t: {k: v for k, v in i.items() if k != "hosts"} for t, i in r["artifacts"].items()}
-        note = (f"{len(hosts)} hosts, left out to fit: idx_host_inventory lists the case's "
-                "machines, and idx_aggregate groups one type's indices in this reply by the "
-                f"host.id field, its limit parameter set over {len(hosts)}")  # fmt: skip
-        return {**r, "artifacts": a, "hosts_note": note}
+        return no_hosts(types_page(n))
 
     how = "artifact types' fields" if include_fields else "artifact types"
     less = "include_fields false returns the artifact types without their fields"
