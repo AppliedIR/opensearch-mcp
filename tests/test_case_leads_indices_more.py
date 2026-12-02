@@ -87,6 +87,26 @@ class _OnlyNotes(_Stub):
         return {"_shards": {}, "aggregations": {}}
 
 
+class _KnownUnread(_Stub):
+    """The triage counts can't read a4 (a text triage.value, say) and name it, in either pass,
+    unless the search leaves a4 out; H1's value is in a0. Records what the second pass asked."""
+
+    def __init__(self):
+        super().__init__(1)
+        self.second = ""
+
+    def search(self, index=None, body=None, **kw):
+        first, *rest = (index or "").split(",")
+        if "p" in body["aggs"]:
+            self.second = index
+        got = super().search(first, body, **kw)
+        lost = f"{PREFIX}a4-0"
+        if first != TRIAGE or not {"h", "p"} & set(body["aggs"]) or f"-{lost}" in rest:
+            return got
+        failed = [{"index": lost, "reason": {"reason": "text field"}}]
+        return {**got, "_shards": {"total": 5, "successful": 4, "failed": 1, "failures": failed}}
+
+
 @pytest.fixture
 def leads(monkeypatch):
     monkeypatch.setattr(srv, "_hayabusa_index", lambda case_id="", client=None: RULES)
@@ -121,6 +141,18 @@ def test_a_second_pass_that_fails_names_the_artifacts_and_writes_no_row(leads, h
     assert text.startswith(start + "counted, so "), text
     assert "not absent" in text and "hosts above" not in text, text
     assert not SYNTAX.search(text), text
+
+
+def test_a_second_pass_never_asks_again_an_index_the_first_could_not_read(leads):
+    """The first pass names a4 unread and still picks H1's value from the rest. a4 is named
+    already, so the second pass leaves it out: H1 keeps its row and the note names a4 alone.
+    Only a failure the second pass meets anew drops every row (the row above)."""
+    client = _KnownUnread()
+    out = leads(client)
+    rows = out.get("hosts", {}).get("H1", {}).get("suspicious")
+    assert rows == [[VALUE, ["a0"], 1, "why"]], out
+    assert [n.get("artifacts") for n in out.get("not_counted", [])] == [["a4"]], out
+    assert f"-{PREFIX}a4-0" in client.second.split(","), client.second
 
 
 @pytest.mark.parametrize(
