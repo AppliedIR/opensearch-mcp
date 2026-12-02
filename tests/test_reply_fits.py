@@ -1460,6 +1460,31 @@ def test_a_case_summary_of_too_many_hosts_pages_its_fields_with_no_hosts(run, mo
     assert not any("hosts" in p or "host_names" in p for p in pages)
 
 
+@pytest.mark.parametrize("at", [0, 5], ids=["first", "between"])
+def test_too_many_hosts_and_a_type_whose_fields_cannot_fit_alone_page_past_it(
+    run,  # noqa: F811
+    monkeypatch,
+    at,
+):
+    from _mapping_shapes import get_mapping
+
+    big = _HostsCluster(_many_hosts(monkeypatch, 1000), TYPES)  # no host list fits
+    idx = f"case-acac00000001-{TYPES[at]}-0"
+    mapped = get_mapping({r["index"]: ({f"{BIG}{j:03d}": "keyword" for j in range(150)}
+                                       if r["index"] == idx else {"f1": "keyword"})
+                          for r in big.rows})  # fmt: skip
+    big.indices.get_mapping = lambda index, **k: mapped("*", **k)
+    pages = _walk(lambda o: run(big, "idx_case_summary", case="acme", include_fields=True,
+                                offset=o))  # fmt: skip
+    walked = [(t, f) for p in pages for t, f in p["fields_per_type"].items()]
+    assert [t for t, _ in walked] == TYPES  # each once, in name order, the big one too
+    small = [[x["field"] for x in f] for t, f in walked if t != TYPES[at]]
+    assert isinstance(dict(walked)[TYPES[at]], str) and small == [["f1"]] * 11, walked
+    assert all(p["hosts_note"].startswith("1000 hosts, left out") for p in pages)
+    told = [p["page_note"] for p in pages if TYPES[at] in p.get("page_note", "")]
+    assert len(told) == 1 and idx in told[0] and "can't return" in told[0], told
+
+
 @pytest.mark.parametrize(
     ("n", "how"), [(50, "past-the-end"), (70, "past-the-end"), (70, "empty-checklists")]
 )
