@@ -443,6 +443,9 @@ def reset_enrichment_state() -> None:
 
 _client = None
 _client_verified = False
+# After saying what it saw, a reply whose cause is OpenSearch not answering gives
+# the examiner's command that shows the service's state; never one that starts it
+_ASK_STATUS = "Ask the examiner to run: vhir service status"
 
 
 def _get_os():
@@ -464,10 +467,7 @@ def _get_os():
             _install_settled, _install_at = False, None  # each verified connection installs
         except Exception as e:
             _client = None
-            raise RuntimeError(
-                f"OpenSearch not running or not reachable: {e}\n"
-                "Run scripts/setup-opensearch.sh (in opensearch-mcp) to start OpenSearch."
-            ) from e
+            raise RuntimeError(f"OpenSearch is not answering: {e}\n{_ASK_STATUS}") from e
     _install_templates(_client)
     return _client
 
