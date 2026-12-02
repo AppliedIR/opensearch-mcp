@@ -2872,6 +2872,7 @@ def _failed_artifact_warnings(
                 continue
             params = e.get("params") if isinstance(e, dict) else None
             case = e.get("case_id") if isinstance(e, dict) else None
+            case = case if isinstance(case, str) else None  # a list or dict id is no case's
             # an entry written with no active case has case_id "": it's this
             # case's only when the log is in this case's own directory
             if not isinstance(params, dict) or not (case in ids or (own_dir and case == "")):
