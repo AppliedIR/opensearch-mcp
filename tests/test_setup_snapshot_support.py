@@ -33,9 +33,10 @@ def test_the_compose_file_the_script_starts_has_the_bind_and_the_node_setting():
         for ln in SCRIPT.read_text().splitlines()
         if re.search(r"\bdocker compose\b.*\bup\b", ln) and not ln.lstrip().startswith("#")
     ]
-    assert ups == ['docker compose -p docker -f "$DOCKER_DIR/docker-compose.yml" up -d']
+    assert ups == ['docker compose -p "$COMPOSE_PROJECT" -f "$COMPOSE_FILE" up -d']
     words = shlex.split(ups[0])
-    assert words[words.index("-f") + 1] == "$DOCKER_DIR/docker-compose.yml"  # no other file
+    assert words[words.index("-f") + 1] == "$COMPOSE_FILE"  # no other file
+    assert 'COMPOSE_FILE="$DOCKER_DIR/docker-compose.yml"' in SCRIPT.read_text().splitlines()
     svc = yaml.safe_load((ROOT / "docker/docker-compose.yml").read_text())["services"][
         "opensearch"
     ]
