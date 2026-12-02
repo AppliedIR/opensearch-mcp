@@ -2843,10 +2843,12 @@ def _failed_artifact_warnings(
     an index: it may hold only part of the artifact. Read from the case audit
     log, which outlives the ingest status files: the audit folder of `res`, the
     call's case as it started, when given. An entry is the case's under its
-    folder name (`cid`, older entries) or its CASE.yaml case_id (`legacy_id`),
-    unless that id is another folder's name: then it is that folder's. An id
-    other folders' CASE.yaml share may be any of theirs: its latest failure on
-    each index is shown on every one of them, and no entry under it clears one."""
+    folder name (`cid`, older entries) or its CASE.yaml case_id (`legacy_id`).
+    An id more than one folder claims, as its name or its CASE.yaml case_id,
+    may be any of theirs: its latest failure on each index is shown on every
+    one of them, and no entry under it clears one. A folder beside this one
+    that can't be read is skipped, that one only; this case's own audit folder
+    is not."""
     from sift_common.host_identity import spelling
 
     from opensearch_mcp.case_scope import _case_yaml
@@ -2865,38 +2867,57 @@ def _failed_artifact_warnings(
     def named(name):  # a plain folder name, never a path
         return bool(name) and not any(s in name for s in ("..", "/", "\\"))
 
-    def read_too(audit):  # an audit dir not already read
-        if audit.is_dir() and not any(audit.samefile(d) for d in dirs):
-            dirs.append(audit)
+    skippable: set[Path] = set()  # other folders' audit dirs, skipped if unreadable
+
+    def read_too(audit, other=False):  # an audit dir not already read
+        try:
+            if audit.is_dir() and not any(audit.samefile(d) for d in dirs):
+                dirs.append(audit)
+                if other:
+                    skippable.add(audit)
+        except OSError:
+            if not other:
+                raise
+
+    def logs():  # (file, text) of each ingest log; another folder's unreadable one is skipped
+        for d in dirs:
+            try:
+                for f in sorted(d.glob("opensearch-ingest-*.jsonl")):
+                    yield f, f.read_text(encoding="utf-8", errors="replace")
+            except OSError:
+                if d not in skippable:
+                    raise
 
     # and the case's own audit dir when it isn't the active case's
     if named(cid):
         read_too(root / cid / "audit")
     c12 = _case_c12(cid)
-    lid, ids, common = legacy_id or cid, {cid}, ""
-    if lid != cid and not (named(lid) and (folders / lid / "CASE.yaml").is_file()):
+    lid = legacy_id or cid
+    # the folders claiming each of the case's ids, as name or CASE.yaml case_id
+    claims: dict[str, list[Path]] = {cid: [], lid: []}
+    try:
+        beside = list(folders.iterdir())
+    except OSError:
+        beside = []
+    for d in beside:
         try:
-            others = [
-                d
-                for d in folders.iterdir()
-                if d.name != cid
-                and (d / "CASE.yaml").is_file()
-                and str(_case_yaml(d).get("case_id") or "") == lid
-            ]
+            if (d / "CASE.yaml").is_file():
+                for i in {d.name, str(_case_yaml(d).get("case_id") or "")} & claims.keys():
+                    claims[i].append(d)
         except OSError:
-            others = []
-        if others:  # their entries under the id may be this case's, and its theirs
-            common = lid
-            for d in others:
-                read_too(d / "audit")
-        else:
-            ids.add(lid)
+            continue  # a folder that can't be read: that one only
+    ids = {i for i, ds in claims.items() if len(ds) < 2}
+    shared = set(claims) - ids  # an entry under one may be any claiming folder's
+    for i in sorted(shared):
+        for d in claims[i]:
+            read_too(d / "audit", other=True)
     # (index, host) -> (ts, result, tool, host, run)
     last: dict[tuple[str, str], tuple[str, str, str, str, str]] = {}
-    failed: dict[tuple[str, str], tuple[str, str, str, str, str]] = {}  # under `common`
-    for f in [f for d in dirs for f in sorted(d.glob("opensearch-ingest-*.jsonl"))]:
+    # under a shared id: (index, host) -> (ts, result, tool, host, the id)
+    failed: dict[tuple[str, str], tuple[str, str, str, str, str]] = {}
+    for f, text in logs():
         own_dir = f.parent.parent.name == cid
-        for line in f.read_text(encoding="utf-8", errors="replace").splitlines():
+        for line in text.splitlines():
             try:
                 e = json.loads(line)
             except ValueError:
@@ -2906,7 +2927,7 @@ def _failed_artifact_warnings(
             case = case if isinstance(case, str) else None  # a list or dict id is no case's
             # an entry written with no active case has case_id "": it's this
             # case's only when the log is in this case's own directory
-            theirs_too = bool(common) and case == common
+            theirs_too = case in shared
             mine = case in ids or (own_dir and case == "")
             if not isinstance(params, dict) or not (mine or theirs_too):
                 continue
@@ -2924,7 +2945,7 @@ def _failed_artifact_warnings(
             run = params.get("run_id") or ts  # an entry from before run ids is its own run
             if theirs_too:  # never clears a failure: the success may be another folder's
                 if rs.startswith("FAILED") and ts >= failed.get((index, spelling(host)), ("",))[0]:
-                    failed[(index, spelling(host))] = (ts, rs, tool, host, run)
+                    failed[(index, spelling(host))] = (ts, rs, tool, host, case)
                 continue
             prev = last.get((index, spelling(host)), ("", "", "", "", ""))
             if prev[4] == run and prev[1].startswith("FAILED"):
@@ -2952,12 +2973,12 @@ def _failed_artifact_warnings(
                 f"{index} ({docs_of(index, host)}) may be incomplete: the most"
                 f" recent ingest of {tool} on {host} failed ({rs[:200]})"
             )
-    for (index, _h), (_ts, rs, tool, host, _run) in sorted(failed.items()):
+    for (index, _h), (_ts, rs, tool, host, case) in sorted(failed.items()):
         if index in docs_by_index:
             warnings.append(
                 f"{index} ({docs_of(index, host)}) may be incomplete: an ingest of {tool}"
-                f" on {host} recorded under case_id {common} failed ({rs[:200]}); other"
-                " case folders' CASE.yaml have that case_id too, so it may be one of theirs"
+                f" on {host} recorded under case_id {case} failed ({rs[:200]}); more than"
+                " one case folder has that id, as name or CASE.yaml case_id: it may be another's"
             )
     return warnings
 
