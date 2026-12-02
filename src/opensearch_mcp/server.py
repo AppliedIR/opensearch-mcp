@@ -206,7 +206,7 @@ _UNREAD_ADVICE = (
     "leads, not absent: look in each with idx_search for the records triage judged SUSPICIOUS."
 )
 _UNVALUED_ADVICE = (  # 8,191: triage.value's ignore_above (triage_remote and the templates)
-    "Values triage judged SUSPICIOUS in these artifacts are missing from the hosts above, not "
+    "Values triage judged SUSPICIOUS in these artifacts are missing from these leads, not "
     "absent, for one of two causes. Triage judged them before it recorded which value it judged: "
     "running idx_enrich_triage again records them. Or a value is longer than 8,191 characters, "
     "so a search for it finds nothing: once its records are found another way, by host, time "
@@ -215,7 +215,7 @@ _UNVALUED_ADVICE = (  # 8,191: triage.value's ignore_above (triage_remote and th
 )
 _DETECTIONS_ADVICE = (
     "The Hayabusa alerts in these indices could not be counted, so their rules are missing from "
-    f"the hosts above, not absent: {_HAYABUSA_ROUTE}."
+    f"these leads, not absent: {_HAYABUSA_ROUTE}."
 )
 _LEADS_LEFT_OUT = (
     "The leads (each host's suspicious values and top rules) are left out to fit beside the "
