@@ -3037,8 +3037,7 @@ def _scope_check(include, exclude, full: bool) -> tuple[str, str]:
     left_out = sorted(runs(None, exc) - ran) if inc else []
     if left_out:
         notes.append(
-            "this include limits the other artifacts to those named; "
-            f"not run: {_listed(left_out)}"
+            f"this include limits the other artifacts to those named; not run: {_listed(left_out)}"
         )
     for n in sorted(exc or ()):
         if runs(inc, (exc - {n}) or None) != ran:
