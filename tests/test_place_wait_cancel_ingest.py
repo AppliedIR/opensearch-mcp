@@ -54,8 +54,12 @@ def _ended(g, t, run=RUN):
 
 
 def _no_lock_held(g):
-    with open(g.tmp / "status" / "slots.lock", "a") as lock:
-        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)  # nothing holds it
+    """Nothing holds the slots lock or the case lock. A slots lock that doesn't
+    exist (no run took a place) is held by nothing; this creates no file."""
+    slots = g.tmp / "status" / "slots.lock"
+    if slots.exists():
+        with open(slots) as lock:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)  # nothing holds it
     with hi.case_lock(g.case_dir, shared=False):
         pass  # nor the case lock
 
