@@ -97,12 +97,30 @@ def test_search_window_notes_and_drops_the_extension_hint(client):
                          "time_note have none, so the window left them out.")  # fmt: skip
 
 
-def test_search_without_a_window_reads_only_the_sort_check(client):
+def test_search_without_a_window_reads_only_the_sort_check(client, monkeypatch):
+    from opensearch_mcp import mappings
+
+    # the template install runs on the newly verified connection, and its
+    # case-index catch-up reads whole mappings (no filter_path): the reads
+    # made inside it are kept apart
+    real, caught_up = mappings.patch_case_indices, []
+
+    def catch_up(c, *a, **k):
+        before = len(c.indices.get_mapping.call_args_list)
+        try:
+            return real(c, *a, **k)
+        finally:
+            caught_up.extend(c.indices.get_mapping.call_args_list[before:])
+
+    monkeypatch.setattr(mappings, "patch_case_indices", catch_up)
     r = srv.idx_search(query="*")
     assert "time_note" not in r and r["hint"].startswith("No results. A keyword field")
-    # the install's case-index catch-up reads whole mappings (no filter_path)
-    reads = [c.kwargs.get("filter_path") for c in client.indices.get_mapping.call_args_list]
+    calls = client.indices.get_mapping.call_args_list
+    reads = [c.kwargs.get("filter_path") for c in calls]
     assert reads.count("*.mappings.properties.@timestamp") == 1  # the sort's check only
+    # the only reads without filter_path are the catch-up's
+    assert caught_up and all("filter_path" not in c.kwargs for c in caught_up)
+    assert reads.count(None) == len(caught_up)
 
 
 @pytest.mark.parametrize("field, window, why", [
