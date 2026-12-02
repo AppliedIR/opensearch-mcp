@@ -2496,13 +2496,13 @@ def _failed_artifact_warnings(
     log, which outlives the ingest status files."""
     from sift_common.host_identity import spelling
 
-    from opensearch_mcp.ingest import _CUSTOM_ARTIFACTS, _PLASO_ARTIFACTS
+    from opensearch_mcp.ingest import ARTIFACT_NAMES
     from opensearch_mcp.paths import build_index_name, legacy_index_name
     from opensearch_mcp.tools import TOOLS
 
-    suffix = {n: c.index_suffix for n, c in TOOLS.items()}
-    suffix.update({n: n for n in _PLASO_ARTIFACTS | _CUSTOM_ARTIFACTS})  # indexed by name
-    suffix["evtx"] = "evtx"  # the evtx parser's own entries (ingest_evtx)
+    # an EZ tool's own index suffix; the others, the evtx parser's own entries
+    # (ingest_evtx) among them, are indexed by name
+    suffix = {n: TOOLS[n].index_suffix if n in TOOLS else n for n in ARTIFACT_NAMES}
     audit_dir = audit._get_audit_dir()  # where the ingest workers' entries go
     dirs = [audit_dir] if audit_dir else []
     # and the case's own audit dir when it isn't the active case's
