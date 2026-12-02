@@ -84,8 +84,8 @@ Security	Microsoft-Windows-Security-Auditing	4625	winlog.logon.failure.status	St
 Security	Microsoft-Windows-Security-Auditing	4625	winlog.logon.failure.sub_status	SubStatus	-	code:logon_failure_status	MSL4625
 Security	Microsoft-Windows-Security-Auditing	4697	service.type	ServiceType	-	code:service_types	MSL4697 ECS-SVC
 Security	Microsoft-Windows-Security-Auditing	4720,4738	winlog.event_data.NewUACList	NewUacValue	-	flags:samr_user_account	MSL4720 MSL4738 MS-SAMR-UAC
-Security	Microsoft-Windows-Security-Auditing	4768,4769,4771	winlog.event_data.TicketOptionsDescription	TicketOptions	-	flags:kerberos_ticket_options	MSL4768 MSL4769 MSL4771
-Security	Microsoft-Windows-Security-Auditing	4768,4769	winlog.event_data.TicketEncryptionTypeDescription	TicketEncryptionType	-	code:kerberos_encryption_types	MSL4768 MSL4769
+Security	Microsoft-Windows-Security-Auditing	4768,4769,4770,4771	winlog.event_data.TicketOptionsDescription	TicketOptions	-	flags:kerberos_ticket_options	MSL4768 MSL4769 MSL4770 MSL4771
+Security	Microsoft-Windows-Security-Auditing	4768,4769,4770	winlog.event_data.TicketEncryptionTypeDescription	TicketEncryptionType	-	code:kerberos_encryption_types	MSL4768 MSL4769 MSL4770
 Security	Microsoft-Windows-Security-Auditing	4768,4769	winlog.event_data.StatusDescription	Status	-	code:kerberos_status	MSL4768 MSL4769
 Security	Microsoft-Windows-Security-Auditing	4771	winlog.event_data.StatusDescription	Status	-	code:kerberos_preauth_status	MSL4771
 Security	Microsoft-Windows-Security-Auditing	4907	winlog.event_data.NewSdSacl{n}Description	NewSd	-	sacl	MSL4907 MS-SDDL MS-ACE MS-SIDSTR
