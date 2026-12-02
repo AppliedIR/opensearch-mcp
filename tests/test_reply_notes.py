@@ -208,10 +208,10 @@ def test_each_note_says_what_was_left_out_and_where_with_no_written_call(request
 
 
 @pytest.mark.parametrize("kind", sorted(set(OUTCOMES) - {"recorded"}))
-def test_each_not_recorded_note_has_no_written_call(kind):
+def test_each_not_recorded_note_says_where_with_no_written_call(kind):
     said = OUTCOMES[kind].note({})
     note = said.get("audit") or said.get("warning", "")
-    assert LEFT.search(note) and not WRITTEN.findall(note), note
+    assert LEFT.search(note) and WHERE.search(note) and not WRITTEN.findall(note), note
 
 
 def test_the_saved_response_is_the_page_and_no_note_names_it_as_the_rest(
