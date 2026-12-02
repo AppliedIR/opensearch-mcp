@@ -186,7 +186,7 @@ def _add_investigation_hints(resp: dict, artifacts: dict, case: str) -> None:
 
 # Where the rules' alerts are, in words (the leads count them at _HAYABUSA_TOP_QUERY's levels)
 _HAYABUSA_ROUTE = (
-    "idx_search over the case's Hayabusa index finds the alerts of level high and above"
+    "idx_search over the case's Hayabusa indices finds the alerts of level high and above"
 )
 _LEADS_ADVICE = {
     "suspicious": (

@@ -14,7 +14,7 @@ import opensearch_mcp.server as srv
 
 # The words for each set of levels the leads' rules count: changing either alone fails the row
 LEVEL_WORDS = {("emer", "crit", "critical", "high"): "high and above"}
-HAYABUSA = "idx_search over the case's Hayabusa index finds the alerts of level {}"
+HAYABUSA = "idx_search over the case's Hayabusa indices finds the alerts of level {}"
 TRIAGE = "idx_search finds the records triage judged SUSPICIOUS"
 
 

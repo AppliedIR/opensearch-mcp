@@ -91,7 +91,7 @@ def test_a_triage_count_that_fails_names_every_artifact_it_covered(leads, fault)
 def test_a_rules_count_that_fails_names_the_hayabusa_index_with_its_advice(leads, fault):
     [note] = leads(_Faulty(RULES, FAULTS[fault])).get("not_counted", [{}])
     assert note.get("artifacts") == ["hayabusa"], note
-    route = "idx_search over the case's Hayabusa index finds the alerts of level high and above"
+    route = "idx_search over the case's Hayabusa indices finds the alerts of level high and above"
     assert route in note["advice"] and "not absent" in note["advice"], note
 
 
