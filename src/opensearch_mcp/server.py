@@ -449,6 +449,25 @@ _client_verified = False
 _ASK_STATUS = "Ask the examiner to run: vhir service status"
 
 
+def _answered_text(e: Exception) -> str | None:
+    """What to say of an HTTP error the cluster returned: it answered, so it's
+    running, with the error type the response body names, if any. None for no
+    answer: a connection error or a timeout has no HTTP status."""
+    if not isinstance(e, TransportError) or isinstance(e, OSConnectionError):
+        return None
+    status = e.args[0] if e.args else None
+    if not isinstance(status, int):
+        return None
+    info = e.args[2] if len(e.args) > 2 else None
+    error = info.get("error") if isinstance(info, dict) else None
+    kind = error.get("type") if isinstance(error, dict) else None
+    named = f" ({kind})" if isinstance(kind, str) and kind else ""
+    return (
+        f"OpenSearch answered with HTTP {status}{named}; "
+        "it is running but could not serve this request."
+    )
+
+
 def _get_os():
     """Get cached OpenSearch client. Health check on first call only.
 
@@ -480,6 +499,9 @@ def _get_os():
             ) from e
         except Exception as e:
             _client = None
+            answered = _answered_text(e)  # any HTTP status but 401 and 403
+            if answered is not None:
+                raise RuntimeError(answered) from e
             raise RuntimeError(f"OpenSearch is not answering: {e}\n{_ASK_STATUS}") from e
     _install_templates(_client)
     return _client
