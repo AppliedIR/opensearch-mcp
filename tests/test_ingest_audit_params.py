@@ -138,6 +138,15 @@ def test_guard_no_later_local_is_recorded(logged, monkeypatch, path):
     assert not extra, f"{path}: params hold names that are not arguments: {sorted(extra)}"
 
 
+def test_guard_no_argument_shares_a_name_with_an_entry_extra(logged):
+    """GUARD: passes today, and fails the day an argument takes an extra's name.
+    An entry's extra (container; hosts, pid, run_id) would replace that argument's
+    value in the entry without a word."""
+    srv, _evidence, _seen = logged
+    clash = set(_arguments(srv)) & set().union(*EXTRAS.values())
+    assert not clash, f"arguments named like an entry's extra: {sorted(clash)}"
+
+
 @pytest.mark.parametrize("given", ["evidence/host-r", "./evidence/host-r"])
 def test_guard_a_case_relative_path_is_recorded_as_read(logged, given):
     srv, evidence, seen = logged
