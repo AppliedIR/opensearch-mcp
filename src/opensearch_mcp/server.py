@@ -2837,14 +2837,19 @@ def _failed_artifact_warnings(
     host_docs=None,
     res: CaseResolution | None = None,
     legacy_id: str = "",
+    case_dir: Path | None = None,
 ) -> list[str]:
     """One warning per (host, artifact) whose most recent ingest failed and left
     an index: it may hold only part of the artifact. Read from the case audit
     log, which outlives the ingest status files: the audit folder of `res`, the
     call's case as it started, when given. An entry is the case's under its
-    folder name (`cid`, older entries) or its CASE.yaml case_id (`legacy_id`)."""
+    folder name (`cid`, older entries) or its CASE.yaml case_id (`legacy_id`),
+    unless that id is another folder's name: then it is that folder's. An id
+    other folders' CASE.yaml share may be any of theirs: its latest failure on
+    each index is shown on every one of them, and no entry under it clears one."""
     from sift_common.host_identity import spelling
 
+    from opensearch_mcp.case_scope import _case_yaml
     from opensearch_mcp.ingest import ARTIFACT_NAMES
     from opensearch_mcp.paths import build_index_name, legacy_index_name
     from opensearch_mcp.tools import TOOLS
@@ -2854,15 +2859,41 @@ def _failed_artifact_warnings(
     suffix = {n: TOOLS[n].index_suffix if n in TOOLS else n for n in ARTIFACT_NAMES}
     audit_dir = audit._get_audit_dir(res)  # where the ingest workers' entries go
     dirs = [audit_dir] if audit_dir else []
+    root = Path(os.environ.get("VHIR_CASES_DIR", str(Path.home() / "cases")))
+    folders = Path(case_dir).parent if case_dir else root
+
+    def named(name):  # a plain folder name, never a path
+        return bool(name) and not any(s in name for s in ("..", "/", "\\"))
+
+    def read_too(audit):  # an audit dir not already read
+        if audit.is_dir() and not any(audit.samefile(d) for d in dirs):
+            dirs.append(audit)
+
     # and the case's own audit dir when it isn't the active case's
-    if cid and not any(s in cid for s in ("..", "/", "\\")):
-        own = Path(os.environ.get("VHIR_CASES_DIR", str(Path.home() / "cases"))) / cid / "audit"
-        if own.is_dir() and not any(own.samefile(d) for d in dirs):
-            dirs.append(own)
+    if named(cid):
+        read_too(root / cid / "audit")
     c12 = _case_c12(cid)
-    ids = {cid, legacy_id or cid}
+    lid, ids, common = legacy_id or cid, {cid}, ""
+    if lid != cid and not (named(lid) and (folders / lid / "CASE.yaml").is_file()):
+        try:
+            others = [
+                d
+                for d in folders.iterdir()
+                if d.name != cid
+                and (d / "CASE.yaml").is_file()
+                and str(_case_yaml(d).get("case_id") or "") == lid
+            ]
+        except OSError:
+            others = []
+        if others:  # their entries under the id may be this case's, and its theirs
+            common = lid
+            for d in others:
+                read_too(d / "audit")
+        else:
+            ids.add(lid)
     # (index, host) -> (ts, result, tool, host, run)
     last: dict[tuple[str, str], tuple[str, str, str, str, str]] = {}
+    failed: dict[tuple[str, str], tuple[str, str, str, str, str]] = {}  # under `common`
     for f in [f for d in dirs for f in sorted(d.glob("opensearch-ingest-*.jsonl"))]:
         own_dir = f.parent.parent.name == cid
         for line in f.read_text(encoding="utf-8", errors="replace").splitlines():
@@ -2875,7 +2906,9 @@ def _failed_artifact_warnings(
             case = case if isinstance(case, str) else None  # a list or dict id is no case's
             # an entry written with no active case has case_id "": it's this
             # case's only when the log is in this case's own directory
-            if not isinstance(params, dict) or not (case in ids or (own_dir and case == "")):
+            theirs_too = bool(common) and case == common
+            mine = case in ids or (own_dir and case == "")
+            if not isinstance(params, dict) or not (mine or theirs_too):
                 continue
             # the entry's own name, ingest_<tool>: not every success records params.tool
             host, tool = params.get("hostname"), str(e.get("tool", "")).removeprefix("ingest_")
@@ -2887,31 +2920,44 @@ def _failed_artifact_warnings(
             # the shared index, or a pre-0.6.4 per-host one; DEV01 and dev01 are one host
             index = build_index_name(c12, suffix[tool]) if c12 else ""
             if index not in docs_by_index:
-                index = legacy_index_name(legacy_id or cid, suffix[tool], host)
+                index = legacy_index_name(lid, suffix[tool], host)
             run = params.get("run_id") or ts  # an entry from before run ids is its own run
+            if theirs_too:  # never clears a failure: the success may be another folder's
+                if rs.startswith("FAILED") and ts >= failed.get((index, spelling(host)), ("",))[0]:
+                    failed[(index, spelling(host))] = (ts, rs, tool, host, run)
+                continue
             prev = last.get((index, spelling(host)), ("", "", "", "", ""))
             if prev[4] == run and prev[1].startswith("FAILED"):
                 continue  # one failed profile or directory fails its run
             if ts >= prev[0]:
                 last[(index, spelling(host))] = (ts, rs, tool, host, run)
+
+    def docs_of(index, host):
+        # a shared index holds every host's records: count this host's
+        n, whole = (None, True)
+        if host_docs and index.endswith("-0"):
+            n, whole = host_docs(index, host)
+        if not whole:  # some shards didn't answer: unknown, never their count
+            return "document count unknown"
+        if n is not None:
+            return f"{n:,} docs from {host}"
+        if docs_by_index[index] is not None:
+            return f"{docs_by_index[index]:,} docs"
+        return "document count unknown"  # a red index: its count is unknown
+
     warnings = []
     for (index, _h), (_ts, rs, tool, host, _run) in sorted(last.items()):
         if rs.startswith("FAILED") and index in docs_by_index:
-            # a shared index holds every host's records: count this host's
-            n, whole = (None, True)
-            if host_docs and index.endswith("-0"):
-                n, whole = host_docs(index, host)
-            if not whole:  # some shards didn't answer: unknown, never their count
-                docs = "document count unknown"
-            elif n is not None:
-                docs = f"{n:,} docs from {host}"
-            elif docs_by_index[index] is not None:
-                docs = f"{docs_by_index[index]:,} docs"
-            else:  # a red index: its count is unknown
-                docs = "document count unknown"
             warnings.append(
-                f"{index} ({docs}) may be incomplete: the most"
+                f"{index} ({docs_of(index, host)}) may be incomplete: the most"
                 f" recent ingest of {tool} on {host} failed ({rs[:200]})"
+            )
+    for (index, _h), (_ts, rs, tool, host, _run) in sorted(failed.items()):
+        if index in docs_by_index:
+            warnings.append(
+                f"{index} ({docs_of(index, host)}) may be incomplete: an ingest of {tool}"
+                f" on {host} recorded under case_id {common} failed ({rs[:200]}); other"
+                " case folders' CASE.yaml have that case_id too, so it may be one of theirs"
             )
     return warnings
 
@@ -3313,7 +3359,9 @@ def idx_case_summary(case_id: str = "", include_fields: bool = False, offset: in
             except Exception:
                 return None, True
 
-        partial = _failed_artifact_warnings(cid, docs_by_index, host_docs, res, scope.legacy_id)
+        partial = _failed_artifact_warnings(
+            cid, docs_by_index, host_docs, res, scope.legacy_id, scope.case_dir
+        )
     except OSError as e:
         partial = [f"Could not read the ingest audit log: {e}"]
     if partial:
