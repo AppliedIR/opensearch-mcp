@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import fcntl
 import functools
+import os
 import threading
 import time
 
@@ -88,3 +89,39 @@ def test_a_run_with_no_host_wait_is_cancelled_in_its_place_wait(gate, monkeypatc
     assert data["status"] == host_gate.CANCELLED
     assert data["error"] == f"run {RUN} was cancelled in the Hosts tab"
     _no_lock_held(gate)
+
+
+def test_a_cli_run_without_a_run_id_is_cancelled_before_it_writes(gate, monkeypatch, capsys):  # noqa: F811
+    monkeypatch.delenv("VHIR_INGEST_RUN_ID")  # run from a shell: no place to wait for
+    run = f"cli-{os.getpid()}"
+    waited = host_gate.wait_for_hosts
+
+    def wait_then_cancel(case_dir, run_id, *a, **k):  # the cancel comes before the start
+        waited(case_dir, run_id, *a, **k)
+        host_gate.cancel(case_dir, run_id, "ex1")
+
+    monkeypatch.setattr(host_gate, "wait_for_hosts", wait_then_cancel)
+    command, args = _delimited(gate)
+    t, out = gate.start(command, args)
+    _until(lambda: run in hi.load(gate.case_dir).waits)
+    host_gate.start_now(gate.case_dir, run, "ex1")
+    t.join(15)
+    assert out == {"exit": 1} and gate.writes == []
+    state = hi.load(gate.case_dir)
+    assert run in state.cancelled and run in state.placing  # its start was never recorded
+    assert f"Cancelled: run {run} was cancelled in the Hosts tab" in capsys.readouterr().err
+    _no_lock_held(gate)
+
+
+def test_a_cancel_after_the_run_started_writing_is_refused(gate):  # noqa: F811
+    command, args = _delimited(gate)
+    t, out = gate.start(command, args)
+    gate.waiting()
+    host_gate.start_now(gate.case_dir, RUN, "ex1")  # its hosts pass; a place is free
+    t.join(15)
+    assert out == {"ok": True} and gate.writes
+    state = hi.load(gate.case_dir)
+    assert RUN not in state.waits and RUN not in state.placing  # its start is recorded
+    with pytest.raises(hi.HostLogError, match=f"no run '{RUN}' is waiting"):
+        host_gate.cancel(gate.case_dir, RUN, "ex1")
+    assert RUN not in hi.load(gate.case_dir).cancelled
