@@ -71,8 +71,8 @@ def _run(tmp_path, body, *, project=None, volume="", code="200", health=""):
 
 def test_setup_names_its_compose_project_volume_and_file_once():
     assert 'COMPOSE_PROJECT="docker"' in HEADER
-    ups = [ln.strip() for ln in TEXT.splitlines()
-           if re.search(r"\bdocker compose\b.*\bup\b", ln) and not ln.lstrip().startswith("#")]  # fmt: skip
+    up = re.compile(r"\bdocker compose\b.*\bup\b")
+    ups = [ln.strip() for ln in TEXT.splitlines() if up.search(ln) and ln.lstrip()[:1] != "#"]
     assert ups == ['docker compose -p "$COMPOSE_PROJECT" -f "$COMPOSE_FILE" up -d']
     vols = yaml.safe_load((ROOT / "docker/docker-compose.yml").read_text())["volumes"]
     assert re.search(r'^DATA_VOLUME_KEY="([^"]+)"$', HEADER, re.M).group(1) in vols
@@ -119,8 +119,8 @@ def test_a_kept_config_is_used_as_it_is(tmp_path):
 
 def test_not_ready_names_a_refused_password_and_the_projects_logs(tmp_path):
     body = 'OS_PASSWORD="pw2"\n' + WAIT
-    r, cfg, _ = _run(tmp_path, body, code="401",
-                     health='{"error":{"type":"security_exception","reason":"Unauthorized"}}')  # fmt: skip
+    refused = '{"error":{"type":"security_exception","reason":"Unauthorized"}}'
+    r, cfg, _ = _run(tmp_path, body, code="401", health=refused)
     assert r.returncode == 1
     out = r.stdout
     assert "401" in out and str(cfg) in out
