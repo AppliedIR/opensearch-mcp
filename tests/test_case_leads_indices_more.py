@@ -107,6 +107,30 @@ class _KnownUnread(_Stub):
         return {**got, "_shards": {"total": 5, "successful": 4, "failed": 1, "failures": failed}}
 
 
+class _UnnamedPartial(_Stub):
+    """The first pass answers from only some shards and names no index (it timed out, or a
+    shard was unavailable), so every index it asked is unread. A search that leaves out every
+    index reads none: it answers whole and empty. Records what the second pass asked."""
+
+    def __init__(self, how):
+        super().__init__(1)
+        self.how, self.second = how, ""
+
+    def search(self, index=None, body=None, **kw):
+        first, *rest = (index or "").split(",")
+        if "p" in body["aggs"]:
+            self.second = index
+            if {f"-{PREFIX}a{i}-0" for i in range(5)} <= set(rest):
+                none = {"total": 0, "successful": 0, "failed": 0}
+                return {"_shards": none, "aggregations": {"p": {"buckets": {}}}}
+        got = super().search(first, body, **kw)
+        if first != TRIAGE or "h" not in body["aggs"]:
+            return got
+        if self.how == "timed_out":
+            return {**got, "timed_out": True}
+        return {**got, "_shards": {"total": 5, "successful": 4, "failed": 0}}
+
+
 @pytest.fixture
 def leads(monkeypatch):
     monkeypatch.setattr(srv, "_hayabusa_index", lambda case_id="", client=None: RULES)
@@ -153,6 +177,22 @@ def test_a_second_pass_never_asks_again_an_index_the_first_could_not_read(leads)
     assert rows == [[VALUE, ["a0"], 1, "why"]], out
     assert [n.get("artifacts") for n in out.get("not_counted", [])] == [["a4"]], out
     assert f"-{PREFIX}a4-0" in client.second.split(","), client.second
+
+
+@pytest.mark.parametrize("how", ["timed_out", "unavailable"])
+def test_a_first_pass_that_names_no_index_leaves_all_of_them_unread(leads, how):
+    """The first pass answers from only some shards and names none, so all five are unread.
+    The second pass leaves every one out and so reads nothing and fails in nothing: no row,
+    and the one note names all five, reading right with no row above it."""
+    client = _UnnamedPartial(how)
+    out = leads(client)
+    assert all("suspicious" not in h for h in out.get("hosts", {}).values()), out
+    left_out = {f"-{PREFIX}a{i}-0" for i in range(5)}
+    assert left_out <= set(client.second.split(",")), client.second
+    [note] = out.get("not_counted", [{}])
+    assert note.get("artifacts") == ALL, note
+    text = note.get("advice", "")
+    assert "not absent" in text and "hosts above" not in text, text
 
 
 @pytest.mark.parametrize(
