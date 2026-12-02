@@ -167,6 +167,18 @@ def test_another_cases_audit_entries_dont_count(case):
     assert incomplete() == []
 
 
+def test_an_entry_whose_case_id_isnt_a_string_is_skipped(case):
+    # a list or dict case_id is no case's: the summary still answers, with the real failure
+    log = case / "audit" / "opensearch-ingest-4294.jsonl"
+    params = {"hostname": "dev01", "tool": "registry"}
+    bad = ""
+    for odd in ([CID], {"case_id": CID}):
+        entry = {"ts": "2026-10-03T19:00:00+00:00", "tool": "ingest_registry", "case_id": odd}
+        bad += json.dumps({**entry, "params": params, "result_summary": "FAILED: odd"}) + "\n"
+    log.write_text(bad + log.read_text())
+    assert incomplete() == [REGISTRY_WARNING]
+
+
 def test_entries_without_a_case_id_count_only_in_the_cases_own_log(case, tmp_path, monkeypatch):
     log = case / "audit" / "opensearch-ingest-4294.jsonl"
     log.write_text(log.read_text().replace(f'"case_id": "{CID}"', '"case_id": ""'))
