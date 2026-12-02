@@ -6,6 +6,7 @@ opensearch-mcp writes Elastic Common Schema (ECS) fields for Windows event logs 
 
 | # | Difference | Reason |
 |---|---|---|
+| D1 | Raw fields are kept as stored, never rewritten. Winlogbeat rewrites some raw values (for example `%%1842` becomes `Yes`). We keep `%%1842`. Readable text goes in a separate companion field instead: the SACL descriptions and the Kerberos descriptions below. | The original record is evidence; the ECS fields are copies, not replacements. |
 | D2 | `event.code` and `winlog.event_id` are numbers. `winlog.record_id` stays a string. | Changing a field's type would conflict with indices that already exist. |
 | D3 | `@timestamp` keeps microseconds. | The record's own time has that precision. |
 | D4 | Records recovered from damaged files that Windows can't read are kept. | Recovered records are evidence. |
