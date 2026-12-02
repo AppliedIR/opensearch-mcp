@@ -43,6 +43,10 @@ MIXED = {  # a failure that names one index, beside a gap that names none
     "named and red index": _shards(1, 1, REG),
     "named and no index named": _shards(1, 2, REG, NAMELESS),
 }
+RAISED = {  # a search that raises: its failed shards name no index, or one beside one that doesn't
+    "no index named": [NAMELESS],
+    "named and no index named": [REG, NAMELESS],
+}
 RULE = {"buckets": [{"key": "R1", "doc_count": 5}]}
 HOST = {"h": {"buckets": [{"key": "hostA", "doc_count": 5, "v": RULE}]}}
 
@@ -112,3 +116,20 @@ def test_a_rules_count_from_only_some_shards_keeps_its_hosts_and_names_hayabusa(
 def test_a_triage_count_naming_one_index_beside_an_unnamed_gap_names_every_artifact(leads, shape):
     [note] = leads(_Partial(TRIAGE, (MIXED[shape], {}))).get("not_counted", [{}])
     assert note.get("artifacts") == ["registry", "shimcache"], note  # not the named index alone
+
+
+def _raises(failed):
+    return lambda: TransportError(500, "search_phase_execution_exception",
+                                  {"error": {"failed_shards": failed}})  # fmt: skip
+
+
+@pytest.mark.parametrize("failed", sorted(RAISED))
+def test_a_triage_count_that_raises_with_an_unnamed_shard_names_every_artifact(leads, failed):
+    [note] = leads(_Faulty(TRIAGE, _raises(RAISED[failed]))).get("not_counted", [{}])
+    assert note.get("artifacts") == ["registry", "shimcache"], note  # as the success path's "?"
+
+
+@pytest.mark.parametrize("failed", sorted(RAISED))
+def test_a_rules_count_that_raises_with_an_unnamed_shard_names_hayabusa(leads, failed):
+    [note] = leads(_Faulty(RULES, _raises(RAISED[failed]))).get("not_counted", [{}])
+    assert note.get("artifacts") == ["hayabusa"], note
