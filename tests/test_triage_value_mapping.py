@@ -24,11 +24,11 @@ def test_an_index_ingest_makes_while_enrich_runs_is_mapped_and_in_the_leads(rig,
     late = f"{case.prefix}shimcache-1"
     clear = tr._clear_stamps
 
-    def ingest_then_clear(c, case_ix):
+    def ingest_then_clear(c, case_ix, deadline=None):  # _clear_stamps' own signature
         got = client.bulk(body=[{"index": {"_index": late}}, {"host.id": "LATE1", "Path": LATE}],
                           refresh=True)  # fmt: skip
         assert not got.get("errors"), got
-        return clear(c, case_ix)
+        return clear(c, case_ix, deadline)
 
     monkeypatch.setattr(tr, "_clear_stamps", ingest_then_clear)
     tr.enrich_remote(client, case.id)
