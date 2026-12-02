@@ -9,9 +9,11 @@ each call's params are what the writer was given.
 
 from __future__ import annotations
 
+import inspect
 from unittest import mock
 
 import pytest
+from _helpers import make_windows_tree
 from test_ingest_log_path import launch  # noqa: F401
 
 from opensearch_mcp import shard_capacity
@@ -87,3 +89,59 @@ def test_control_the_entry_records_path_and_dry_run(logged, monkeypatch, path):
     (entry,) = [k for k in seen if k.get("tool") == "idx_ingest"]
     assert entry["params"]["path"].endswith(("host-a", "mac.dmg"))
     assert entry["params"]["dry_run"] is (path in ("dir_preview", "container_preview"))
+
+
+# Each entry's own keys beyond the arguments.
+EXTRAS = {
+    "dir_preview": set(),
+    "container_preview": {"container"},
+    "refusal": set(),
+    "launch": {"hosts", "pid", "run_id"},
+}
+
+
+def _arguments(srv) -> dict:
+    """idx_ingest's arguments and their defaults, from its signature."""
+    return {n: p.default for n, p in inspect.signature(srv.idx_ingest).parameters.items()}
+
+
+def _entry(seen) -> dict:
+    (entry,) = [k for k in seen if k.get("tool") == "idx_ingest"]
+    return entry
+
+
+@pytest.mark.parametrize("path", PATHS)
+def test_the_entry_keys_are_the_signature_less_password(logged, monkeypatch, path):
+    srv, evidence, seen = logged
+    _call(srv, evidence, path, monkeypatch)
+    lacking = set(_arguments(srv)) - {"password"} - set(_entry(seen)["params"])
+    assert not lacking, f"{path}: params lack {sorted(lacking)}"
+
+
+def test_defaults_are_recorded_too(logged):
+    srv, evidence, seen = logged
+    srv.idx_ingest(path=str(evidence / "host-a"), dry_run=False)
+    params = _entry(seen)["params"]
+    want = {n: d for n, d in _arguments(srv).items() if n not in ("password", "path")}
+    want["dry_run"] = False
+    assert {n: params.get(n, "<absent>") for n in want} == want
+
+
+@pytest.mark.parametrize("path", PATHS)
+def test_guard_no_later_local_is_recorded(logged, monkeypatch, path):
+    srv, evidence, seen = logged
+    _call(srv, evidence, path, monkeypatch)
+    allowed = set(_arguments(srv)) - {"password"} | EXTRAS[path]
+    extra = set(_entry(seen)["params"]) - allowed
+    assert not extra, f"{path}: params hold names that are not arguments: {sorted(extra)}"
+
+
+@pytest.mark.parametrize("given", ["evidence/host-r", "./evidence/host-r"])
+def test_guard_a_case_relative_path_is_recorded_as_read(logged, given):
+    srv, evidence, seen = logged
+    case_dir = srv._active_case()[1]
+    make_windows_tree(case_dir / "evidence" / "host-r")
+    srv.idx_ingest(path=given, dry_run=True)
+    recorded = _entry(seen)["params"]["path"]
+    assert recorded == str(case_dir / given), recorded
+    assert recorded != given
