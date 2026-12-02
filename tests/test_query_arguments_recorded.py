@@ -31,12 +31,20 @@ CALLS = {
                          {"field": "host.id", "query": "*", "limit": 500}),
 }  # fmt: skip
 USED = {
-    "offset-over-the-window": ("idx_search", {"query": "event.code:4624", "offset": 12000, **WIN},
-                               {"query": "event.code:4624", "offset": 10000, **WIN}),
     "time-field-not-the-default": ("idx_timeline", {"query": "event.code:4624", "interval": "1d",
                                                     "time_field": "event.created", **WIN},
                                    {"query": "event.code:4624", "interval": "1d",
                                     "time_field": "event.created", **WIN}),
+}  # fmt: skip
+REFUSED = {  # (tool, call, what the refusal says, what its entry records)
+    "offset-over-the-window": ("idx_search", {"query": "event.code:4624", "offset": 12000, **WIN},
+                               "offset 12000 is past the first 10,000 hits", {"offset": 12000}),
+    "sort-order-not-asc-or-desc": ("idx_search", {"query": "*", "sort": "@timestamp:up"},
+                                   "sort order must be asc or desc", {"sort": "@timestamp:up"}),
+    "aggregate-field-a-wildcard": ("idx_aggregate", {"field": "host.*", "query": "*"},
+                                   "'host.*' is not one field name", {"field": "host.*"}),
+    "field-values-field-a-wildcard": ("idx_field_values", {"field": "host.*", "query": "*"},
+                                      "'host.*' is not one field name", {"field": "host.*"}),
 }  # fmt: skip
 
 
@@ -105,6 +113,26 @@ def test_the_value_used_is_recorded(cases, monkeypatch, name, path):
     params = _params(root, reply)
     assert params["query"] == call["query"]
     assert _wrong(params, want) == {}
+
+
+@pytest.mark.parametrize("path", ["result", "noindex"])
+@pytest.mark.parametrize("name", list(REFUSED))
+def test_a_refused_call_has_one_entry_with_what_it_was_given(cases, monkeypatch, name, path):
+    """Refused before any search, the call still has one entry, in the case it began
+    in, saying what it was given and why it was refused, as a query that matched no
+    index has."""
+    root, activate = cases
+    activate("alpha")
+    tool, call, says, want = REFUSED[name]
+    cluster, extra = _clusters(path)
+    reply = ask(monkeypatch, tool, cluster=cluster, case_id="bravo", **extra, **call)
+    assert says in reply.get("error", ""), reply
+    got = [e for c in ("alpha", "bravo") for e in entries(root / c) if e.get("tool") == tool]
+    assert [(e["audit_id"], e.get("result_summary")) for e in got] == [
+        (reply.get("audit_id"), reply["error"])
+    ]
+    want = {**want, "query": call["query"], "queried_case": "bravo"}
+    assert _wrong(got[0]["params"], want) == {}
 
 
 @pytest.mark.parametrize("path", ["result", "noindex"])
