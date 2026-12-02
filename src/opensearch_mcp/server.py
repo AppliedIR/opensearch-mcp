@@ -3056,9 +3056,10 @@ def _scope_check(include, exclude, full: bool) -> tuple[str, str]:
     return "", (". ".join(clauses) + ".") if clauses else ""
 
 
-def _noted(summary: str, note: str) -> str:
-    """An entry's result summary, with the call's scope note when it has one."""
-    return f"{summary}; {note}" if note else summary
+def _noted(summary: str, note: str) -> str | dict:
+    """An entry's result summary, with the call's scope note when it has one: a
+    dict, which the audit writer keeps whole (a string it cuts at 500)."""
+    return {"summary": summary, "scope_note": note} if note else summary
 
 
 @server.tool()
