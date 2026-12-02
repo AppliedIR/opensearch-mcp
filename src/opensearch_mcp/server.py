@@ -2835,11 +2835,13 @@ def _failed_artifact_warnings(
     docs_by_index: dict[str, int | None],
     host_docs=None,
     res: CaseResolution | None = None,
+    legacy_id: str = "",
 ) -> list[str]:
     """One warning per (host, artifact) whose most recent ingest failed and left
     an index: it may hold only part of the artifact. Read from the case audit
     log, which outlives the ingest status files: the audit folder of `res`, the
-    call's case as it started, when given."""
+    call's case as it started, when given. An entry is the case's under its
+    folder name (`cid`, older entries) or its CASE.yaml case_id (`legacy_id`)."""
     from sift_common.host_identity import spelling
 
     from opensearch_mcp.ingest import ARTIFACT_NAMES
@@ -2857,6 +2859,7 @@ def _failed_artifact_warnings(
         if own.is_dir() and not any(own.samefile(d) for d in dirs):
             dirs.append(own)
     c12 = _case_c12(cid)
+    ids = {cid, legacy_id or cid}
     # (index, host) -> (ts, result, tool, host, run)
     last: dict[tuple[str, str], tuple[str, str, str, str, str]] = {}
     for f in [f for d in dirs for f in sorted(d.glob("opensearch-ingest-*.jsonl"))]:
@@ -2870,7 +2873,7 @@ def _failed_artifact_warnings(
             case = e.get("case_id") if isinstance(e, dict) else None
             # an entry written with no active case has case_id "": it's this
             # case's only when the log is in this case's own directory
-            if not isinstance(params, dict) or not (case == cid or (own_dir and case == "")):
+            if not isinstance(params, dict) or not (case in ids or (own_dir and case == "")):
                 continue
             # the entry's own name, ingest_<tool>: not every success records params.tool
             host, tool = params.get("hostname"), str(e.get("tool", "")).removeprefix("ingest_")
@@ -3308,7 +3311,7 @@ def idx_case_summary(case_id: str = "", include_fields: bool = False, offset: in
             except Exception:
                 return None, True
 
-        partial = _failed_artifact_warnings(cid, docs_by_index, host_docs, res)
+        partial = _failed_artifact_warnings(cid, docs_by_index, host_docs, res, scope.legacy_id)
     except OSError as e:
         partial = [f"Could not read the ingest audit log: {e}"]
     if partial:
