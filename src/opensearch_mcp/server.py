@@ -2983,13 +2983,15 @@ def _ingest_entry_params(args: dict, **extras) -> dict:
     return {**{k: v for k, v in args.items() if k not in _INGEST_UNRECORDED}, **extras}
 
 
-def _listed(names, limit: int = 120) -> str:
-    """The names joined with ", ", the first always named (cut to `limit`
-    characters, ending "...", when it is longer); past `limit` the rest are
-    counted ("and N more"), never cut without a word."""
-    names = list(names)
+def _listed(names, limit: int = 120, quote: bool = False) -> str:
+    """The names joined with ", " (each as repr gives it with `quote`), the first
+    always named: cut to `limit` characters, ending "..." inside its quotes, when it
+    is longer. Past `limit` the rest are counted ("and N more"), never cut without
+    a word."""
+    names = [repr(n) if quote else n for n in names]
     if names and len(names[0]) > limit:
-        names[0] = names[0][: limit - 3] + "..."
+        q = names[0][-1] if quote else ""
+        names[0] = names[0][: limit - 3 - len(q)] + "..." + q
     for i in range(1, len(names)):
         if len(", ".join(names[: i + 1])) > limit:
             return ", ".join([*names[:i], f"and {len(names) - i} more"])
@@ -3017,7 +3019,7 @@ def _scope_check(include, exclude, full: bool) -> tuple[str, str]:
     never = set(TOOLS) - runs(None, None, True)  # evtxecmd
     for arg, names in (("include", inc), ("exclude", exc)):
         names = names or set()
-        unknown = _listed(repr(n) for n in sorted(names - ARTIFACT_NAMES))
+        unknown = _listed(sorted(names - ARTIFACT_NAMES), quote=True)
         parts = [f"{arg} names {unknown}, which the ingest doesn't know"] if unknown else []
         parts += [f"{arg}: {n} isn't run on this box" for n in sorted(names & never)]
         if parts:
@@ -3049,7 +3051,9 @@ def _scope_check(include, exclude, full: bool) -> tuple[str, str]:
             by = [m for m in sorted(exc - {n}) if n not in runs(inc, {m})]
             why = f"excluding {by[0]} already drops it" if by else "it doesn't run in this call"
         notes.append(f"excluding {n} changes nothing: {why}")
-    return "", ". ".join(notes)  # the not-run clause holds a "; " of its own
+    # Sentences: the not-run clause holds a "; " of its own
+    clauses = [c[:1].upper() + c[1:] for c in notes]
+    return "", (". ".join(clauses) + ".") if clauses else ""
 
 
 def _noted(summary: str, note: str) -> str:
