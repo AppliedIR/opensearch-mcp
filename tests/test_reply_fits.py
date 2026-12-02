@@ -1210,7 +1210,8 @@ def test_one_run_that_fills_the_reply_is_not_told_run_id(monkeypatch):
             for i in range(400)]  # fmt: skip
     _ingests(monkeypatch, [_ingest("runOne", rows)])
     resp = srv.idx_ingest_status()
-    assert "run_id" not in resp.get("page_note", "") + resp.get("too_large", "")
+    said = resp.get("page_note", "") + resp.get("too_large", "")
+    assert said and "run_id" not in said  # cut, and told so without run_id
 
 
 def test_each_tool_names_its_entries_and_the_default_narrow(run, monkeypatch, os_):  # noqa: F811
