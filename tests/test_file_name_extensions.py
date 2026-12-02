@@ -46,14 +46,20 @@ def _detector(tmp: Path, host: str, ext: str) -> set[str]:
 
 SOURCES = [_memory_image, _archive_member, _log_file, _folder_split, _detector]
 LOWER = {_folder_split, _detector}  # these read names lower-cased
+# A tool-host file name (EvtxECmd-<host>.csv) is split at its dash, so a host
+# with a dash isn't one of these sources' cases: the rows leave it out
+TOOL_HOST = {_log_file, _folder_split, _detector}
+CASES = [
+    pytest.param(source, host, ext, id=f"{source.__name__.strip('_')}-{host}-{ext}")
+    for source in SOURCES
+    for host in HOSTS
+    for ext in EXTS
+    if not (source in TOOL_HOST and "-" in host)
+]
 
 
-@pytest.mark.parametrize("ext", EXTS)
-@pytest.mark.parametrize("host", HOSTS)
-@pytest.mark.parametrize("source", SOURCES, ids=lambda s: s.__name__.strip("_"))
+@pytest.mark.parametrize("source, host, ext", CASES)
 def test_a_name_from_a_file_name_keeps_no_image_or_archive_extension(tmp_path, source, host, ext):
-    if source in (_log_file, _folder_split, _detector) and "-" in host:
-        pytest.skip("a dash splits a tool-host file name")
     want = host.lower() if source in LOWER else host
     assert source(tmp_path, host, ext) == {want}
 

@@ -74,8 +74,11 @@ def test_a_case_named_in_the_environment_is_not_written(tmp_path):
     case = tmp_path / "named-case"
     (case / "audit").mkdir(parents=True)
     (case / "CASE.yaml").write_text("case_id: named\n")
-    _child(tmp_path, "test_probe_audit", VHIR_CASE_DIR=str(case))
+    original, seen = _child(tmp_path, "test_probe_audit", VHIR_CASE_DIR=str(case))
     assert list((case / "audit").iterdir()) == []
+    # what the probe's writer saw: no named case, and no audit folder in either place
+    assert seen["case_env"] != str(case), seen
+    assert not seen["audit_dir"].startswith((str(case), str(original))), seen
 
 
 def test_sudo_does_not_reach_another_home(tmp_path):
@@ -89,8 +92,13 @@ def test_sudo_does_not_reach_another_home(tmp_path):
 def test_probe_audit():
     from sift_common.audit import AuditWriter
 
-    AuditWriter("home-isolation-probe").log(tool="probe", params={}, result_summary="x")
-    Path(_PROBE).write_text("{}")
+    writer = AuditWriter("home-isolation-probe")
+    writer.log(tool="probe", params={}, result_summary="x")
+    seen = {
+        "case_env": os.environ.get("VHIR_CASE_DIR", ""),
+        "audit_dir": str(writer._get_audit_dir() or ""),
+    }
+    Path(_PROBE).write_text(json.dumps(seen))
 
 
 @pytest.mark.skipif(not _PROBE, reason="runs only in the child started above")

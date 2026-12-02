@@ -77,42 +77,47 @@ def test_a_record_too_deep_for_the_walk_is_skipped_and_the_rest_are_sent(monkeyp
     assert ids == [str(i) for i in range(1, N + 1) if i != DEEP]
 
 
-def _too_deep_for(where, step):
-    """The shallowest depth (in steps of 100) json.loads still parses here and `step`
-    cannot recurse through: the limits differ by Python version, so they are probed."""
+def _first_to_stop(where, step):
+    """The shallowest depth (in steps of 100) that json.loads or `step` can't recurse
+    through, and which of the two stops there: the limits differ by Python version,
+    so they are probed. A RecursionError from either is a RuntimeError, which
+    parse_and_index counts as a skipped record."""
     for depth in range(100, 20001, 100):
         try:
             data = json.loads(_record(DEEP, where, depth, escape=False)["data"])
         except RecursionError:
-            break
+            return "json.loads", depth
         try:
             step(data)
         except RecursionError:
-            return depth
-    pytest.fail(f"no depth json.loads parses is too deep for {step.__name__} here")
+            return step.__name__, depth
+    pytest.fail(f"json.loads and {step.__name__} both parse every depth up to 20000 here")
 
 
 def _normalise(data):
     parse_evtx._normalise_data(parse_evtx.normalize_event(data))
 
 
+# Which stops first, by Python: the Data_raw text always stops before json.loads;
+# py3.12's json.loads parses deeper than normalize_event recurses, py3.10's and
+# py3.11's stop first, so there the deepest record is one json.loads can't parse
+NORMALIZE_FIRST = "normalize_event" if sys.version_info >= (3, 12) else "json.loads"
+
+
 @pytest.mark.parametrize(
-    "where, step",
+    "where, step, first",
     [
-        pytest.param("Data", _normalise, id="Data_raw text"),
+        pytest.param("Data", _normalise, "_normalise", id="Data_raw text"),
         pytest.param(
-            "EventData",
-            parse_evtx.normalize_event,
-            id="normalize_event",
-            marks=pytest.mark.skipif(
-                sys.version_info < (3, 12),
-                reason="json.loads stops before normalize_event does on this Python",
-            ),
+            "EventData", parse_evtx.normalize_event, NORMALIZE_FIRST, id="normalize_event"
         ),
     ],
 )
-def test_a_record_too_deep_to_normalise_is_skipped_and_the_rest_are_sent(monkeypatch, where, step):
-    depth = _too_deep_for(where, step)
+def test_a_record_too_deep_to_normalise_is_skipped_and_the_rest_are_sent(
+    monkeypatch, where, step, first
+):
+    stopped, depth = _first_to_stop(where, step)
+    assert stopped == first
     records = [
         _record(i, where, depth, escape=False) if i == DEEP else _record(i)
         for i in range(1, N + 1)
