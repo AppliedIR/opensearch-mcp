@@ -518,6 +518,100 @@ def test_a_type_whose_fields_cannot_fit_alone_is_named_and_passed(run, monkeypat
     assert "can't return" in told[0] and "fewer" not in " ".join(notes), notes
 
 
+def _leads_over(n):  # leads as _case_leads gives them: many short values, none cut
+    rules = {f"h{i:03d}": {"rules": [[f"rule {i:03d} fired", 5]]} for i in range(n)}
+    return {"advice": {"rules": "the top rules"}, "hosts": rules}
+
+
+def test_a_type_that_fits_alone_but_not_beside_the_leads_is_on_the_next_page(run, monkeypatch):  # noqa: F811
+    from opensearch_mcp import case_scope
+
+    monkeypatch.setattr(case_scope, "case_read_scope", lambda *a, **k: "case-acac00000001-*")
+    names = {"type00": "a", "type01": "m" * 100, "type02": "b"}
+    c = _mixed_cluster(names)
+    ask = dict(case="acme", include_fields=True)
+    monkeypatch.setattr(srv, "_case_leads", lambda *a, **k: {})
+    alone = run(c, "idx_case_summary", offset=1, **ask)  # page 1 carries no leads
+    assert len(alone["fields_per_type"]["type01"]) == 150, alone.get("page_note")  # it fits alone
+    size = len(_sent({**alone, "fields_per_type": {"type01": alone["fields_per_type"]["type01"]}}))
+    n = next(n for n in range(1, 2000) if len(_sent(_leads_over(n))) > LIMIT - size + 500)
+    monkeypatch.setattr(srv, "_case_leads", lambda *a, **k: _leads_over(n))
+    pages = _walk(lambda at: run(c, "idx_case_summary", offset=at, **ask))
+    first = pages[0]
+    assert first.get("leads") == _leads_over(n) and list(first["fields_per_type"]) == ["type00"]
+    assert first["next_offset"] == 1, first.get("page_note")  # pointing at type01
+    walked = [(t, f) for p in pages for t, f in p["fields_per_type"].items()]
+    assert [t for t, _ in walked] == list(names)
+    assert all(len(f) == 150 for _, f in walked), walked  # type01 whole, never "too large"
+    assert "can't return" not in " ".join(p.get("page_note", "") for p in pages)
+
+
+RULE = "A rule title long enough to need the room of a real one, on {} number {}"
+
+
+def _with_rules(c, hosts):
+    """c, its leads' counts answered: each host 3 rules high and above, no value judged."""
+    plain = c.search
+
+    def search(index=None, body=None, **kw):
+        aggs = (body or {}).get("aggs") or {}
+        if "h" in aggs:  # the leads' per-host counts
+            if aggs["h"]["aggs"]["v"]["terms"]["field"] != "RuleTitle":
+                return {"_shards": {}, "aggregations": {"h": {"buckets": []}}}
+            buckets = [{"key": h, "doc_count": 9,
+                        "v": {"buckets": [{"key": RULE.format(h, i), "doc_count": 3}
+                                          for i in range(3)]}} for h in hosts]  # fmt: skip
+            return {"_shards": {}, "aggregations": {"h": {"buckets": buckets}}}
+        reply = plain(index, body, **kw)
+        if "a" in reply["aggregations"]:  # the leads' stamps with no value: none in this case
+            reply["aggregations"]["a"]["buckets"] = []
+        return reply
+
+    c.search = search
+    return c
+
+
+def test_a_first_type_that_fits_alone_but_not_beside_the_leads_shortens_them(run, monkeypatch):  # noqa: F811
+    from opensearch_mcp import case_scope, triage_remote
+
+    monkeypatch.setattr(case_scope, "case_read_scope", lambda *a, **k: "case-acac00000001-*")
+    monkeypatch.setattr(srv, "_hayabusa_index", lambda case_id="", client=None: "c-hayabusa")
+    monkeypatch.setattr(triage_remote, "_index", lambda *a, **k: "c-*")
+    hosts = [f"H{h:03d}" for h in range(200)]
+    ask = dict(case="acme", include_fields=True)
+    leads = srv._case_leads
+
+    def cluster(m):
+        names = {"type00": "m" * m, "type01": "a", "type02": "b"}
+        return _with_rules(_mixed_cluster(names), hosts)
+
+    full = leads(cluster(20), "acme", None)  # as the leads are with all the room they may take
+    assert full["hosts_left_out"] > 0
+
+    def alone(m):  # type00's page with no leads, as sent; None when it doesn't come back whole
+        monkeypatch.setattr(srv, "_case_leads", lambda *a, **k: {})
+        page = run(cluster(m), "idx_case_summary", **ask)
+        monkeypatch.setattr(srv, "_case_leads", leads)
+        got = page["fields_per_type"].get("type00") or ""
+        whole = len(got) == 150
+        return len(_sent({**page, "fields_per_type": {"type00": got}})) if whole else None
+
+    sizes = {m: alone(m) for m in range(20, 400, 10)}
+    low, high = LIMIT - len(_sent(full)) + 1000, LIMIT - 1000  # over beside full leads, not alone
+    m = next(m for m, s in sizes.items() if s and low < s < high)
+    pages = _walk(lambda at: run(cluster(m), "idx_case_summary", offset=at, **ask))
+    first = pages[0]
+    shown = list(first["fields_per_type"])
+    assert shown[0] == "type00" and len(first["fields_per_type"]["type00"]) == 150, shown
+    assert len(first["leads"]["hosts"]) < len(full["hosts"]), first["leads"].get("hosts_left_out")
+    assert first["leads"]["hosts_left_out"] > full["hosts_left_out"]  # its own note says so
+    assert first.get("next_offset") == (len(shown) if len(shown) < 3 else None)
+    walked = [(t, f) for p in pages for t, f in p["fields_per_type"].items()]
+    assert [t for t, _ in walked] == ["type00", "type01", "type02"]
+    assert all(len(f) == 150 for _, f in walked), walked
+    assert "can't return" not in " ".join(p.get("page_note", "") for p in pages)
+
+
 @TEXTS
 def test_idx_status_pages_its_indices(os_, text):
     c, _ = os_
