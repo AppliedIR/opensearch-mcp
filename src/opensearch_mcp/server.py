@@ -1614,7 +1614,8 @@ def _entry_case(res, queried: str, entry: dict) -> Path | None:
     root = Path(res.audit_dir).parent if res.audit_dir else Path(res.path)
     if not (res.audit_dir or (res.outcome == "case" and is_case(root))):
         return None
-    entry.setdefault("case_id", root.name)  # that case's, too
+    if is_case(root):  # a folder with no CASE.yaml: its name is no case's id
+        entry.setdefault("case_id", root.name)  # that case's, too
     if queried and queried != root.name:
         entry["params"] = {**(entry.get("params") or {}), "queried_case": queried}
     return root
