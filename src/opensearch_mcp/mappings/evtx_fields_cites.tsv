@@ -69,3 +69,4 @@ MS-REGTYPES	Microsoft Learn	https://raw.githubusercontent.com/MicrosoftDocs/win3
 MS-SDDL	Microsoft Learn	https://learn.microsoft.com/en-us/windows/win32/secauthz/security-descriptor-string-format
 ECS-REG	ECS	https://www.elastic.co/guide/en/ecs/current/ecs-registry.html
 MS-DTYP	Microsoft Open Specifications	https://winprotocoldoc.z19.web.core.windows.net/MS-DTYP/%5bMS-DTYP%5d-241119.docx
+MS-ERREF-NTSTATUS	Microsoft Learn	https://learn.microsoft.com/en-us/openspecs/windows_protocols/ms-erref/596a1078-e883-4972-9bbc-49e60bebca55
