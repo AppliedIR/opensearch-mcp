@@ -81,7 +81,7 @@ def test_a_saved_response_is_the_reply_as_shown(tmp_path, monkeypatch, name):
     monkeypatch.setenv("VHIR_EXAMINER", "tester")
     monkeypatch.setenv("VHIR_AUDIT_DIR", str(tmp_path / "audit"))
     entry = {"tool": "idx_search", "params": {"query": "x"}, "result_summary": {}}
-    out = srv._logged_query({"hits": [{"name": name}]}, **entry)
+    out = srv._logged_query({"hits": [{"name": name}]}, srv.audit.resolve(), **entry)
     (saved,) = (tmp_path / "extractions").glob("*/response.json")
     data = json.loads(saved.read_bytes().decode("utf-8"))  # strict: what the AI was given
     assert data["hits"] == [{"name": SHOWN}]
