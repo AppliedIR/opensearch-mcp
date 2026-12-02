@@ -300,6 +300,29 @@ ROWS = [
     # holds on the code before this change: the subject's logon id
     ("group-distribution-logon-id", _sec(4750, {**_GROUP, "SubjectLogonId": "0x3e7"}),
      "winlog.logon.id", "0x3e7"),
+    # a domain or universal group's events have the fields of their counterpart's page:
+    # only the group's type differs (the subcategory pages)
+    ("group-global-created", _sec(4727, _GROUP), "event.type", ["group", "creation"]),
+    ("group-global-subject", _sec(4727, {**_GROUP, "SubjectUserName": "alice"}), "user.name",
+     "alice"),
+    ("group-universal-changed", _sec(4755, _GROUP), "group.name", "Sales"),
+    ("group-global-deleted", _sec(4730, _GROUP), "event.type", ["group", "deletion"]),
+    ("member-global-added", _sec(4728, {**_GROUP, **_MEMBER}), "user.target.group.name", "Sales"),
+    ("member-global-logon-id", _sec(4728, {**_GROUP, **_MEMBER, "SubjectLogonId": "0x3e7"}),
+     "winlog.logon.id", "0x3e7"),
+    ("member-universal-removed", _sec(4757, {**_GROUP, **_MEMBER}), "user.target.group.id",
+     _GROUP_SID),
+    ("member-global-removed", _sec(4729, {**_GROUP, **_MEMBER}), "user.target.id",
+     _MEMBER["MemberSid"]),
+    ("group-distribution-local-created", _sec(4744, _GROUP), "group.name", "Sales"),
+    ("group-distribution-universal-changed", _sec(4760, {**_GROUP, "SubjectUserName": "alice"}),
+     "user.name", "alice"),
+    ("group-distribution-local-deleted", _sec(4748, _GROUP), "event.type", ["group", "deletion"]),
+    ("member-distribution-local-added", _sec(4746, {**_GROUP, **_MEMBER}),
+     "user.target.group.name", "Sales"),
+    ("member-distribution-universal-removed", _sec(4762, {**_GROUP, **_MEMBER}), "user.target.id",
+     _MEMBER["MemberSid"]),
+    ("group-distribution-universal-category", _sec(4759, _GROUP), "event.category", ["iam"]),
     # holds on the code before this change: a group change names no member
     ("target-group-no-member", _sec(4735, _GROUP), "user.target.group.name", None),
     # a command line gives its arguments, split as Windows splits them, and their count:
