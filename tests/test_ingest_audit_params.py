@@ -7,9 +7,11 @@ the spawn and the status are stubbed). The real srv.audit.log is wrapped, so
 each call's params are what the writer was given.
 
 An include or exclude name the ingest doesn't know, or never runs, is refused,
-with an entry that says so. A known name that changes nothing in the call, as the
-run plans it (ingest.planned_run), is accepted with a note in the reply and the
-entry. So no entry records a scope the run would have ignored.
+with an entry that holds the whole refusal. A known name is accepted. The reply and
+the entry then say, against the default call (neither argument) as the run plans it
+(ingest.planned_run): an include name that runs anyway or doesn't run, what the
+include leaves out, and an exclude that changes nothing. So no entry records a
+scope the run would have ignored, or a narrowing it doesn't name.
 """
 
 from __future__ import annotations
@@ -26,7 +28,7 @@ from opensearch_mcp.tools import TOOLS
 
 GIVEN = {
     "hostname": "h",
-    "include": ["prefetch"],  # with full: each name changes the run
+    "include": ["prefetch"],
     "exclude": ["mft"],
     "source_timezone": "UTC",
     "all_logs": True,
@@ -54,19 +56,19 @@ def logged(launch, monkeypatch):  # noqa: F811
     return srv, evidence, seen
 
 
-def _call(srv, evidence, path, monkeypatch):
+def _call(srv, evidence, path, monkeypatch, **given) -> dict:
+    """One idx_ingest call down the path: GIVEN and SECRET, with `given` over them."""
+    given = {**GIVEN, **SECRET, **given}
     if path == "dir_preview":
-        srv.idx_ingest(path=str(evidence / "host-a"), dry_run=True, **GIVEN, **SECRET)
-    elif path == "container_preview":
+        return srv.idx_ingest(path=str(evidence / "host-a"), dry_run=True, **given)
+    if path == "container_preview":
         monkeypatch.setattr(srv, "_container_scan", lambda *a, **k: {})
-        srv.idx_ingest(path=str(evidence / "mac.dmg"), dry_run=True, **GIVEN, **SECRET)
-    elif path == "refusal":
+        return srv.idx_ingest(path=str(evidence / "mac.dmg"), dry_run=True, **given)
+    if path == "refusal":
         monkeypatch.setattr(
             shard_capacity, "check_shard_headroom", lambda *a, **k: (False, "full")
         )
-        srv.idx_ingest(path=str(evidence / "host-a"), dry_run=False, **GIVEN, **SECRET)
-    else:
-        srv.idx_ingest(path=str(evidence / "host-a"), dry_run=False, **GIVEN, **SECRET)
+    return srv.idx_ingest(path=str(evidence / "host-a"), dry_run=False, **given)
 
 
 PATHS = ["dir_preview", "container_preview", "refusal", "launch"]
@@ -168,13 +170,20 @@ def _preview(srv, evidence, **given) -> dict:
     return srv.idx_ingest(path=str(evidence / "host-a"), dry_run=True, **given)
 
 
-def _changes(arg: str, name: str, full: bool) -> bool:
-    """Whether the name, alone in its argument, changes the planned run. An include
-    is set against one that names nothing: any include already narrows the run."""
-    run = ingest.planned_run
-    if arg == "include":
-        return run({name}, None, full) != run({""}, None, full)
-    return run(None, {name}, full) != run(None, None, full)
+def _runs(include, exclude, full: bool) -> set:
+    """The names the planned run runs: its EZ tools, plaso and custom artifacts,
+    and evtx when it reads the event logs."""
+    tools, plaso, custom, logs = ingest.planned_run(include, exclude, full)
+    return {t.cli_name for t in tools} | plaso | custom | ({"evtx"} if logs else set())
+
+
+LIMITS = "this include limits the other artifacts to those named; not run: "
+
+
+def _left_out(note: str) -> set:
+    """The names the note says the include leaves out."""
+    listed = note.partition(LIMITS)[2].split("; ")[0]
+    return set(filter(None, listed.split(", ")))
 
 
 def _refused(got: dict, seen: list, arg: str, name: str) -> str:
@@ -204,30 +213,88 @@ def test_red_a_tool_that_never_runs_gets_its_own_text(logged, arg):
 
 
 @pytest.mark.parametrize(
-    "given, name",
+    "given, says",
     [
-        ({"include": ["evtx"]}, "evtx"),
-        ({"include": ["amcache"]}, "amcache"),
-        ({"exclude": ["mft"]}, "mft"),
-        ({"include": ["mft"], "full": True}, "mft"),
+        ({"include": ["evtx"]}, "evtx runs anyway (by default)"),
+        ({"include": ["amcache"]}, "amcache runs anyway (tier 1)"),
+        ({"include": ["lnk"]}, "lnk runs anyway (tier 2)"),
+        ({"include": ["mft"], "full": True}, "mft runs anyway (with full)"),
+        ({"include": ["prefetch"]}, "prefetch runs anyway (by default)"),
+        (
+            {"include": ["registry_user"], "exclude": ["registry"]},
+            "registry_user doesn't run: the exclude drops it",
+        ),
+        ({"exclude": ["mft"]}, "excluding mft changes nothing: it doesn't run without full"),
+        (
+            {"include": ["amcache"], "exclude": ["lnk"]},
+            "excluding lnk changes nothing: the include leaves it out",
+        ),
+        (
+            {"exclude": ["registry", "registry_user"]},
+            "excluding registry_user changes nothing: excluding registry already drops it",
+        ),
     ],
-    ids=["evtx-in", "tier1-in", "tier3-out", "full-in"],
+    ids=[
+        "evtx-in",
+        "tier1-in",
+        "tier2-in",
+        "full-in",
+        "plaso-in",
+        "in-but-out",
+        "tier3-out",
+        "out-of-the-include",
+        "registry-pair",
+    ],
 )
-def test_red_a_known_name_that_changes_nothing_is_accepted_with_a_note(logged, given, name):
+def test_red_the_note_gives_each_name_its_reason(logged, given, says):
     srv, evidence, seen = logged
     got = _preview(srv, evidence, **given)
-    assert "error" not in got, got
-    note = got.get("scope_note", "")
-    assert note.startswith("changes nothing in this run: ") and f"{name} (" in note, got
-    (entry,) = [k for k in seen if k.get("tool") == "idx_ingest"]
-    assert note in str(entry.get("result_summary", "")), entry
+    assert "error" not in got and says in got.get("scope_note", ""), got
+    assert got["scope_note"] in str(_entry(seen).get("result_summary", "")), _entry(seen)
 
 
-def test_red_a_name_that_changes_the_run_is_not_in_the_note(logged):
+def test_red_an_include_name_that_adds_to_the_run_is_not_noted(logged):
     srv, evidence, _seen = logged
     got = _preview(srv, evidence, include=["amcache", "mft"])
-    assert "error" not in got and "amcache (" in got.get("scope_note", ""), got
-    assert "mft (" not in got["scope_note"], got
+    note = got.get("scope_note", "")
+    assert "error" not in got and "amcache runs anyway (tier 1)" in note, got
+    assert "mft runs anyway" not in note and "mft" not in _left_out(note), got
+
+
+@pytest.mark.parametrize("full", [False, True], ids=["default", "full"])
+@pytest.mark.parametrize("name", ["amcache", "evtx", "mft"])
+def test_red_an_include_says_what_it_leaves_out(logged, name, full):
+    """Even when each name runs anyway, the include narrows the run: the note
+    lists what the default call runs and this one doesn't."""
+    srv, evidence, seen = logged
+    got = _preview(srv, evidence, include=[name], full=full)
+    note = got.get("scope_note", "")
+    assert _left_out(note) == _runs(None, None, full) - _runs({name}, None, full), got
+    assert note in str(_entry(seen).get("result_summary", "")), _entry(seen)
+
+
+@pytest.mark.parametrize("path", PATHS)
+def test_red_every_route_gives_the_note_in_the_reply_and_the_entry(logged, monkeypatch, path):
+    srv, evidence, seen = logged
+    got = _call(srv, evidence, path, monkeypatch, include=["amcache"], full=False)
+    note = got.get("scope_note", "")
+    assert "amcache runs anyway (tier 1)" in note and LIMITS in note, got
+    assert note in str(_entry(seen).get("result_summary", "")), _entry(seen)
+
+
+def test_red_the_refusal_is_recorded_whole(logged):
+    srv, evidence, seen = logged
+    why = _preview(srv, evidence, include=["jumplist"])["error"]
+    assert _entry(seen)["result_summary"] == f"refused: {why}", _entry(seen)
+
+
+def test_red_a_long_list_ends_with_how_many_more(logged):
+    srv, evidence, _seen = logged
+    why = _preview(srv, evidence, include=[f"bogus{i:02}" for i in range(40)])["error"]
+    listed = why.partition("include names ")[2].partition(", which")[0]
+    shown, _, more = listed.rpartition(", and ")
+    assert len(shown) <= 120 and more.endswith(" more"), why
+    assert shown.count("'bogus") + int(more.split()[0]) == 40, why
 
 
 def _never_run() -> set:
@@ -245,31 +312,51 @@ def test_red_the_refusal_lists_the_accepted_names(logged, arg):
 
 @pytest.mark.parametrize("full", [False, True], ids=["default", "full"])
 @pytest.mark.parametrize("arg", ["include", "exclude"])
-def test_guard_a_name_is_refused_or_changes_the_run_or_is_noted(logged, arg, full):
+def test_guard_each_name_is_refused_or_described_against_the_default(logged, arg, full):
     """GUARD: every name the run could act on (what the planned run holds with
-    everything on, the evtx switch, every EZ tool) and one it can't. Refused only
-    when the ingest doesn't know it or never runs it; accepted otherwise, and then
-    either it changes the planned run or the reply notes that it changes nothing,
-    never both."""
+    everything on, every EZ tool) and one it can't, alone in its argument. Refused
+    only when the ingest doesn't know it or never runs it. Otherwise the note is set
+    against the default call (neither argument): an include name is said to run
+    anyway exactly when the default runs it, and the include's not-run list is what
+    the default runs and this call doesn't; an exclude is noted exactly when the
+    default run is left as it is."""
     srv, evidence, _seen = logged
-    tools, plaso, custom, _logs = ingest.planned_run(None, None, True)
-    names = {t.cli_name for t in tools} | plaso | custom | {"evtx", "bogus"} | set(TOOLS)
+    default = _runs(None, None, full)
     wrong = []
-    for n in sorted(names):
+    for n in sorted(_runs(None, None, True) | set(TOOLS) | {"bogus"}):
         got = _preview(srv, evidence, full=full, **{arg: [n]})
-        refuse = n == "bogus" or n in _never_run()
-        if "error" in got:
-            ok = refuse
+        note = got.get("scope_note", "")
+        if n == "bogus" or n in _never_run():
+            ok = "error" in got
+        elif arg == "include":
+            left_out = default - _runs({n}, None, full)
+            ran_anyway = f"{n} runs anyway (" in note
+            ok = "error" not in got and ran_anyway == (n in default)
+            ok = ok and _left_out(note) == left_out
         else:
-            ok = not refuse and _changes(arg, n, full) != (f"{n} (" in got.get("scope_note", ""))
+            unchanged = _runs(None, {n}, full) == default
+            ok = "error" not in got and (f"excluding {n} changes nothing" in note) == unchanged
         if not ok:
             wrong.append(n)
     assert not wrong, f"{arg} (full={full}): wrong answer for {wrong}"
 
 
-def test_ctl_names_that_change_the_run_are_accepted_without_a_note(logged):
+def test_ctl_excludes_that_change_the_run_give_no_note(logged):
     srv, evidence, _seen = logged
-    got = _preview(srv, evidence, include=["mft", "prefetch"], exclude=["amcache", "evtx"])
+    got = _preview(srv, evidence, exclude=["amcache", "evtx"])
+    assert "error" not in got and "scope_note" not in got, got
+
+
+@pytest.mark.parametrize(
+    "exclude, full",
+    [(["registry"], False), (["registry", "registry_user"], True)],
+    ids=["registry-alone", "pair-under-full"],
+)
+def test_ctl_registry_user_is_noted_only_where_registry_drops_it(logged, exclude, full):
+    """Without full, excluding registry drops registry_user too (tools.py); under
+    full it doesn't, so each exclude of the pair changes the run."""
+    srv, evidence, _seen = logged
+    got = _preview(srv, evidence, exclude=exclude, full=full)
     assert "error" not in got and "scope_note" not in got, got
 
 
