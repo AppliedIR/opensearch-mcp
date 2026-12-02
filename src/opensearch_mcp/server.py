@@ -2885,7 +2885,7 @@ def _failed_artifact_warnings(
             # the shared index, or a pre-0.6.4 per-host one; DEV01 and dev01 are one host
             index = build_index_name(c12, suffix[tool]) if c12 else ""
             if index not in docs_by_index:
-                index = legacy_index_name(cid, suffix[tool], host)
+                index = legacy_index_name(legacy_id or cid, suffix[tool], host)
             run = params.get("run_id") or ts  # an entry from before run ids is its own run
             prev = last.get((index, spelling(host)), ("", "", "", "", ""))
             if prev[4] == run and prev[1].startswith("FAILED"):
