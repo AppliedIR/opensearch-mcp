@@ -518,7 +518,7 @@ def test_red_the_written_entry_holds_the_params_and_the_whole_text(logged, monke
 
 
 # The longest note, measured by the row below: the audit's bound
-NOTE_BOUND = 1385
+NOTE_BOUND = 1397
 # Included and excluded: each "doesn't run" (the tier-1 tools and evtx)
 BOTH = "amcache evtx registry registry_user shellbags shimcache".split()
 # Excluded only: each "changes nothing", for the longest reason it can have
@@ -533,18 +533,24 @@ WHY = {
 }
 
 
-def test_guard_the_longest_note_is_within_the_bound(logged):
+@pytest.mark.parametrize("out", LEAVES)
+def test_guard_the_longest_note_is_within_the_bound(logged, out):
     """GUARD, measured: the call that gives every accepted name its longest clause
-    (full off; under full the EZ names' clauses are shorter), its note written out
-    by construction. Fails the day a clause grows or a name is added unbounded.
-    The leg prints the length (-rP)."""
+    (full off; under full the EZ names' clauses are shorter), with one LEAVES name,
+    `out`, left out of the exclude: its "changes nothing" clause (n+53) becomes
+    the not-run clause (65+n), 12 longer; a second name out adds n+2 and loses
+    n+55. The note is written out by construction and must be at most NOTE_BOUND,
+    so the bound fails the day a clause grows or a name is added. The leg prints
+    the length (-rP)."""
     srv, evidence, _seen = logged
     assert set(BOTH) | set(WHY) == ingest.ARTIFACT_NAMES - _never_run()
+    excluded = sorted({*BOTH, *WHY} - {out})
     clauses = [f"{n} doesn't run: the exclude drops it" for n in BOTH]
-    clauses += [f"excluding {n} changes nothing: {WHY[n]}" for n in sorted(WHY)]
+    clauses += [f"this include limits the other artifacts to those named; not run: {out}"]
+    clauses += [f"excluding {n} changes nothing: {WHY[n]}" for n in sorted(WHY) if n != out]
     want = ". ".join(_cap(c) for c in clauses) + "."
-    got = _preview(srv, evidence, include=BOTH, exclude=sorted({*BOTH, *WHY}), full=False)
+    got = _preview(srv, evidence, include=BOTH, exclude=excluded, full=False)
     note = got.get("scope_note", "")
-    print(f"longest scope note: {len(note)} characters ({len(want)} by construction)")
+    print(f"longest scope note ({out} out): {len(note)} characters ({len(want)} built)")
     assert note == want, got
     assert len(note) <= NOTE_BOUND, len(note)
