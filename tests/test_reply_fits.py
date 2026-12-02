@@ -571,31 +571,40 @@ def _with_rules(c, hosts):
     return c
 
 
-def test_a_first_type_that_fits_alone_but_not_beside_the_leads_shortens_them(run, monkeypatch):  # noqa: F811
+ASK = dict(case="acme", include_fields=True)
+
+
+def _leads_case(run, monkeypatch):  # noqa: F811
+    """cluster(m): 3 types, the first's 150 field names m characters long, its leads 200 hosts'
+    rules; alone(m): that first type's page with no leads, as sent, None when it isn't whole."""
     from opensearch_mcp import case_scope, triage_remote
 
     monkeypatch.setattr(case_scope, "case_read_scope", lambda *a, **k: "case-acac00000001-*")
     monkeypatch.setattr(srv, "_hayabusa_index", lambda case_id="", client=None: "c-hayabusa")
     monkeypatch.setattr(triage_remote, "_index", lambda *a, **k: "c-*")
     hosts = [f"H{h:03d}" for h in range(200)]
-    ask = dict(case="acme", include_fields=True)
     leads = srv._case_leads
 
     def cluster(m):
         names = {"type00": "m" * m, "type01": "a", "type02": "b"}
         return _with_rules(_mixed_cluster(names), hosts)
 
-    full = leads(cluster(20), "acme", None)  # as the leads are with all the room they may take
-    assert full["hosts_left_out"] > 0
-
-    def alone(m):  # type00's page with no leads, as sent; None when it doesn't come back whole
+    def alone(m):
         monkeypatch.setattr(srv, "_case_leads", lambda *a, **k: {})
-        page = run(cluster(m), "idx_case_summary", **ask)
+        page = run(cluster(m), "idx_case_summary", **ASK)
         monkeypatch.setattr(srv, "_case_leads", leads)
         got = page["fields_per_type"].get("type00") or ""
         whole = len(got) == 150
         return len(_sent({**page, "fields_per_type": {"type00": got}})) if whole else None
 
+    return cluster, alone
+
+
+def test_a_first_type_that_fits_alone_but_not_beside_the_leads_shortens_them(run, monkeypatch):  # noqa: F811
+    cluster, alone = _leads_case(run, monkeypatch)
+    ask = ASK
+    full = srv._case_leads(cluster(20), "acme", None)  # with all the room they may take
+    assert full["hosts_left_out"] > 0
     sizes = {m: alone(m) for m in range(20, 400, 10)}
     low, high = LIMIT - len(_sent(full)) + 1000, LIMIT - 1000  # over beside full leads, not alone
     m = next(m for m, s in sizes.items() if s and low < s < high)
@@ -610,6 +619,27 @@ def test_a_first_type_that_fits_alone_but_not_beside_the_leads_shortens_them(run
     assert [t for t, _ in walked] == ["type00", "type01", "type02"]
     assert all(len(f) == 150 for _, f in walked), walked
     assert "can't return" not in " ".join(p.get("page_note", "") for p in pages)
+
+
+def test_a_first_type_with_no_room_for_even_the_shortest_leads_says_they_are_left_out(
+    run,  # noqa: F811
+    monkeypatch,
+):
+    cluster, alone = _leads_case(run, monkeypatch)
+    lo, hi = 20, 400  # the longest names whose type still comes back whole with no leads
+    assert alone(lo) and not alone(hi)
+    while hi - lo > 1:
+        mid = (lo + hi) // 2
+        lo, hi = (mid, hi) if alone(mid) else (lo, mid)
+    for m in range(lo, lo - 12, -1):  # the least room left beside it first
+        first = run(cluster(m), "idx_case_summary", **ASK)
+        if "leads" not in first:
+            break
+    else:
+        pytest.fail("no first type here leaves too little room for the shortest leads")
+    assert len(_sent(first)) <= LIMIT and len(first["fields_per_type"]["type00"]) == 150
+    note = first.get("leads_note", "")
+    assert "left out" in note and "include_fields false" in note, sorted(first)
 
 
 @TEXTS
