@@ -672,8 +672,18 @@ def _hashed(r) -> None:
     r.release.set()
     log = r.folder.parents[1] / "audit" / "file-identity.jsonl"
     deadline = time.monotonic() + 30
-    while r.job not in (log.read_text() if log.exists() else "") and time.monotonic() < deadline:
+    while not _closed(log, r.job) and time.monotonic() < deadline:
         time.sleep(0.05)
+
+
+def _closed(log: Path, job_id: str) -> bool:
+    """The job's closing entry is in the log: its hash_started entry opens the
+    job, it doesn't close it."""
+    lines = log.read_text().splitlines() if log.exists() else []
+    return any(
+        e.get("job_id") == job_id and e.get("tool") != "hash_started"
+        for e in map(json.loads, lines)
+    )
 
 
 def _refusal(case: Path) -> tuple[str, str]:

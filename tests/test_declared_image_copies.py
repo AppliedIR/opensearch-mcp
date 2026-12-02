@@ -51,9 +51,19 @@ def _declare_copy(case, original, copy, sha):
     )  # fmt: skip
     log = case / "audit" / "file-identity.jsonl"
     deadline = time.monotonic() + 30
-    while not (log.exists() and job.job_id in log.read_text()):
+    while not _closed(log, job.job_id):
         assert time.monotonic() < deadline, "the hash job never closed"
         time.sleep(0.05)
+
+
+def _closed(log, job_id) -> bool:
+    """The job's closing entry is in the log: its hash_started entry opens the
+    job, it doesn't close it."""
+    lines = log.read_text().splitlines() if log.exists() else []
+    return any(
+        e.get("job_id") == job_id and e.get("tool") != "hash_started"
+        for e in map(json.loads, lines)
+    )
 
 
 def _mount(case, image) -> pv.Trace:
