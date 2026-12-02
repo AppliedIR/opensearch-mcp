@@ -272,6 +272,73 @@ def test_a_failure_under_a_case_id_two_folders_share_is_shown_on_each(tmp_path, 
         assert "case_id INC-1" in shown[0] and "registry broke" in shown[0], shown
 
 
+def _yaml(c12: str, case_id: str = "") -> str:
+    head = f"case_id: {case_id}\n" if case_id else ""
+    return f"{head}case_uuid: {c12}{'0' * 20}\nnaming_version: 2\n"
+
+
+def _folder(cases: Path, name: str, case_yaml: str, entries=()) -> None:
+    """A case folder: its CASE.yaml, and an ingest log of (case_id, tool, result)
+    entries on dev01, an hour apart."""
+    (cases / name / "audit").mkdir(parents=True)
+    (cases / name / "CASE.yaml").write_text(case_yaml)
+    with open(cases / name / "audit" / "opensearch-ingest-4299.jsonl", "w") as log:
+        for hour, (case_id, tool, result) in enumerate(entries, 10):
+            params = {"hostname": "dev01", "tool": tool, "run_id": f"r-{name}-{tool}"}
+            entry = {"ts": f"2026-12-02T{hour}:00:00+00:00", "tool": f"ingest_{tool}"}
+            entry.update(case_id=case_id, params=params, result_summary={"value": result})
+            log.write(json.dumps(entry) + "\n")
+
+
+def test_a_copy_whose_case_id_is_another_folders_name_shows_its_failure(tmp_path, monkeypatch):
+    # folder INC-1 (no case_id in its CASE.yaml) and its copy INC-1-copy, the one
+    # folder whose CASE.yaml case_id is INC-1: the id is claimed twice, by name
+    # and by case_id. The copy's registry ingest, under INC-1, failed: both show it.
+    cases = tmp_path / "cases"
+    c12 = {"INC-1": "c0ffee000001", "INC-1-copy": "c0ffee000002"}
+    _folder(cases, "INC-1", _yaml(c12["INC-1"]))
+    failure = [("INC-1", "registry", "FAILED: registry broke")]
+    _folder(cases, "INC-1-copy", _yaml(c12["INC-1-copy"], "INC-1"), failure)
+    for name in c12:
+        monkeypatch.setitem(INDICES, f"case-{c12[name]}-registry-0", 10)
+    monkeypatch.delenv("VHIR_AUDIT_DIR", raising=False)
+    monkeypatch.setenv("VHIR_CASES_DIR", str(cases))
+    monkeypatch.setenv("VHIR_CASE_DIR", str(cases / "INC-1-copy"))  # the active case
+    monkeypatch.setattr(server, "_get_os", lambda: _Client())
+    for name in ("INC-1-copy", "INC-1"):
+        shown = incomplete(name)
+        assert [w.split(" ")[0] for w in shown] == [f"case-{c12[name]}-registry-0"], shown
+        assert "case_id INC-1" in shown[0] and "registry broke" in shown[0], shown
+
+
+def test_a_case_folder_that_cant_be_read_is_skipped_alone(tmp_path, monkeypatch):
+    # beside INC-A and INC-B (CASE.yaml case_id INC-1 both), a folder this user
+    # can't read: INC-A's own failure and INC-B's under INC-1 are both shown
+    cases = tmp_path / "cases"
+    c12 = {"INC-A": "c0ffee00000a", "INC-B": "c0ffee00000b"}
+    _folder(cases, "INC-A", _yaml(c12["INC-A"], "INC-1"), [("INC-A", "shimcache", "FAILED: own")])
+    failure = [("INC-1", "registry", "FAILED: registry broke")]
+    _folder(cases, "INC-B", _yaml(c12["INC-B"], "INC-1"), failure)
+    _folder(cases, "LOCKED", _yaml("c0ffee00000c", "OTHER"))
+    for name in c12:
+        for tool in ("shimcache", "registry"):
+            monkeypatch.setitem(INDICES, f"case-{c12[name]}-{tool}-0", 10)
+    monkeypatch.delenv("VHIR_AUDIT_DIR", raising=False)
+    monkeypatch.setenv("VHIR_CASES_DIR", str(cases))
+    monkeypatch.setenv("VHIR_CASE_DIR", str(cases / "INC-A"))  # the active case
+    monkeypatch.setattr(server, "_get_os", lambda: _Client())
+    (cases / "LOCKED").chmod(0)
+    try:
+        shown = incomplete("INC-A")
+    finally:
+        (cases / "LOCKED").chmod(0o755)
+    assert [w.split(" ")[0] for w in shown] == [
+        f"case-{c12['INC-A']}-shimcache-0",
+        f"case-{c12['INC-A']}-registry-0",
+    ], shown
+    assert "(FAILED: own)" in shown[0] and "case_id INC-1" in shown[1], shown
+
+
 def test_the_include_docstring_names_tier_1_and_event_logs():
     doc = " ".join(server.idx_ingest.__doc__.split())
     assert (
