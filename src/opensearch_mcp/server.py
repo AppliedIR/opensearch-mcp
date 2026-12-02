@@ -26,6 +26,7 @@ from sift_common import (
     show_tool_replies,
     visible_surrogates,
 )
+from sift_common import NOTE as _SHOWN_NOTE
 from sift_common.audit import AuditWriter, CaseResolution, is_case
 
 from opensearch_mcp.client import REQUEST_TIMEOUT, get_client
@@ -1620,8 +1621,11 @@ def _entry_case(res, queried: str, entry: dict) -> Path | None:
 
 
 def _reply_bytes(resp: dict) -> int:
-    """The reply's size as sent: FastMCP's own serialization of a tool's dict."""
-    return len(pydantic_core.to_json(resp, fallback=str, indent=2))
+    """The reply's size as sent: FastMCP's own serialization of a tool's dict in
+    the shown form show_tool_replies sends, with its NOTE block when that changed it."""
+    seen = visible_surrogates(resp)
+    note = len(_SHOWN_NOTE.encode("utf-8")) if seen != resp else 0
+    return len(pydantic_core.to_json(seen, fallback=str, indent=2)) + note
 
 
 _HITS_REACHED = 10_000  # OpenSearch's max_result_window: the hits a search reaches by offset
