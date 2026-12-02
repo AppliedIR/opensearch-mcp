@@ -208,6 +208,26 @@ def test_a_case_whose_folder_isnt_named_its_id_reads_entries_under_either(tmp_pa
     assert "ingest of shimcache on dev01 failed" in shown[f"case-{c12}-shimcache-0"]  # older
 
 
+def test_an_old_case_whose_folder_isnt_named_its_id_flags_its_pre_064_index(tmp_path, monkeypatch):
+    # folder INC-A, CASE.yaml case_id INC-1, no case_uuid: its pre-0.6.4 per-host
+    # indices were named from the id (case-inc-1-...), never the folder's name
+    case_dir = tmp_path / "cases" / "INC-A"
+    (case_dir / "audit").mkdir(parents=True)
+    (case_dir / "CASE.yaml").write_text("case_id: INC-1\n")
+    params = {"hostname": "dev01", "tool": "registry", "run_id": "r-old"}
+    entry = {"ts": "2026-12-02T10:00:00+00:00", "tool": "ingest_registry", "case_id": "INC-1",
+             "params": params, "result_summary": {"value": "FAILED: registry broke"}}  # fmt: skip
+    (case_dir / "audit" / "opensearch-ingest-4298.jsonl").write_text(json.dumps(entry) + "\n")
+    monkeypatch.setitem(INDICES, "case-inc-1-registry-dev01", 7)
+    monkeypatch.delenv("VHIR_AUDIT_DIR", raising=False)
+    monkeypatch.setenv("VHIR_CASE_DIR", str(case_dir))
+    monkeypatch.setattr(server, "_get_os", lambda: _Client())
+    assert incomplete("INC-A") == [
+        "case-inc-1-registry-dev01 (7 docs) may be incomplete: the most recent"
+        " ingest of registry on dev01 failed (FAILED: registry broke)"
+    ]
+
+
 def test_the_include_docstring_names_tier_1_and_event_logs():
     doc = " ".join(server.idx_ingest.__doc__.split())
     assert (
