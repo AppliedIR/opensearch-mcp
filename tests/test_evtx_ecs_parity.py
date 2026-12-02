@@ -289,6 +289,17 @@ ROWS = [
      "user.target.group.id", _GROUP_SID),
     ("target-group-distribution-removed", _sec(4752, {**_GROUP, **_MEMBER}),
      "user.target.group.name", "Sales"),
+    # in a distribution group's events the account that acted is Subject*, as in the
+    # security group events, and they are iam group events
+    ("group-distribution-subject", _sec(4751, {**_GROUP, **_MEMBER, "SubjectUserName": "alice"}),
+     "user.name", "alice"),
+    ("group-distribution-category", _sec(4749, _GROUP), "event.category", ["iam"]),
+    ("group-distribution-type-created", _sec(4749, _GROUP), "event.type", ["group", "creation"]),
+    ("group-distribution-type-changed", _sec(4752, _GROUP), "event.type", ["group", "change"]),
+    ("group-distribution-type-deleted", _sec(4753, _GROUP), "event.type", ["group", "deletion"]),
+    # holds on the code before this change: the subject's logon id
+    ("group-distribution-logon-id", _sec(4750, {**_GROUP, "SubjectLogonId": "0x3e7"}),
+     "winlog.logon.id", "0x3e7"),
     # holds on the code before this change: a group change names no member
     ("target-group-no-member", _sec(4735, _GROUP), "user.target.group.name", None),
     # a command line gives its arguments, split as Windows splits them, and their count:
