@@ -480,6 +480,44 @@ def test_the_case_summary_pages_its_fields_by_whole_artifact_type(run, monkeypat
     assert all(len(f) == 150 for p in pages for f in p["fields_per_type"].values())
 
 
+BIG = "f" * 400  # 150 fields named this and a number: over the limit alone, none cut (under 500)
+
+
+def _mixed_cluster(names):
+    """One index per type, 150 fields each named names[type] and a number; one host."""
+    indices = {t: f"case-acac00000001-{t}-0" for t in names}
+    mapped = get_mapping({i: {f"{names[t]}{j:03d}": "keyword" for j in range(150)}
+                          for t, i in indices.items()})  # fmt: skip
+    c = psa.Cluster(psa.WHOLE, indices=list(indices.values()), buckets=[("WKSTN05", 3)])
+    c.indices = SimpleNamespace(get_mapping=lambda index, **k: mapped("*", **k))
+    return c
+
+
+@pytest.mark.parametrize(
+    "names",
+    [{"type00": BIG}, {"type00": "a", "type01": BIG, "type02": "b"}],
+    ids=["alone", "between"],
+)
+def test_a_type_whose_fields_cannot_fit_alone_is_named_and_passed(run, monkeypatch, names):  # noqa: F811
+    from opensearch_mcp import case_scope
+
+    monkeypatch.setattr(case_scope, "case_read_scope", lambda *a, **k: "case-acac00000001-*")
+    c = _mixed_cluster(names)
+    ask = dict(case="acme", include_fields=True)
+    pages = _walk(lambda at: run(c, "idx_case_summary", offset=at, **ask))
+    big = next(t for t, n in names.items() if n == BIG)
+    walked = [(t, f) for p in pages for t, f in p["fields_per_type"].items()]
+    assert [t for t, _ in walked] == list(names)  # each once, in name order, the big one too
+    assert all(isinstance(f, str) if t == big else len(f) == 150 for t, f in walked), walked
+    assert all(p.get("returned", len(p["fields_per_type"])) == len(p["fields_per_type"])
+               for p in pages)  # fmt: skip
+    assert all(p.get("hosts") == ["WKSTN05"] for p in pages)  # a fields overflow keeps them
+    notes = [p.get("page_note", "") for p in pages]
+    told = [n for n in notes if big in n]
+    assert len(told) == 1 and f"case-acac00000001-{big}-0" in told[0], notes
+    assert "can't return" in told[0] and "fewer" not in " ".join(notes), notes
+
+
 @TEXTS
 def test_idx_status_pages_its_indices(os_, text):
     c, _ = os_
