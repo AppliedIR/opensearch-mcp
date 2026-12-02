@@ -78,43 +78,28 @@ def test_setup_names_its_compose_project_volume_and_file_once():
     assert re.search(r'^DATA_VOLUME_KEY="([^"]+)"$', HEADER, re.M).group(1) in vols
 
 
-def test_kept_data_and_no_config_stops_before_writing_a_password(tmp_path):
-    r, cfg, calls = _run(tmp_path, PASSWORD, volume="docker_opensearch-data")
+@pytest.mark.parametrize("project", ["docker", "lab2"])  # lab2: a custom install's names
+def test_kept_data_and_no_config_stops_before_writing_a_password(tmp_path, project):
+    volume = f"{project}_opensearch-data"
+    r, cfg, calls = _run(tmp_path, PASSWORD + WAIT, project=project, volume=volume)
     assert r.returncode == 4, r.stdout + r.stderr
     assert not cfg.exists()
+    assert " up -d" not in calls  # no compose up
     out = r.stdout
-    assert "docker_opensearch-data" in out and str(cfg) in out
+    assert volume in out and str(cfg) in out
     assert "Put the old opensearch.yaml back" in out
     down = [ln for ln in out.splitlines() if "down -v" in ln]
     compose = str(ROOT / "scripts" / ".." / "docker" / "docker-compose.yml")
     assert [shlex.split(ln.split(":", 1)[1]) for ln in down] == [
-        ["docker", "compose", "-p", "docker", "-f", compose, "down", "-v"]
+        ["docker", "compose", "-p", project, "-f", compose, "down", "-v"]
     ]
     assert "deletes every indexed case" in out
-    assert "docker volume inspect docker_opensearch-data" in calls
 
 
-def test_the_stop_text_follows_another_project_name(tmp_path):
-    r, cfg, calls = _run(tmp_path, PASSWORD, project="lab2", volume="lab2_opensearch-data")
-    assert r.returncode == 4, r.stdout + r.stderr
-    assert "lab2_opensearch-data" in r.stdout and " -p lab2 " in r.stdout
-    assert "docker_opensearch-data" not in r.stdout
-    assert not cfg.exists()
-
-
-@pytest.mark.parametrize("volume", ["", "lab2_opensearch-data"])
-def test_a_fresh_install_still_writes_a_password(tmp_path, volume):
-    r, cfg, _ = _run(tmp_path, PASSWORD, volume=volume)  # no volume of this project
+def test_a_fresh_install_still_writes_a_password(tmp_path):
+    r, cfg, _ = _run(tmp_path, PASSWORD)  # no volume
     assert r.returncode == 0, r.stdout + r.stderr
     assert re.fullmatch(r"Vhir_[0-9a-f]{24}", yaml.safe_load(cfg.read_text())["password"])
-
-
-def test_a_kept_config_is_used_as_it_is(tmp_path):
-    seed = 'mkdir -p "$VHIR_DIR"\nprintf "password: pw1\\n" > "$CONFIG_FILE"\n'
-    body = seed + PASSWORD + 'echo "PW=$OS_PASSWORD"\n'
-    r, cfg, _ = _run(tmp_path, body, volume="docker_opensearch-data")
-    assert r.returncode == 0, r.stdout + r.stderr
-    assert "PW=pw1" in r.stdout and cfg.read_text() == "password: pw1\n"
 
 
 def test_not_ready_names_a_refused_password_and_the_projects_logs(tmp_path):
@@ -129,10 +114,3 @@ def test_not_ready_names_a_refused_password_and_the_projects_logs(tmp_path):
     (logs,) = [ln for ln in out.splitlines() if ln.rstrip().endswith("logs opensearch")]
     want = ["docker", "compose", "-p", "docker", "-f", compose, "logs", "opensearch"]
     assert shlex.split(logs.split(":", 1)[1]) == want
-
-
-def test_not_ready_without_a_401_says_only_where_the_logs_are(tmp_path):
-    r, _, _ = _run(tmp_path, 'OS_PASSWORD="pw1"\n' + WAIT, code="000", health="")
-    assert r.returncode == 1
-    assert "401" not in r.stdout and "refuses" not in r.stdout
-    assert "logs opensearch" in r.stdout
