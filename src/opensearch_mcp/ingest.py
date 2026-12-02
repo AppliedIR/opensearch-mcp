@@ -111,9 +111,25 @@ _CUSTOM_ARTIFACTS = {
     "ssh",
 }
 
-# Every name include and exclude can select: what get_active_tools, the two sets
-# above and the CLI's evtx switch test them against
+# Every name include and exclude are tested against: the EZ tools, the two sets
+# above and the CLI's evtx switch. Which of them change a given run: planned_run.
 ARTIFACT_NAMES = frozenset(TOOLS) | _PLASO_ARTIFACTS | _CUSTOM_ARTIFACTS | {"evtx"}
+
+
+def _chosen(name: str, include, exclude) -> bool:
+    return not (exclude and name in exclude) and not (include and name not in include)
+
+
+def planned_run(include: set[str] | None, exclude: set[str] | None, full: bool) -> tuple:
+    """What include, exclude and full choose, as the run works it out: the EZ tools,
+    the plaso artifacts, the custom ones, and whether the event logs are read (the
+    CLI's evtx switch, ingest_cli's `"evtx" in exclude`)."""
+    return (
+        get_active_tools(include=include, exclude=exclude, full=full),
+        {a for a in _PLASO_ARTIFACTS if _chosen(a, include, exclude)},
+        {a for a in _CUSTOM_ARTIFACTS if _chosen(a, include, exclude)},
+        not (exclude and "evtx" in exclude),
+    )
 
 
 def _artifact_to_tool(artifact_name: str) -> str | None:
@@ -218,26 +234,9 @@ def ingest(
     case_dir: the case the records belong to; each host is one evidence
       unit in it (see host_context).
     """
-    active_tools = get_active_tools(include=include, exclude=exclude, full=full)
+    # plaso and custom artifacts run unless excluded, or left out of an include
+    active_tools, active_plaso, active_custom, _logs = planned_run(include, exclude, full)
     active_names = {t.cli_name for t in active_tools}
-
-    # Plaso artifacts: enabled unless explicitly excluded
-    active_plaso = set()
-    for pa in _PLASO_ARTIFACTS:
-        if exclude and pa in exclude:
-            continue
-        if include and pa not in include:
-            continue
-        active_plaso.add(pa)
-
-    # Custom artifacts (transcripts): tier 2 — enabled by default
-    active_custom = set()
-    for ca in _CUSTOM_ARTIFACTS:
-        if exclude and ca in exclude:
-            continue
-        if include and ca not in include:
-            continue
-        active_custom.add(ca)
 
     start = time.monotonic()
     started_ts = datetime.now(timezone.utc).isoformat()

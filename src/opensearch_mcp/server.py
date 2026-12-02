@@ -2983,24 +2983,38 @@ def _ingest_entry_params(args: dict, **extras) -> dict:
     return {**{k: v for k, v in args.items() if k not in _INGEST_UNRECORDED}, **extras}
 
 
-def _unknown_artifact_refusal(include, exclude) -> dict | None:
-    """A refusal when include or exclude names an artifact the run doesn't know
-    (the run would ignore it): the argument, its unknown names and the accepted
-    ones. Names are read as the ingest CLI reads them: split on commas, stripped,
-    lowercased."""
-    from opensearch_mcp.ingest import ARTIFACT_NAMES
+def _scope_refusal(include, exclude, full: bool) -> str:
+    """Why include or exclude names something that changes nothing in this run, or
+    "" when each name changes it. Names are read as the ingest CLI reads them (split
+    on commas, stripped, lowercased) and judged as the run plans (planned_run): a
+    name is accepted where, alone in its argument, it changes the planned run. An
+    include is set against one that names nothing: any include narrows the run."""
+    from opensearch_mcp.ingest import ARTIFACT_NAMES, planned_run
+    from opensearch_mcp.tools import TOOLS
 
-    for arg, given in (("include", include), ("exclude", exclude)):
-        if not given:  # the run passes no --include/--exclude for it
-            continue
-        names = {n.strip().lower() for n in ",".join(given).split(",")}
-        if unknown := sorted(names - ARTIFACT_NAMES):
-            accepted = ", ".join(sorted(ARTIFACT_NAMES))
-            return {
-                "error": f"{arg} names {unknown}, which the ingest doesn't know. "
-                f"Accepted names: {accepted}."
-            }
-    return None
+    def read(given):  # an empty list passes no --include/--exclude
+        return {n.strip().lower() for n in ",".join(given).split(",")} if given else None
+
+    inc, exc = read(include), read(exclude)
+    runs = {t.cli_name for t in planned_run(None, None, True)[0]}  # the tools run at all
+
+    def changes(arg: str, name: str) -> bool:
+        if arg == "include":
+            return planned_run({name}, exc, full) != planned_run({""}, exc, full)
+        return planned_run(inc, {name}, full) != planned_run(inc, None, full)
+
+    for arg, names in (("include", inc), ("exclude", exc)):
+        unknown = sorted((names or set()) - ARTIFACT_NAMES)
+        idle = [n for n in sorted((names or set()) & ARTIFACT_NAMES) if not changes(arg, n)]
+        never = [n for n in idle if n in TOOLS and n not in runs]  # evtxecmd: no binary
+        parts = [f"{arg} names {unknown}, which the ingest doesn't know"] if unknown else []
+        parts += [f"{arg}: {n} isn't run on this box" for n in never]
+        if rest := [n for n in idle if n not in never]:
+            parts.append(f"{arg} names {rest}, which change nothing in this run")
+        if parts:
+            accepted = ", ".join(n for n in sorted(ARTIFACT_NAMES) if changes(arg, n))
+            return "; ".join(parts) + f". Accepted for {arg} in this call: {accepted}."
+    return ""
 
 
 @server.tool()
@@ -3038,7 +3052,7 @@ def idx_ingest(
         include: These artifact types (e.g., ["mft", "usn"]), plus the tier-1
             defaults and any event logs found.
         exclude: Skip these artifact types (e.g., ["jumplists"]). A name in include or
-            exclude that the ingest doesn't know is refused, with the accepted names.
+            exclude that changes nothing in this run is refused, with the accepted names.
         source_timezone: Evidence system's local timezone (e.g., "Eastern Standard Time").
         all_logs: Parse all evtx files (default: forensic logs only).
         reduced_ids: Filter to ~78 high-value Event IDs.
@@ -3057,8 +3071,6 @@ def idx_ingest(
     from opensearch_mcp.containers import SUDO_REMEDY, detect_container
     from opensearch_mcp.ingest import discover
 
-    if refused := _unknown_artifact_refusal(include, exclude):
-        return refused
     active = _active_case()  # one read: the input's folder and the run's case
     path, path_err = _case_path(path, active)
     args["path"] = path  # as the call uses it: the path read, not the one given
@@ -3072,6 +3084,15 @@ def idx_ingest(
     case_id = active[0]
     if not case_id:
         return {"error": "No active case. Run 'vhir case activate' first."}
+
+    if why := _scope_refusal(include, exclude, full):  # recorded, as the shard refusal is
+        aid = audit.log(
+            tool="idx_ingest",
+            params=_ingest_entry_params(args),
+            result_summary=f"refused: {why[:120]}",
+            **_audit_case(active),
+        )
+        return {"error": why, "audit_id": aid} if aid else {"error": why}
 
     # Container files (VHDX, E01, 7z, raw) — preview without mounting
     container_type = detect_container(evidence_path)
