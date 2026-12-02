@@ -45,7 +45,8 @@ class _Stub:
 
 class _SecondPassFails(_Stub):
     """The first pass answers with a count of its own (9); the second raises, or answers from
-    one shard of two with its own count (5): the other unavailable, or failed in one index."""
+    one shard of two with its own count (5): the other unavailable, or failed in one index. In
+    "split" it reads X whole from a0 alone, and a1 (where Y is) fails, named."""
 
     def __init__(self, how):
         super().__init__(5)
@@ -59,10 +60,31 @@ class _SecondPassFails(_Stub):
             return got
         if self.how == "raises":
             raise ConnectionTimeout("TIMEOUT", "Read timed out", None)
-        if self.how == "failed":
-            lost = [{"index": f"{PREFIX}a1-0", "reason": {"reason": "shard failure"}}]
-            return {**got, "_shards": {"total": 2, "successful": 1, "failed": 1, "failures": lost}}
-        return {**got, "_shards": {"total": 2, "successful": 1, "failed": 0}}
+        if self.how == "partial":
+            return {**got, "_shards": {"total": 2, "successful": 1, "failed": 0}}
+        lost = [{"index": f"{PREFIX}a1-0", "reason": {"reason": "shard failure"}}]
+        if self.how == "split":
+            v = got["aggregations"]["p"]["buckets"]["H1"]["v"]["buckets"]
+            a0 = {"buckets": [{"key": f"{PREFIX}a0-0", "doc_count": 1}]}
+            v[:] = [{**v[0], "key": "X", "doc_count": 1, "a": a0, "m": {"value": 1}}]
+        return {**got, "_shards": {"total": 2, "successful": 1, "failed": 1, "failures": lost}}
+
+
+class _OnlyNotes(_Stub):
+    """No value has a count, so no host has a row: only the unvalued stamps in a0 answer, or
+    the Hayabusa count raises."""
+
+    def __init__(self, which):
+        super().__init__(1)
+        self.which = which
+
+    def search(self, index=None, body=None, **kw):
+        if self.which == "detections" and index == RULES:
+            raise ConnectionTimeout("TIMEOUT", "Read timed out", None)
+        if self.which == "unvalued" and "a" in body["aggs"]:
+            stamped = {"buckets": [{"key": f"{PREFIX}a0-0", "doc_count": 1}]}
+            return {"_shards": {}, "aggregations": {"a": stamped}}
+        return {"_shards": {}, "aggregations": {}}
 
 
 @pytest.fixture
@@ -71,7 +93,7 @@ def leads(monkeypatch):
     monkeypatch.setattr(triage_remote, "_index", lambda *a, **k: TRIAGE)
     scope = SimpleNamespace(prefix=PREFIX, legacy_prefix="case-acme-")
     names = [f"{PREFIX}a{i}-0" for i in range(5)]
-    return lambda client: srv._case_leads(client, "acme", scope, names)
+    return lambda client, more=(): srv._case_leads(client, "acme", scope, names + list(more))
 
 
 @pytest.mark.parametrize("held, more", [(5, [2]), (4, [1]), (3, []), (1, [])])
@@ -85,19 +107,32 @@ def test_a_value_in_more_than_three_indices_counts_the_rest(leads, held, more):
 ALL = [f"a{i}" for i in range(5)]
 
 
-@pytest.mark.parametrize("how, named", [("raises", ALL), ("partial", ALL), ("failed", ["a1"])])
-def test_a_second_pass_that_fails_names_the_artifacts_and_writes_no_row(leads, how, named):
+@pytest.mark.parametrize("how", ["raises", "partial", "failed", "split"])
+def test_a_second_pass_that_fails_names_the_artifacts_and_writes_no_row(leads, how):
     """A second pass from only some shards counts a lower bound (5 of the records here), not
-    the whole: no row is written, neither its count nor the first pass's (9)."""
+    the whole: no row is written, neither its count nor the first pass's (9). Every row is
+    dropped, so the note names every index the pass asked, the ones that answered too."""
     out = leads(_SecondPassFails(how))
     [note] = out.get("not_counted", [{}])
-    assert note.get("artifacts") == named, note  # the indices it read, else the one that failed
+    assert note.get("artifacts") == ALL, note  # in "split": a0 (X, read whole) and a1 (failed)
     assert all("suspicious" not in h for h in out.get("hosts", {}).values()), out
     # with no row above it, the note still reads right: missing, never "no suspicious leads"
     text, start = note.get("advice", ""), "The leads in these artifacts' indices could not be "
     assert text.startswith(start + "counted, so "), text
     assert "not absent" in text and "hosts above" not in text, text
     assert not SYNTAX.search(text), text
+
+
+@pytest.mark.parametrize(
+    "which, advice", [("unvalued", "_UNVALUED_ADVICE"), ("detections", "_DETECTIONS_ADVICE")]
+)
+def test_a_note_with_no_row_above_it_reads_as_missing_not_as_none(leads, which, advice):
+    out = leads(_OnlyNotes(which), [f"{PREFIX}hayabusa-0"])
+    assert out.get("hosts") == {}, out  # no host, no row
+    [note] = out.get("not_counted", [{}])
+    text = note.get("advice", "")
+    assert text == getattr(srv, advice) and note.get("artifacts"), note
+    assert "not absent" in text and "hosts above" not in text, text
 
 
 def test_the_advice_says_up_to_three_indices_and_what_the_fifth_number_counts():
