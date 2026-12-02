@@ -181,6 +181,33 @@ def test_entries_without_a_case_id_count_only_in_the_cases_own_log(case, tmp_pat
     assert incomplete() == [REGISTRY_WARNING]  # ... and its own log, read too, does
 
 
+def test_a_case_whose_folder_isnt_named_its_id_reads_entries_under_either(tmp_path, monkeypatch):
+    # folder INC-A, CASE.yaml case_id INC-1: an entry written now carries the id,
+    # one written before the folder's name; both are the case's
+    case_dir = tmp_path / "cases" / "INC-A"
+    (case_dir / "audit").mkdir(parents=True)
+    c12 = "c0ffee000001"
+    (case_dir / "CASE.yaml").write_text(
+        f"case_id: INC-1\ncase_uuid: {c12}{'0' * 20}\nnaming_version: 2\n"
+    )
+    with open(case_dir / "audit" / "opensearch-ingest-4297.jsonl", "w") as f:
+        for case_id, tool in (("INC-1", "registry"), ("INC-A", "shimcache")):
+            params = {"hostname": "dev01", "tool": tool, "run_id": f"r-{tool}"}
+            entry = {"ts": "2026-12-02T10:00:00+00:00", "tool": f"ingest_{tool}",
+                     "case_id": case_id, "params": params,
+                     "result_summary": {"value": f"FAILED: {tool} broke"}}  # fmt: skip
+            f.write(json.dumps(entry) + "\n")
+    for tool in ("registry", "shimcache"):
+        monkeypatch.setitem(INDICES, f"case-{c12}-{tool}-0", 10)
+    monkeypatch.delenv("VHIR_AUDIT_DIR", raising=False)
+    monkeypatch.setenv("VHIR_CASE_DIR", str(case_dir))
+    monkeypatch.setattr(server, "_get_os", lambda: _Client())
+    shown = {w.split(" ")[0]: w for w in incomplete("INC-A")}
+    assert sorted(shown) == [f"case-{c12}-registry-0", f"case-{c12}-shimcache-0"], shown
+    assert "ingest of registry on dev01 failed" in shown[f"case-{c12}-registry-0"]  # the id's
+    assert "ingest of shimcache on dev01 failed" in shown[f"case-{c12}-shimcache-0"]  # older
+
+
 def test_the_include_docstring_names_tier_1_and_event_logs():
     doc = " ".join(server.idx_ingest.__doc__.split())
     assert (
