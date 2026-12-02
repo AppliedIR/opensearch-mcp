@@ -200,4 +200,5 @@ def test_it_requires_a_sift_common_that_closes_tool_arguments():
     """0.6.5.2 is the first sift-common with close_tool_arguments; an older
     one would fail at import, so it can't be installed under this one."""
     pyproject = (Path(__file__).parents[1] / "pyproject.toml").read_text()
-    assert '"sift-common>=0.6.5.2",' in pyproject
+    floor = re.search(r'"sift-common>=([\d.]+)"', pyproject)[1]
+    assert tuple(map(int, floor.split("."))) >= (0, 6, 5, 2)
