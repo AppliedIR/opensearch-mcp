@@ -2983,38 +2983,48 @@ def _ingest_entry_params(args: dict, **extras) -> dict:
     return {**{k: v for k, v in args.items() if k not in _INGEST_UNRECORDED}, **extras}
 
 
-def _scope_refusal(include, exclude, full: bool) -> str:
-    """Why include or exclude names something that changes nothing in this run, or
-    "" when each name changes it. Names are read as the ingest CLI reads them (split
-    on commas, stripped, lowercased) and judged as the run plans (planned_run): a
-    name is accepted where, alone in its argument, it changes the planned run. An
-    include is set against one that names nothing: any include narrows the run."""
+def _scope_check(include, exclude, full: bool) -> tuple[str, str]:
+    """(a refusal, a note) for include and exclude, each "" when there is none.
+    Names are read as the ingest CLI reads them (split on commas, stripped,
+    lowercased). Refused: a name the ingest doesn't know, or an EZ tool it never
+    runs. Noted: a known name that, alone in its argument, changes nothing in this
+    call's planned run (planned_run); an include is set against one that names
+    nothing, since any include narrows the run."""
     from opensearch_mcp.ingest import ARTIFACT_NAMES, planned_run
     from opensearch_mcp.tools import TOOLS
 
     def read(given):  # an empty list passes no --include/--exclude
         return {n.strip().lower() for n in ",".join(given).split(",")} if given else None
 
+    def runs_in(plan, name: str) -> bool:
+        tools, plaso, custom, logs = plan
+        return name in {t.cli_name for t in tools} | plaso | custom or (name == "evtx" and logs)
+
     inc, exc = read(include), read(exclude)
-    runs = {t.cli_name for t in planned_run(None, None, True)[0]}  # the tools run at all
-
-    def changes(arg: str, name: str) -> bool:
-        if arg == "include":
-            return planned_run({name}, exc, full) != planned_run({""}, exc, full)
-        return planned_run(inc, {name}, full) != planned_run(inc, None, full)
-
+    never = set(TOOLS) - {t.cli_name for t in planned_run(None, None, True)[0]}  # evtxecmd
+    notes = []
     for arg, names in (("include", inc), ("exclude", exc)):
-        unknown = sorted((names or set()) - ARTIFACT_NAMES)
-        idle = [n for n in sorted((names or set()) & ARTIFACT_NAMES) if not changes(arg, n)]
-        never = [n for n in idle if n in TOOLS and n not in runs]  # evtxecmd: no binary
+        names = names or set()
+        unknown = sorted(names - ARTIFACT_NAMES)
         parts = [f"{arg} names {unknown}, which the ingest doesn't know"] if unknown else []
-        parts += [f"{arg}: {n} isn't run on this box" for n in never]
-        if rest := [n for n in idle if n not in never]:
-            parts.append(f"{arg} names {rest}, which change nothing in this run")
+        parts += [f"{arg}: {n} isn't run on this box" for n in sorted(names & never)]
         if parts:
-            accepted = ", ".join(n for n in sorted(ARTIFACT_NAMES) if changes(arg, n))
-            return "; ".join(parts) + f". Accepted for {arg} in this call: {accepted}."
-    return ""
+            accepted = ", ".join(sorted(ARTIFACT_NAMES - never))
+            return "; ".join(parts) + f". Accepted names: {accepted}.", ""
+        for n in sorted(names):
+            if arg == "include":
+                base = planned_run({""}, exc, full)
+                if planned_run({n}, exc, full) == base:
+                    why = "it runs anyway" if runs_in(base, n) else "it's excluded"
+                    notes.append(f"{n} (include: {why})")
+            elif planned_run(inc, {n}, full) == planned_run(inc, None, full):
+                notes.append(f"{n} (exclude: it doesn't run in this call)")
+    return "", ("changes nothing in this run: " + ", ".join(notes)) if notes else ""
+
+
+def _noted(summary: str, note: str) -> str:
+    """An entry's result summary, with the call's scope note when it has one."""
+    return f"{summary}; {note}" if note else summary
 
 
 @server.tool()
@@ -3051,8 +3061,9 @@ def idx_ingest(
             if multi-host triage package. Required for flat directories.
         include: These artifact types (e.g., ["mft", "usn"]), plus the tier-1
             defaults and any event logs found.
-        exclude: Skip these artifact types (e.g., ["jumplists"]). A name in include or
-            exclude that changes nothing in this run is refused, with the accepted names.
+        exclude: Skip these artifact types (e.g., ["jumplists"]). A name the ingest
+            doesn't know or never runs is refused; one that changes nothing in this
+            run is noted (scope_note).
         source_timezone: Evidence system's local timezone (e.g., "Eastern Standard Time").
         all_logs: Parse all evtx files (default: forensic logs only).
         reduced_ids: Filter to ~78 high-value Event IDs.
@@ -3085,7 +3096,8 @@ def idx_ingest(
     if not case_id:
         return {"error": "No active case. Run 'vhir case activate' first."}
 
-    if why := _scope_refusal(include, exclude, full):  # recorded, as the shard refusal is
+    why, note = _scope_check(include, exclude, full)
+    if why:  # recorded, as the shard refusal is
         aid = audit.log(
             tool="idx_ingest",
             params=_ingest_entry_params(args),
@@ -3122,10 +3134,12 @@ def idx_ingest(
                 resp["hostname"] = hostname
             resp["scan"] = _container_scan(evidence_path, container_type, case_id)
             _with_host_list_hint(resp, case_id)
+            if note:
+                resp["scope_note"] = note
             aid = audit.log(
                 tool="idx_ingest",
                 params=_ingest_entry_params(args, container=container_type),
-                result_summary=f"container preview: {container_type}",
+                result_summary=_noted(f"container preview: {container_type}", note),
                 **_audit_case(active),
             )
             if aid:
@@ -3194,12 +3208,14 @@ def idx_ingest(
         aid = audit.log(
             tool="idx_ingest",
             params=_ingest_entry_params(args),
-            result_summary=f"discovery: {len(hosts)} hosts",
+            result_summary=_noted(f"discovery: {len(hosts)} hosts", note),
             **_audit_case(active),
         )
         resp = {"status": "preview", "hosts": summary, "case_id": case_id}
         resp["scan"] = _folder_scan(hosts, case_id)
         _with_host_list_hint(resp, case_id)
+        if note:
+            resp["scope_note"] = note
         if aid:
             resp["audit_id"] = aid
         return resp
@@ -3230,7 +3246,7 @@ def idx_ingest(
         aid = audit.log(
             tool="idx_ingest",
             params=_ingest_entry_params(args),
-            result_summary=f"aborted: {reason[:120]}",
+            result_summary=_noted(f"aborted: {reason[:120]}", note),
             **_audit_case(active),
         )
         # Write terminal status so idx_ingest_status surfaces the
@@ -3255,6 +3271,8 @@ def idx_ingest(
             error=f"{HALT_SHARD_CAPACITY}: {reason}",
         )
         resp = {"status": "failed", "error": "shard_capacity", "message": reason}
+        if note:
+            resp["scope_note"] = note
         if aid:
             resp["audit_id"] = aid
         return resp
@@ -3344,11 +3362,14 @@ def idx_ingest(
         ),
     }
     resp = _answer_after_gate(resp, case_id, proc.pid, run_id)
+    if note:
+        resp["scope_note"] = note
     aid = audit.log(
         tool="idx_ingest",
         params=_ingest_entry_params(args, hosts=host_names, pid=proc.pid, run_id=run_id),
-        result_summary=_launch_summary(
-            resp, f"started ingest (pid {proc.pid}) for {len(hosts)} hosts"
+        result_summary=_noted(
+            _launch_summary(resp, f"started ingest (pid {proc.pid}) for {len(hosts)} hosts"),
+            note,
         ),
         input_files=[path],
         **_audit_case(active),
