@@ -1778,7 +1778,8 @@ def _logged_query(
     given. Both go to the call's case (`res`, taken as it started:
     `_call_case`). A query naming another case (`queried`, the tool's case_id)
     says which case it read. Returns the response with its audit id; without
-    an entry, the response saying why, and nothing saved. Cut by `items` or `pages` (_fit_pages)."""
+    an entry, the response saying why, and nothing saved. Cut by `items` or
+    `pages` (_fit_pages)."""
     import contextlib
     import hashlib
 
