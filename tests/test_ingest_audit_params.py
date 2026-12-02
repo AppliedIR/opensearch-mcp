@@ -6,8 +6,9 @@ The MCP tool runs up to the spawn (test_ingest_log_path.launch: the cluster,
 the spawn and the status are stubbed). The real srv.audit.log is wrapped, so
 each call's params are what the writer was given.
 
-An include or exclude name the run doesn't know is refused before any entry, so
-no entry records a scope the run would have ignored.
+An include or exclude name is accepted only where it changes the run as the run
+works it out (ingest.planned_run); any other is refused, with an entry that says
+so, so no entry records a scope the run would have ignored.
 """
 
 from __future__ import annotations
@@ -24,7 +25,7 @@ from opensearch_mcp.tools import TOOLS
 
 GIVEN = {
     "hostname": "h",
-    "include": ["evtx"],
+    "include": ["prefetch"],  # with full: each name changes the run
     "exclude": ["mft"],
     "source_timezone": "UTC",
     "all_logs": True,
@@ -162,46 +163,95 @@ def test_guard_a_case_relative_path_is_recorded_as_read(logged, given):
     assert recorded != given
 
 
-# Every name the run tests include and exclude against: the EZ tools, the plaso
-# and custom artifact sets, and the CLI's "evtx" switch
-KNOWN = set(TOOLS) | ingest._PLASO_ARTIFACTS | ingest._CUSTOM_ARTIFACTS | {"evtx"}
-
-
-def test_guard_the_accepted_names_are_every_part_the_run_tests():
-    """GUARD: ARTIFACT_NAMES is the union of the parts, built here from them."""
-    assert ingest.ARTIFACT_NAMES == KNOWN
-
-
 def _preview(srv, evidence, **given) -> dict:
     return srv.idx_ingest(path=str(evidence / "host-a"), dry_run=True, **given)
+
+
+def _changes(arg: str, name: str, full: bool) -> bool:
+    """Whether the name, alone in its argument, changes the planned run. An include
+    is set against one that names nothing: any include already narrows the run."""
+    run = ingest.planned_run
+    if arg == "include":
+        return run({name}, None, full) != run({""}, None, full)
+    return run(None, {name}, full) != run(None, None, full)
+
+
+def _refused(got: dict, seen: list, arg: str, name: str) -> str:
+    """The refusal's text, after checking it names the argument and the name and
+    that the call wrote one entry saying it was refused."""
+    assert "error" in got, got
+    assert arg in got["error"] and name in got["error"], got
+    (entry,) = [k for k in seen if k.get("tool") == "idx_ingest"]
+    assert str(entry.get("result_summary", "")).startswith("refused: "), entry
+    return got["error"]
 
 
 @pytest.mark.parametrize("arg", ["include", "exclude"])
 @pytest.mark.parametrize("given", [["jumplist"], ["mft,bogus"]], ids=["typo", "joined"])
 def test_red_a_name_the_run_does_not_know_is_refused(logged, arg, given):
     srv, evidence, seen = logged
-    got = _preview(srv, evidence, **{arg: given})
     unknown = given[0].split(",")[-1]
-    assert "error" in got, got
-    assert arg in got["error"] and repr(unknown) in got["error"], got
-    assert not [k for k in seen if k.get("tool") == "idx_ingest"], seen
+    why = _refused(_preview(srv, evidence, **{arg: given}), seen, arg, repr(unknown))
+    assert "doesn't know" in why, why
 
 
-def test_red_the_refusal_lists_every_accepted_name(logged):
+@pytest.mark.parametrize("arg", ["include", "exclude"])
+def test_red_a_tool_that_never_runs_gets_its_own_text(logged, arg):
+    srv, evidence, seen = logged
+    why = _refused(_preview(srv, evidence, **{arg: ["evtxecmd"]}), seen, arg, "evtxecmd")
+    assert "evtxecmd isn't run on this box" in why and "doesn't know" not in why, why
+
+
+@pytest.mark.parametrize(
+    "arg, name",
+    [("include", "evtx"), ("include", "amcache"), ("exclude", "mft")],
+    ids=["include-evtx", "include-tier-1", "exclude-tier-3-without-full"],
+)
+def test_red_a_known_name_that_changes_nothing_here_is_refused(logged, arg, name):
+    srv, evidence, seen = logged
+    why = _refused(_preview(srv, evidence, **{arg: [name]}), seen, arg, repr(name))
+    assert "change nothing" in why, why
+
+
+@pytest.mark.parametrize("arg", ["include", "exclude"])
+def test_red_the_refusal_lists_the_names_accepted_in_this_call(logged, arg):
     srv, evidence, _seen = logged
-    got = _preview(srv, evidence, include=["jumplist"])
-    listed = got.get("error", "").partition("Accepted names: ")[2].removesuffix(".")
-    assert set(listed.split(", ")) == KNOWN, got
+    got = _preview(srv, evidence, **{arg: ["jumplist"]})
+    listed = got.get("error", "").partition(f"Accepted for {arg} in this call: ")[2]
+    want = {n for n in ingest.ARTIFACT_NAMES if _changes(arg, n, False)}
+    assert set(listed.removesuffix(".").split(", ")) == want, got
 
 
-def test_ctl_every_known_name_is_accepted(logged):
+@pytest.mark.parametrize("full", [False, True], ids=["default", "full"])
+@pytest.mark.parametrize("arg", ["include", "exclude"])
+def test_guard_a_name_is_accepted_exactly_when_it_changes_the_planned_run(logged, arg, full):
+    """GUARD: every name the run could act on (what the planned run holds with
+    everything on, the evtx switch, every EZ tool) and one it can't: each is
+    accepted if and only if it changes the planned run. Catches a name the run
+    acts on that is refused, and one accepted that the run ignores."""
     srv, evidence, _seen = logged
-    got = _preview(srv, evidence, include=sorted(KNOWN))
+    tools, plaso, custom, _logs = ingest.planned_run(None, None, True)
+    names = {t.cli_name for t in tools} | plaso | custom | {"evtx", "bogus"} | set(TOOLS)
+    wrong = []
+    for n in sorted(names):
+        refused = "error" in _preview(srv, evidence, full=full, **{arg: [n]})
+        if refused == _changes(arg, n, full):
+            wrong.append(n)
+    assert not wrong, f"{arg} (full={full}): accepted iff it changes the run fails for {wrong}"
+
+
+def test_ctl_names_that_change_the_run_are_accepted(logged):
+    srv, evidence, _seen = logged
+    got = _preview(srv, evidence, include=["mft", "prefetch"], exclude=["amcache", "evtx"])
     assert "error" not in got, got
 
 
-@pytest.mark.parametrize("given", [[" MFT "], []], ids=["case-and-space", "empty"])
-def test_ctl_a_name_as_the_cli_reads_it_and_an_empty_list_are_accepted(logged, given):
+@pytest.mark.parametrize(
+    "include, exclude",
+    [([" MFT "], [" Amcache "]), ([], [])],
+    ids=["case-and-space", "empty"],
+)
+def test_ctl_a_name_as_the_cli_reads_it_and_an_empty_list_are_accepted(logged, include, exclude):
     srv, evidence, _seen = logged
-    got = _preview(srv, evidence, include=given, exclude=given)
+    got = _preview(srv, evidence, include=include, exclude=exclude)
     assert "error" not in got, got
