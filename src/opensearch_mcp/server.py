@@ -2983,43 +2983,70 @@ def _ingest_entry_params(args: dict, **extras) -> dict:
     return {**{k: v for k, v in args.items() if k not in _INGEST_UNRECORDED}, **extras}
 
 
+def _listed(names, limit: int = 120) -> str:
+    """The names joined with ", "; past `limit` characters the rest are counted
+    ("and N more"), never cut without a word."""
+    names = list(names)
+    for i in range(len(names)):
+        if len(", ".join(names[: i + 1])) > limit:
+            return ", ".join([*names[:i], f"and {len(names) - i} more"])
+    return ", ".join(names)
+
+
 def _scope_check(include, exclude, full: bool) -> tuple[str, str]:
     """(a refusal, a note) for include and exclude, each "" when there is none.
     Names are read as the ingest CLI reads them (split on commas, stripped,
     lowercased). Refused: a name the ingest doesn't know, or an EZ tool it never
-    runs. Noted: a known name that, alone in its argument, changes nothing in this
-    call's planned run (planned_run); an include is set against one that names
-    nothing, since any include narrows the run."""
+    runs. Noted, against the default call (neither argument) as planned_run plans
+    it: an include name that runs anyway or doesn't run, what the include leaves
+    out, and an exclude name that, taken out of this call, changes nothing."""
     from opensearch_mcp.ingest import ARTIFACT_NAMES, planned_run
     from opensearch_mcp.tools import TOOLS
 
     def read(given):  # an empty list passes no --include/--exclude
         return {n.strip().lower() for n in ",".join(given).split(",")} if given else None
 
-    def runs_in(plan, name: str) -> bool:
-        tools, plaso, custom, logs = plan
-        return name in {t.cli_name for t in tools} | plaso | custom or (name == "evtx" and logs)
+    def runs(inc, exc, full=full) -> set:
+        tools, plaso, custom, logs = planned_run(inc, exc, full)
+        return {t.cli_name for t in tools} | plaso | custom | ({"evtx"} if logs else set())
 
     inc, exc = read(include), read(exclude)
-    never = set(TOOLS) - {t.cli_name for t in planned_run(None, None, True)[0]}  # evtxecmd
-    notes = []
+    never = set(TOOLS) - runs(None, None, True)  # evtxecmd
     for arg, names in (("include", inc), ("exclude", exc)):
         names = names or set()
-        unknown = sorted(names - ARTIFACT_NAMES)
+        unknown = _listed(repr(n) for n in sorted(names - ARTIFACT_NAMES))
         parts = [f"{arg} names {unknown}, which the ingest doesn't know"] if unknown else []
         parts += [f"{arg}: {n} isn't run on this box" for n in sorted(names & never)]
         if parts:
             accepted = ", ".join(sorted(ARTIFACT_NAMES - never))
             return "; ".join(parts) + f". Accepted names: {accepted}.", ""
-        for n in sorted(names):
-            if arg == "include":
-                base = planned_run({""}, exc, full)
-                if planned_run({n}, exc, full) == base:
-                    why = "it runs anyway" if runs_in(base, n) else "it's excluded"
-                    notes.append(f"{n} (include: {why})")
-            elif planned_run(inc, {n}, full) == planned_run(inc, None, full):
-                notes.append(f"{n} (exclude: it doesn't run in this call)")
-    return "", ("changes nothing in this run: " + ", ".join(notes)) if notes else ""
+    default, ran = runs(None, None), runs(inc, exc)
+    notes = []
+    for n in sorted(inc or ()):
+        if n not in ran:
+            notes.append(f"{n} doesn't run: the exclude drops it")
+        elif n in default:
+            tier = TOOLS[n].tier if n in TOOLS else 0
+            how = "with full" if tier == 3 else f"tier {tier}" if tier else "by default"
+            notes.append(f"{n} runs anyway ({how})")
+    left_out = sorted(runs(None, exc) - ran) if inc else []
+    if left_out:
+        notes.append(
+            "this include limits the other artifacts to those named; "
+            f"not run: {_listed(left_out)}"
+        )
+    for n in sorted(exc or ()):
+        if runs(inc, (exc - {n}) or None) != ran:
+            continue
+        if n not in default:
+            why = "it doesn't run without full"
+        elif inc and n not in runs(inc, None):
+            why = "the include leaves it out"
+        else:
+            by = [m for m in sorted(exc - {n}) if n not in runs(inc, {m})]
+            why = f"excluding {by[0]} already drops it" if by else "it doesn't run in this call"
+        notes.append(f"excluding {n} changes nothing: {why}")
+    return "", "; ".join(notes)
 
 
 def _noted(summary: str, note: str) -> str:
@@ -3062,8 +3089,9 @@ def idx_ingest(
         include: These artifact types (e.g., ["mft", "usn"]), plus the tier-1
             defaults and any event logs found.
         exclude: Skip these artifact types (e.g., ["jumplists"]). A name the ingest
-            doesn't know or never runs is refused; one that changes nothing in this
-            run is noted (scope_note).
+            doesn't know or never runs is refused. scope_note says, against a call
+            with neither: an include name that runs anyway, what the include leaves
+            out, and an exclude that changes nothing.
         source_timezone: Evidence system's local timezone (e.g., "Eastern Standard Time").
         all_logs: Parse all evtx files (default: forensic logs only).
         reduced_ids: Filter to ~78 high-value Event IDs.
@@ -3101,7 +3129,7 @@ def idx_ingest(
         aid = audit.log(
             tool="idx_ingest",
             params=_ingest_entry_params(args),
-            result_summary=f"refused: {why[:120]}",
+            result_summary=f"refused: {why}",
             **_audit_case(active),
         )
         return {"error": why, "audit_id": aid} if aid else {"error": why}
