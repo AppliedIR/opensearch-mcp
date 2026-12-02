@@ -167,6 +167,11 @@ def test_guard_a_case_relative_path_is_recorded_as_read(logged, given):
 KNOWN = set(TOOLS) | ingest._PLASO_ARTIFACTS | ingest._CUSTOM_ARTIFACTS | {"evtx"}
 
 
+def test_guard_the_accepted_names_are_every_part_the_run_tests():
+    """GUARD: ARTIFACT_NAMES is the union of the parts, built here from them."""
+    assert ingest.ARTIFACT_NAMES == KNOWN
+
+
 def _preview(srv, evidence, **given) -> dict:
     return srv.idx_ingest(path=str(evidence / "host-a"), dry_run=True, **given)
 
