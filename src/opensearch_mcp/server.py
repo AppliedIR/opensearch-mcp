@@ -1775,6 +1775,7 @@ def _logged_query(
     pages=None,
     records=None,
     docs=(),
+    narrow="",
     **entry,
 ) -> dict:
     """Write a query's audit entry, and save its response, as returned to the
@@ -1784,7 +1785,7 @@ def _logged_query(
     `_call_case`). A query naming another case (`queried`, the tool's case_id)
     says which case it read. Returns the response with its audit id; without
     an entry, the response saying why, and nothing saved. Cut by `items` or
-    `pages` (_fit_pages)."""
+    `pages` (_fit_pages), whose notes give `narrow` as the way to ask for less."""
     import contextlib
     import hashlib
 
@@ -1805,7 +1806,7 @@ def _logged_query(
 
     def fit(say, build=build) -> tuple[dict, int | None]:  # cut with say's words, then those whole
         out, kept = _fit_pages(build, most, offset, *how, size=lambda r: _reply_bytes(say({**r})),
-                               cut=cut)  # fmt: skip
+                               cut=cut, narrow=narrow)  # fmt: skip
         if kept == 0 and most and bare not in (None, build):  # no entry fits with the hosts
             return fit(say, bare)
         if kept == 0 and hits:  # each hit not returned, by what idx_get_event takes
@@ -1822,7 +1823,7 @@ def _logged_query(
                     tell += f", or {_AGAIN}" * bool(more)
                 return _stated(say({**r, said: tell, "not_returned": ids[:k], **more}))
 
-            got, _ = _fit_pages(build, most, offset, *how, cut=cut,
+            got, _ = _fit_pages(build, most, offset, *how, cut=cut, narrow=narrow,
                                 size=lambda r: _reply_bytes(told(r)))  # fmt: skip
             if _reply_bytes(told(got)) <= REPLY_BYTES:  # else as it was: its note says narrow
                 return fit_reply(lambda k: told(got, k), len(ids), _reply_bytes)[0], kept
@@ -3313,11 +3314,28 @@ def idx_case_summary(case_id: str = "", include_fields: bool = False, offset: in
     key = "fields_per_type" if include_fields else "artifacts"
     part = fields_per_type if include_fields else artifacts
     types = sorted(part)[offset:]
+    # A type whose fields can't fit a reply alone, even cut, beside the rest (the hosts too) is
+    # named in place of its fields, never a page with no way on: when the rest fit at all
+    room = {**resp, key: {}, "returned": 10**9, "next_offset": 10**9, "page_note": "n" * 1000,
+            "audit_id": "a" * 64}  # fmt: skip
+    alone: dict = {}
+    if include_fields and _reply_bytes(room) <= REPLY_BYTES:
+        for t in types:
+            if _reply_bytes(_cut_to({**room, key: {t: part[t]}}, _MAX_FIELD_CHARS)) > REPLY_BYTES:
+                idx = artifacts[t]["indices"][0]  # the index its fields were read from
+                alone[t] = (f"{t}'s {len(part[t])} fields can't fit the {REPLY_BYTES:,}-byte "
+                            "reply limit even alone, and this tool can't return them: they are "
+                            f"the mapping of index {idx}, for a direct query of OpenSearch "
+                            f"(GET {idx}/_mapping)")  # fmt: skip
 
     def types_page(n: int) -> dict:  # whole types only, in name order
-        if n == len(types) and not offset:
+        if n == len(types) and not offset and not alone:
             return resp
-        return {**resp, key: {t: part[t] for t in types[:n]}}
+        gone = "too large to return: page_note says where its fields are"
+        page = {**resp, key: {t: gone if t in alone else part[t] for t in types[:n]}}
+        if said := [alone[t] for t in types[:n] if t in alone]:
+            page["page_note"] = "; ".join(said)
+        return page
 
     def bare(n: int) -> dict:  # no type fits with the hosts, as sent: every host list is left out
         r = {k: v for k, v in types_page(n).items() if k not in ("hosts", "host_names")}
@@ -3328,6 +3346,7 @@ def idx_case_summary(case_id: str = "", include_fields: bool = False, offset: in
         return {**r, "artifacts": a, "hosts_note": note}
 
     how = "artifact types' fields" if include_fields else "artifact types"
+    less = "include_fields false returns the artifact types without their fields"
     return _logged_query(
         resp,
         res,
@@ -3336,6 +3355,7 @@ def idx_case_summary(case_id: str = "", include_fields: bool = False, offset: in
         result_summary=f"{len(hosts)} hosts, {len(artifacts)} artifact types, {total_docs} docs",
         offset=offset,
         pages=(types_page, len(types), how, bare),
+        narrow=less if include_fields else "",
     )
 
 
