@@ -258,6 +258,15 @@ ROWS = [
      "KDC_ERR_ETYPE_NOSUPP"),
     # holds on the code before this change: a code the table lacks gives no text
     ("kerberos-status-unknown", _sec(4769, {"Status": "0x99"}), _KSTAT, None),
+    # an NTLM credential check's error code is its NTSTATUS name, for the codes
+    # 4776's page lists
+    ("ntlm-status-locked", _sec(4776, {"Status": "0xc0000234"}), _KSTAT,
+     "STATUS_ACCOUNT_LOCKED_OUT"),
+    ("ntlm-status-success", _sec(4776, {"Status": "0x0"}), _KSTAT, "STATUS_SUCCESS"),
+    ("ntlm-status-no-secrets", _sec(4776, {"Status": "0xC0000371"}), _KSTAT,
+     "STATUS_NO_SECRETS"),
+    # holds on the code before this change: a code 4776's page doesn't list gives no text
+    ("ntlm-status-unlisted", _sec(4776, {"Status": "0xC0000073"}), _KSTAT, None),
     # a command line gives its arguments, split as Windows splits them, and their count:
     # one backslash before a quote is a literal quote, and the quoted part stays open
     ("args-4688", _sec(4688, {"CommandLine": "cmd.exe /c \"dir C:\\\""}), "process.args",
@@ -549,7 +558,7 @@ CONSTANTS = ["levels", "opcodes", "keywords", "security_tasks", "modules",
              "logon_failure_status", "service_types", "samr_user_account",
              "dns_status", "ace_types", "ace_flags", "ace_rights", "sid_aliases",
              "kerberos_ticket_options", "kerberos_encryption_types", "kerberos_status",
-             "kerberos_preauth_status"]  # fmt: skip
+             "kerberos_preauth_status", "ntlm_status"]  # fmt: skip
 
 
 @pytest.mark.parametrize("name", CONSTANTS)
