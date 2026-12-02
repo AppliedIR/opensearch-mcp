@@ -1018,10 +1018,12 @@ def _with_host_list_hint(resp: dict, case_id: str = "") -> dict:
 def _scan_case_dir(case_id: str = "", res: CaseResolution | None = None):
     """The folder of `case_id` (else the active case) when it holds a
     CASE.yaml. With `res`, a call's case as it started, that case's own
-    folder is used when it has this name: the active case isn't read again."""
+    folder is used when it has this name, and the active case is never read
+    again: a call that started with no case has no folder, even if a case is
+    activated while it runs."""
     from opensearch_mcp.write_context import case_dir_for
 
-    cid = case_id or _get_active_case() or ""
+    cid = case_id if res is not None else case_id or _get_active_case() or ""
     if res is not None and res.outcome == "case" and cid and Path(res.path).name == cid:
         d = Path(res.path)
     else:

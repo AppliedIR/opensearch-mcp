@@ -462,6 +462,30 @@ def test_the_review_lists_machines_not_yet_confirmed(gate):
     assert keys == {started, key} and note == ""  # never the confirmed one
 
 
+def test_a_query_that_started_with_no_case_marks_no_hosts_after_one_is_activated(
+    gate, monkeypatch
+):
+    from sift_common.audit import CaseResolution
+
+    u = hi.unit_key("evidence/a")
+    hi.append_observations(gate.case_dir, [{"kind": "unit", "unit": u}])
+    hi.get_or_mint(gate.case_dir, u, "B")  # unconfirmed
+    monkeypatch.setattr(srv, "_get_active_case", lambda: gate.case_id)  # activated mid-call
+    keys, note = srv._host_review("", CaseResolution("no_case"))
+    assert keys == set() and note == ""
+
+
+def test_a_query_keeps_the_host_marks_of_the_case_it_started_in(gate, monkeypatch):
+    from sift_common.audit import CaseResolution
+
+    u = hi.unit_key("evidence/a")
+    hi.append_observations(gate.case_dir, [{"kind": "unit", "unit": u}])
+    key, _ = hi.get_or_mint(gate.case_dir, u, "B")
+    monkeypatch.setattr(srv, "_get_active_case", lambda: "another-case")  # switched mid-call
+    keys, _ = srv._host_review(gate.case_id, CaseResolution("case", str(gate.case_dir)))
+    assert keys == {key}
+
+
 # -- the dry run encourages a host list
 
 
