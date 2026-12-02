@@ -233,12 +233,15 @@ ROWS = [
     ("ticket-options-preauth", _sec(4771, {"TicketOptions": "0x40810010"}), _TOPT,
      ["Forwardable", "Renewable", "Name-canonicalize", "Renewable-ok"]),
     ("ticket-options-last-bit", _sec(4769, {"TicketOptions": "0x1"}), _TOPT, ["Validate"]),
+    ("ticket-options-renewal", _sec(4770, {"TicketOptions": "0x2"}), _TOPT, ["Renew"]),
     # holds on the code before this change: a reserved or unused bit gives no name
     ("ticket-options-unused", _sec(4768, {"TicketOptions": "0x80000004"}), _TOPT, None),
     # a ticket's encryption type is the suite name its page gives
     ("ticket-encryption", _sec(4769, {"TicketEncryptionType": "0x12"}), _TENC,
      "AES256-CTS-HMAC-SHA1-96"),
     ("ticket-encryption-rc4", _sec(4768, {"TicketEncryptionType": "0x17"}), _TENC, "RC4-HMAC"),
+    ("ticket-encryption-renewal", _sec(4770, {"TicketEncryptionType": "0x12"}), _TENC,
+     "AES256-CTS-HMAC-SHA1-96"),
     # holds on the code before this change: a failure's 0xffffffff names no suite
     ("ticket-encryption-failure", _sec(4768, {"TicketEncryptionType": "0xffffffff"}), _TENC,
      None),
