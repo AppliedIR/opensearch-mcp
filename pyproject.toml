@@ -13,7 +13,8 @@ dependencies = [
     "evtx>=0.8",
     "mcp>=1.26,<2",
     "pyyaml>=6.0.3",
-    "sift-common>=0.6.6.3",  # NOTE, show_tool_replies, visible_surrogates
+    # NOTE, show_tool_replies, visible_surrogates, host_gate.start_writing, record_place_wait
+    "sift-common>=0.6.6.3",
     "regipy>=4.0",
     "python-dateutil>=2.9.0.post0",
     "defusedxml>=0.7",
