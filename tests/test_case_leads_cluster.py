@@ -305,6 +305,27 @@ def test_a_value_one_shard_leaves_out_of_its_top_values_is_still_counted_whole(r
     assert row == [split, ["shards"], 11, REASON], row  # 10 on one shard, 1 on the other
 
 
+def test_a_value_outranked_by_more_values_than_a_shard_returns_is_counted_in_every_index(rig):
+    """Isolates the second pass: one index's shard holds more competing values than the first
+    pass's shard_size returns, so only a count over the values chosen finds the value there."""
+    client, new = rig
+    case = new("giso")
+    keyword = {"type": "keyword"}
+    body = {"settings": {"number_of_shards": 1, "number_of_replicas": 0},
+            "mappings": {"properties": {f: keyword for f in (
+                "host.id", "triage.verdict", "triage.value", "triage.reason")}}}  # fmt: skip
+    for a in ("iso-a", "iso-b"):
+        client.indices.create(index=case.index(a), body=body)
+    lone = "C:\\Temp\\lone.exe"
+    stamp = {"triage.verdict": "SUSPICIOUS", "triage.reason": REASON}
+    others = [f"C:\\Temp\\o{i:03}.exe" for i in range(120) for _ in range(2)]  # 120 > 100
+    rows = [("iso-a", lone)] * 10 + [("iso-b", v) for v in [lone, *others]]
+    put(client, case, [(a, "ISO1", {**stamp, "triage.value": v}) for a, v in rows])
+    hosts = srv.idx_case_summary(case_id=case.id)["leads"]["hosts"]
+    [row] = [r for r in hosts["ISO1"]["suspicious"] if r[0] == lone]
+    assert row == [lone, ["iso-a", "iso-b"], 11, REASON], row  # both indices, m 2: no fifth
+
+
 def test_a_value_too_long_to_search_is_read_whole_by_its_field_in_parts(rig):
     """The route the note on unsearchable values gives: found by host, read by triage.value."""
     client, new = rig

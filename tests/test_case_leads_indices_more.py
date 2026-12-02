@@ -7,6 +7,7 @@ from __future__ import annotations
 from types import SimpleNamespace
 
 import pytest
+from opensearchpy.exceptions import ConnectionTimeout
 from test_case_summary_advice_no_syntax import SYNTAX
 
 from opensearch_mcp import server as srv
@@ -42,6 +43,25 @@ class _Stub:
         return {"_shards": {}, "aggregations": {"h": {"buckets": [{"key": "H1", **host}]}}}
 
 
+class _SecondPassFails(_Stub):
+    """The first pass answers with a count of its own (9); the second raises, or answers from
+    one shard of two with its own count (5)."""
+
+    def __init__(self, how):
+        super().__init__(5)
+        self.how = how
+
+    def search(self, index=None, body=None, **kw):
+        got = super().search(index, body, **kw)
+        if "h" in body["aggs"] and got["aggregations"]:
+            got["aggregations"]["h"]["buckets"][0]["v"]["buckets"][0]["doc_count"] = 9
+        if "p" not in body["aggs"]:
+            return got
+        if self.how == "raises":
+            raise ConnectionTimeout("TIMEOUT", "Read timed out", None)
+        return {**got, "_shards": {"total": 2, "successful": 1, "failed": 0}}
+
+
 @pytest.fixture
 def leads(monkeypatch):
     monkeypatch.setattr(srv, "_hayabusa_index", lambda case_id="", client=None: RULES)
@@ -57,6 +77,17 @@ def test_a_value_in_more_than_three_indices_counts_the_rest(leads, held, more):
     [row] = leads(client)["hosts"]["H1"]["suspicious"]
     assert COUNT in client.asked.values(), client.asked  # every index holding it is counted
     assert row == [VALUE, [f"a{i}" for i in range(min(held, 3))], held, "why", *more], row
+
+
+@pytest.mark.parametrize("how", ["raises", "partial"])
+def test_a_second_pass_that_fails_names_the_artifacts_and_writes_no_first_pass_count(leads, how):
+    out = leads(_SecondPassFails(how))
+    [note] = out.get("not_counted", [{}])
+    assert note.get("artifacts") == [f"a{i}" for i in range(5)], note  # the indices it read
+    rows = out.get("hosts", {}).get("H1", {}).get("suspicious", [])
+    assert all(row[2] != 9 for row in rows), rows  # never the first pass's count
+    whole = [VALUE, ["a0", "a1", "a2"], 5, "why", 2]  # what the second pass read
+    assert rows == ([] if how == "raises" else [whole]), rows
 
 
 def test_the_advice_says_up_to_three_indices_and_what_the_fifth_number_counts():
