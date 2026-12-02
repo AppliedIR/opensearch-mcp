@@ -241,6 +241,37 @@ def test_an_old_case_whose_folder_isnt_named_its_id_flags_its_pre_064_index(tmp_
     ]
 
 
+def test_a_failure_under_a_case_id_two_folders_share_is_shown_on_each(tmp_path, monkeypatch):
+    # folders INC-A and INC-B both have CASE.yaml case_id INC-1: an entry under
+    # INC-1 may be either's. INC-A's registry ingest failed; INC-B's, later,
+    # succeeded. Neither folder may let the other's success hide the failure.
+    cases = tmp_path / "cases"
+    c12 = {"INC-A": "c0ffee00000a", "INC-B": "c0ffee00000b"}
+    for name, result, ts in (
+        ("INC-A", "FAILED: registry broke", "2026-12-02T10:00:00+00:00"),
+        ("INC-B", "1500 indexed", "2026-12-02T11:00:00+00:00"),
+    ):
+        (cases / name / "audit").mkdir(parents=True)
+        (cases / name / "CASE.yaml").write_text(
+            f"case_id: INC-1\ncase_uuid: {c12[name]}{'0' * 20}\nnaming_version: 2\n"
+        )
+        params = {"hostname": "dev01", "tool": "registry", "run_id": f"r-{name}"}
+        entry = {"ts": ts, "tool": "ingest_registry", "case_id": "INC-1", "params": params,
+                 "result_summary": {"value": result}}  # fmt: skip
+        (cases / name / "audit" / "opensearch-ingest-4299.jsonl").write_text(
+            json.dumps(entry) + "\n"
+        )
+        monkeypatch.setitem(INDICES, f"case-{c12[name]}-registry-0", 10)
+    monkeypatch.delenv("VHIR_AUDIT_DIR", raising=False)
+    monkeypatch.setenv("VHIR_CASES_DIR", str(cases))
+    monkeypatch.setenv("VHIR_CASE_DIR", str(cases / "INC-B"))  # the active case
+    monkeypatch.setattr(server, "_get_os", lambda: _Client())
+    for name in ("INC-A", "INC-B"):
+        shown = incomplete(name)
+        assert [w.split(" ")[0] for w in shown] == [f"case-{c12[name]}-registry-0"], shown
+        assert "case_id INC-1" in shown[0] and "registry broke" in shown[0], shown
+
+
 def test_the_include_docstring_names_tier_1_and_event_logs():
     doc = " ".join(server.idx_ingest.__doc__.split())
     assert (
