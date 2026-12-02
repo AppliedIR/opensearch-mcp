@@ -64,6 +64,13 @@ def _no_lock_held(g):
         pass  # nor the case lock
 
 
+def test_the_sift_common_in_use_has_the_place_wait_calls():
+    """PIN: ingest_cli calls these. A sift-common without them fails here, by
+    name, not with an AttributeError inside an ingest."""
+    missing = [n for n in ("start_writing", "record_place_wait") if not hasattr(host_gate, n)]
+    assert missing == [], f"sift_common.host_gate lacks {missing}"
+
+
 def test_a_run_cancelled_in_its_place_wait_leaves_the_place_to_the_next(gate, monkeypatch, others):  # noqa: F811
     """GUARD (os): this passes before the fix too. A CANCELLED status holds no
     place, so the next run starting is not new here; the fix's RED for a
