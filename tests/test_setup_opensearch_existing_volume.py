@@ -17,6 +17,7 @@ import os
 import re
 import shlex
 import subprocess
+import sys
 from pathlib import Path
 
 import pytest
@@ -41,7 +42,7 @@ _STUBS = {
 }
 
 
-def _run(tmp_path, body, *, project=None, volume="", code="200", health=""):
+def _run(tmp_path, body, *, project=None, volume="", code="200", health="", config=None):
     here = shlex.quote(str(ROOT / "scripts"))
     header = HEADER.replace('SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"', f"SCRIPT_DIR={here}")
     if project is not None:
@@ -53,8 +54,14 @@ def _run(tmp_path, body, *, project=None, volume="", code="200", health=""):
     for name, text in _STUBS.items():
         (bin_ / name).write_text(text)
         (bin_ / name).chmod(0o755)
+    # the test's own python, which has yaml: the script reads opensearch.yaml with it
+    (bin_ / "python3").write_text(f'#!/bin/sh\nexec {shlex.quote(sys.executable)} "$@"\n')
+    (bin_ / "python3").chmod(0o755)
     home = tmp_path / "home"
     home.mkdir()
+    if config is not None:  # an opensearch.yaml already in place
+        (home / ".vhir").mkdir()
+        (home / ".vhir" / "opensearch.yaml").write_text(config)
     env = {
         **os.environ,
         "HOME": str(home),
@@ -96,6 +103,22 @@ def test_kept_data_and_no_config_stops_before_writing_a_password(tmp_path, proje
     assert "deletes every indexed case" in out
 
 
+def test_a_rerun_with_its_config_and_data_uses_the_kept_password(tmp_path):
+    # the ordinary re-run: opensearch.yaml and the data volume are both there
+    config = "host: https://localhost:9200\nuser: admin\npassword: Vhir_kept\n"
+    r, cfg, _ = _run(
+        tmp_path,
+        PASSWORD + 'echo "pw=$OS_PASSWORD"\n',
+        volume="docker_opensearch-data",
+        config=config,
+    )
+    assert r.returncode == 0, r.stdout + r.stderr
+    assert f"OpenSearch config exists: {cfg}" in r.stdout
+    assert "pw=Vhir_kept" in r.stdout
+    assert "Error" not in r.stdout + r.stderr
+    assert cfg.read_text() == config
+
+
 def test_a_fresh_install_still_writes_a_password(tmp_path):
     r, cfg, _ = _run(tmp_path, PASSWORD)  # no volume
     assert r.returncode == 0, r.stdout + r.stderr
@@ -114,3 +137,13 @@ def test_not_ready_names_a_refused_password_and_the_projects_logs(tmp_path):
     (logs,) = [ln for ln in out.splitlines() if ln.rstrip().endswith("logs opensearch")]
     want = ["docker", "compose", "-p", "docker", "-f", compose, "logs", "opensearch"]
     assert shlex.split(logs.split(":", 1)[1]) == want
+
+
+@pytest.mark.parametrize("code", ["000", "403", "503"])  # no answer, forbidden, unavailable
+def test_not_ready_with_another_status_says_nothing_of_a_refused_password(tmp_path, code):
+    r, _, _ = _run(tmp_path, 'OS_PASSWORD="pw2"\n' + WAIT, code=code, health="")
+    assert r.returncode == 1
+    out = r.stdout
+    assert "not ready after 180 seconds" in out
+    assert "answered 401" not in out and "refuses the admin password" not in out, out
+    assert [ln for ln in out.splitlines() if ln.rstrip().endswith("logs opensearch")]
