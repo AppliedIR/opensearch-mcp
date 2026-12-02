@@ -177,12 +177,17 @@ def _runs(include, exclude, full: bool) -> set:
     return {t.cli_name for t in tools} | plaso | custom | ({"evtx"} if logs else set())
 
 
-LIMITS = "this include limits the other artifacts to those named; not run: "
+LIMITS = "This include limits the other artifacts to those named; not run: "
+
+
+def _cap(clause: str) -> str:
+    """A clause as the note starts it: its first letter a capital."""
+    return clause[:1].upper() + clause[1:]
 
 
 def _left_out(note: str) -> set:
     """The names the note says the include leaves out."""
-    listed = note.partition(LIMITS)[2].split(". ")[0]
+    listed = note.partition(LIMITS)[2].split(". ")[0].removesuffix(".")
     return set(filter(None, listed.split(", ")))
 
 
@@ -215,23 +220,23 @@ def test_red_a_tool_that_never_runs_gets_its_own_text(logged, arg):
 @pytest.mark.parametrize(
     "given, says",
     [
-        ({"include": ["evtx"]}, "evtx runs anyway (by default)"),
-        ({"include": ["amcache"]}, "amcache runs anyway (tier 1)"),
-        ({"include": ["lnk"]}, "lnk runs anyway (tier 2)"),
-        ({"include": ["mft"], "full": True}, "mft runs anyway (with full)"),
-        ({"include": ["prefetch"]}, "prefetch runs anyway (by default)"),
+        ({"include": ["evtx"]}, "Evtx runs anyway (by default)"),
+        ({"include": ["amcache"]}, "Amcache runs anyway (tier 1)"),
+        ({"include": ["lnk"]}, "Lnk runs anyway (tier 2)"),
+        ({"include": ["mft"], "full": True}, "Mft runs anyway (with full)"),
+        ({"include": ["prefetch"]}, "Prefetch runs anyway (by default)"),
         (
             {"include": ["registry_user"], "exclude": ["registry"]},
-            "registry_user doesn't run: the exclude drops it",
+            "Registry_user doesn't run: the exclude drops it",
         ),
-        ({"exclude": ["mft"]}, "excluding mft changes nothing: it doesn't run without full"),
+        ({"exclude": ["mft"]}, "Excluding mft changes nothing: it doesn't run without full"),
         (
             {"include": ["amcache"], "exclude": ["lnk"]},
-            "excluding lnk changes nothing: the include leaves it out",
+            "Excluding lnk changes nothing: the include leaves it out",
         ),
         (
             {"exclude": ["registry", "registry_user"]},
-            "excluding registry_user changes nothing: excluding registry already drops it",
+            "Excluding registry_user changes nothing: excluding registry already drops it",
         ),
     ],
     ids=[
@@ -257,8 +262,8 @@ def test_red_an_include_name_that_adds_to_the_run_is_not_noted(logged):
     srv, evidence, _seen = logged
     got = _preview(srv, evidence, include=["amcache", "mft"])
     note = got.get("scope_note", "")
-    assert "error" not in got and "amcache runs anyway (tier 1)" in note, got
-    assert "mft runs anyway" not in note and "mft" not in _left_out(note), got
+    assert "error" not in got and "Amcache runs anyway (tier 1)" in note, got
+    assert "Mft runs anyway" not in note and "mft" not in _left_out(note), got
 
 
 @pytest.mark.parametrize("full", [False, True], ids=["default", "full"])
@@ -278,7 +283,7 @@ def test_red_every_route_gives_the_note_in_the_reply_and_the_entry(logged, monke
     srv, evidence, seen = logged
     got = _call(srv, evidence, path, monkeypatch, include=["amcache"], full=False)
     note = got.get("scope_note", "")
-    assert "amcache runs anyway (tier 1)" in note and LIMITS in note, got
+    assert "Amcache runs anyway (tier 1)" in note and LIMITS in note, got
     assert note in str(_entry(seen).get("result_summary", "")), _entry(seen)
 
 
@@ -303,7 +308,8 @@ def test_red_a_name_past_the_limit_is_cut_to_fit_not_dropped(logged, given):
     why = _preview(srv, evidence, include=given)["error"]
     listed = why.partition("include names ")[2].partition(", which")[0]
     first, _, more = listed.partition(", and ")
-    assert first.startswith("'aaaa") and first.endswith("...") and len(first) <= 120, why
+    assert first.startswith("'aaaa") and len(first) <= 120, why
+    assert first.endswith("...'"), f"cut inside its quotes, the closing quote kept: {why}"
     assert more == ("1 more" if len(given) > 1 else ""), why
 
 
@@ -312,11 +318,30 @@ def test_red_the_note_s_clauses_are_separated_by_full_stops(logged):
     srv, evidence, _seen = logged
     got = _preview(srv, evidence, include=["amcache"], exclude=["lnk"])
     left_out = sorted(_runs(None, {"lnk"}, False) - _runs({"amcache"}, {"lnk"}, False))
-    assert got.get("scope_note", "").split(". ") == [
-        "amcache runs anyway (tier 1)",
-        LIMITS + ", ".join(left_out),
-        "excluding lnk changes nothing: the include leaves it out",
-    ], got
+    assert got.get("scope_note", "") == (
+        "Amcache runs anyway (tier 1). "
+        + LIMITS
+        + ", ".join(left_out)
+        + ". Excluding lnk changes nothing: the include leaves it out."
+    ), got
+
+
+@pytest.mark.parametrize(
+    "given",
+    [
+        {"include": ["amcache"]},
+        {"exclude": ["mft"]},
+        {"include": ["registry_user"], "exclude": ["registry"]},
+        {"exclude": ["registry", "registry_user"]},
+        {"include": ["amcache", "prefetch"], "exclude": ["lnk", "mft"]},
+    ],
+    ids=["include", "exclude", "in-but-out", "registry-pair", "mixed"],
+)
+def test_red_each_clause_starts_with_a_capital_and_the_note_ends_with_a_full_stop(logged, given):
+    srv, evidence, _seen = logged
+    note = _preview(srv, evidence, **given).get("scope_note", "")
+    clauses = note.removesuffix(".").split(". ")
+    assert note.endswith(".") and all(c[:1].isupper() for c in clauses), note
 
 
 def _never_run() -> set:
@@ -352,12 +377,12 @@ def test_guard_each_name_is_refused_or_described_against_the_default(logged, arg
             ok = "error" in got
         elif arg == "include":
             left_out = default - _runs({n}, None, full)
-            ran_anyway = f"{n} runs anyway (" in note
+            ran_anyway = f"{_cap(n)} runs anyway (" in note
             ok = "error" not in got and ran_anyway == (n in default)
             ok = ok and _left_out(note) == left_out
         else:
             unchanged = _runs(None, {n}, full) == default
-            ok = "error" not in got and (f"excluding {n} changes nothing" in note) == unchanged
+            ok = "error" not in got and (f"Excluding {n} changes nothing" in note) == unchanged
         if not ok:
             wrong.append(n)
     assert not wrong, f"{arg} (full={full}): wrong answer for {wrong}"
