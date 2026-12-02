@@ -3323,6 +3323,7 @@ def idx_case_summary(case_id: str = "", include_fields: bool = False, offset: in
     key = "fields_per_type" if include_fields else "artifacts"
     part = fields_per_type if include_fields else artifacts
     types = sorted(part)[offset:]
+
     def no_hosts(r: dict) -> dict:  # r with every host list left out, and where they are
         r = {k: v for k, v in r.items() if k not in ("hosts", "host_names")}
         a = {t: {k: v for k, v in i.items() if k != "hosts"} for t, i in r["artifacts"].items()}
