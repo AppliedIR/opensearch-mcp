@@ -2984,10 +2984,13 @@ def _ingest_entry_params(args: dict, **extras) -> dict:
 
 
 def _listed(names, limit: int = 120) -> str:
-    """The names joined with ", "; past `limit` characters the rest are counted
-    ("and N more"), never cut without a word."""
+    """The names joined with ", ", the first always named (cut to `limit`
+    characters, ending "...", when it is longer); past `limit` the rest are
+    counted ("and N more"), never cut without a word."""
     names = list(names)
-    for i in range(len(names)):
+    if names and len(names[0]) > limit:
+        names[0] = names[0][: limit - 3] + "..."
+    for i in range(1, len(names)):
         if len(", ".join(names[: i + 1])) > limit:
             return ", ".join([*names[:i], f"and {len(names) - i} more"])
     return ", ".join(names)
@@ -3046,7 +3049,7 @@ def _scope_check(include, exclude, full: bool) -> tuple[str, str]:
             by = [m for m in sorted(exc - {n}) if n not in runs(inc, {m})]
             why = f"excluding {by[0]} already drops it" if by else "it doesn't run in this call"
         notes.append(f"excluding {n} changes nothing: {why}")
-    return "", "; ".join(notes)
+    return "", ". ".join(notes)  # the not-run clause holds a "; " of its own
 
 
 def _noted(summary: str, note: str) -> str:
