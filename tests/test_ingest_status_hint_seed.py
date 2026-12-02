@@ -25,6 +25,9 @@ ORDER = [
     (["amcache", "prefetch", "mft"], "prefetch"),
     (["amcache", "mft", "shimcache"], "amcache"),
     (["mft", "shimcache"], "event_logs_security"),
+    # pecmd counts as prefetch, and evtx still comes first
+    (["pecmd", "amcache"], "prefetch"),
+    (["evtx", "pecmd"], "event_logs_security"),
 ]
 HINT_START = "sift-mcp's suggest_tools lists the tools for "
 HINT_TAIL = "for deep analysis beyond OpenSearch queries."
