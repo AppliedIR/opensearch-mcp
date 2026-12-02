@@ -18,7 +18,7 @@ from opensearchpy.exceptions import (
     TransportError,
 )
 from opensearchpy.exceptions import ConnectionError as OSConnectionError
-from sift_common import close_tool_arguments
+from sift_common import close_tool_arguments, show_tool_replies, visible_surrogates
 from sift_common.audit import AuditWriter
 
 from opensearch_mcp.client import get_client
@@ -1598,7 +1598,8 @@ def _logged_query(resp: dict, queried: str = "", **entry) -> dict:
                 folder.mkdir(parents=True)
             else:
                 folder = mkdir_in_case(root, "extractions", aid)
-            data = json.dumps(out, ensure_ascii=False, default=str).encode("utf-8")
+            shown = visible_surrogates(out)  # as the reply shows it (\udcxx)
+            data = json.dumps(shown, ensure_ascii=False, default=str).encode("utf-8")
             (folder / "response.json").write_bytes(data)
             saved = {"path": str(folder / "response.json"),
                      "sha256": hashlib.sha256(data).hexdigest()}  # fmt: skip
@@ -5012,6 +5013,7 @@ def _case_host_fix_impl(raw: str, new_canonical: str) -> dict:
 # Last, after every tool registers: an argument a tool doesn't declare is
 # refused by name instead of silently dropped
 close_tool_arguments(server)
+show_tool_replies(server)  # a name holding a byte that isn't UTF-8 is shown
 
 
 def main():

@@ -9,6 +9,7 @@ from pathlib import Path
 
 from evtx import PyEvtxParser
 from opensearchpy import OpenSearch
+from sift_common import visible_surrogates as _visible_surrogates
 
 from opensearch_mcp import __version__
 from opensearch_mcp.bulk import flush_bulk
@@ -80,18 +81,6 @@ def _normalise_data(doc: dict) -> None:
     if isinstance(ed, dict) and "Data" in ed:
         data = ed["Data"] if isinstance(ed["Data"], dict) else ed.pop("Data")
         ed["Data_raw"] = _java_text(data)
-
-
-def _visible_surrogates(value):
-    """value with each lone surrogate written as visible text (\\ud800), which
-    UTF-8 can carry: a raw one stops the bulk write and every record after it."""
-    if isinstance(value, str):
-        return value.encode("utf-8", "backslashreplace").decode("utf-8")
-    if isinstance(value, dict):
-        return {_visible_surrogates(k): _visible_surrogates(v) for k, v in value.items()}
-    if isinstance(value, list):
-        return [_visible_surrogates(v) for v in value]
-    return value
 
 
 def parse_and_index(
