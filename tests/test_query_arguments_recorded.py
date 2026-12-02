@@ -129,8 +129,8 @@ def test_a_refused_call_has_one_entry_with_what_it_was_given(cases, monkeypatch,
     assert says in reply.get("error", ""), reply
     got = [e for c in ("alpha", "bravo") for e in entries(root / c) if e.get("tool") == tool]
     assert [(e["audit_id"], e.get("result_summary")) for e in got] == [
-        (reply.get("audit_id"), reply["error"])
-    ]
+        (reply.get("audit_id"), {"value": reply["error"]})
+    ]  # a str summary is stored as {"value": ...}
     want = {**want, "query": call["query"], "queried_case": "bravo"}
     assert _wrong(got[0]["params"], want) == {}
 
