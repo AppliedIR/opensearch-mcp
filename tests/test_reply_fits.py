@@ -821,7 +821,7 @@ def test_no_tool_has_an_output_schema_so_its_reply_is_sent_once():
     assert tools and [t.name for t in tools if t.outputSchema] == []
 
 
-# --- the manifest pins the sift-common with fit_reply (guard: v2 backlog) -------
+# --- the manifest requires the sift-common with fit_reply -------------------------
 
 
 def test_the_manifest_pins_a_sift_common_with_fit_reply():
