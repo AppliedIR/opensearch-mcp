@@ -3355,7 +3355,12 @@ def idx_case_summary(case_id: str = "", include_fields: bool = False, offset: in
         resp,
         res,
         tool="idx_case_summary",
-        params={"case_id": cid, **_ingest_params(ingested)},
+        params={
+            "case_id": cid,
+            "offset": offset,
+            "include_fields": include_fields,
+            **_ingest_params(ingested),
+        },
         result_summary=f"{len(hosts)} hosts, {len(artifacts)} artifact types, {total_docs} docs",
         offset=offset,
         pages=(types_page, len(types), how, bare),
