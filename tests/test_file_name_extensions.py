@@ -46,22 +46,28 @@ def _detector(tmp: Path, host: str, ext: str) -> set[str]:
 
 SOURCES = [_memory_image, _archive_member, _log_file, _folder_split, _detector]
 LOWER = {_folder_split, _detector}  # these read names lower-cased
-# A tool-host file name (EvtxECmd-<host>.csv) is split at its dash, so a host
-# with a dash isn't one of these sources' cases: the rows leave it out
+# A tool-host file name (EvtxECmd-<host>.csv) is split at its last dash, so
+# these sources give a host with a dash as the part after it, as they do today
 TOOL_HOST = {_log_file, _folder_split, _detector}
+SPLIT = {"wkstn05-memory": "memory"}
 CASES = [
     pytest.param(source, host, ext, id=f"{source.__name__.strip('_')}-{host}-{ext}")
     for source in SOURCES
     for host in HOSTS
     for ext in EXTS
-    if not (source in TOOL_HOST and "-" in host)
 ]
 
 
 @pytest.mark.parametrize("source, host, ext", CASES)
 def test_a_name_from_a_file_name_keeps_no_image_or_archive_extension(tmp_path, source, host, ext):
-    want = host.lower() if source in LOWER else host
+    named = SPLIT.get(host, host) if source in TOOL_HOST else host
+    want = named.lower() if source in LOWER else named
     assert source(tmp_path, host, ext) == {want}
+
+
+def test_every_dash_host_is_split():
+    """A host with a dash that SPLIT doesn't name would assert the whole host."""
+    assert {h for h in HOSTS if "-" in h} == set(SPLIT)
 
 
 @pytest.mark.parametrize(
