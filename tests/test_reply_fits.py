@@ -135,6 +135,23 @@ def _walk(call):
     return pages
 
 
+def test_a_walk_with_no_last_page_fails_naming_the_offset():
+    """A pager whose next_offset keeps rising and never ends fails the walk at
+    PAGES_MOST pages; it never hangs. The stub stops itself a little past that,
+    so a walk without the bound fails here on that stop instead."""
+    asked = []
+
+    def pager(at):
+        asked.append(at)
+        if len(asked) > PAGES_MOST + 5:
+            raise RuntimeError("the walk asked past PAGES_MOST pages")
+        return {"next_offset": at + 1}
+
+    with pytest.raises(AssertionError, match=f"no last page in {PAGES_MOST}: next_offset"):
+        _walk(pager)
+    assert len(asked) == PAGES_MOST
+
+
 @TEXTS
 @pytest.mark.parametrize("tool", sorted(LISTS))
 def test_a_list_over_the_limit_returns_the_whole_entries_that_fit(os_, tool, text):
