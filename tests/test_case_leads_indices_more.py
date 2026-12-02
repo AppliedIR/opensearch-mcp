@@ -45,7 +45,7 @@ class _Stub:
 
 class _SecondPassFails(_Stub):
     """The first pass answers with a count of its own (9); the second raises, or answers from
-    one shard of two with its own count (5)."""
+    one shard of two with its own count (5): the other unavailable, or failed in one index."""
 
     def __init__(self, how):
         super().__init__(5)
@@ -59,6 +59,9 @@ class _SecondPassFails(_Stub):
             return got
         if self.how == "raises":
             raise ConnectionTimeout("TIMEOUT", "Read timed out", None)
+        if self.how == "failed":
+            lost = [{"index": f"{PREFIX}a1-0", "reason": {"reason": "shard failure"}}]
+            return {**got, "_shards": {"total": 2, "successful": 1, "failed": 1, "failures": lost}}
         return {**got, "_shards": {"total": 2, "successful": 1, "failed": 0}}
 
 
@@ -79,15 +82,22 @@ def test_a_value_in_more_than_three_indices_counts_the_rest(leads, held, more):
     assert row == [VALUE, [f"a{i}" for i in range(min(held, 3))], held, "why", *more], row
 
 
-@pytest.mark.parametrize("how", ["raises", "partial"])
-def test_a_second_pass_that_fails_names_the_artifacts_and_writes_no_first_pass_count(leads, how):
+ALL = [f"a{i}" for i in range(5)]
+
+
+@pytest.mark.parametrize("how, named", [("raises", ALL), ("partial", ALL), ("failed", ["a1"])])
+def test_a_second_pass_that_fails_names_the_artifacts_and_writes_no_row(leads, how, named):
+    """A second pass from only some shards counts a lower bound (5 of the records here), not
+    the whole: no row is written, neither its count nor the first pass's (9)."""
     out = leads(_SecondPassFails(how))
     [note] = out.get("not_counted", [{}])
-    assert note.get("artifacts") == [f"a{i}" for i in range(5)], note  # the indices it read
-    rows = out.get("hosts", {}).get("H1", {}).get("suspicious", [])
-    assert all(row[2] != 9 for row in rows), rows  # never the first pass's count
-    whole = [VALUE, ["a0", "a1", "a2"], 5, "why", 2]  # what the second pass read
-    assert rows == ([] if how == "raises" else [whole]), rows
+    assert note.get("artifacts") == named, note  # the indices it read, else the one that failed
+    assert all("suspicious" not in h for h in out.get("hosts", {}).values()), out
+    # with no row above it, the note still reads right: missing, never "no suspicious leads"
+    text, start = note.get("advice", ""), "The leads in these artifacts' indices could not be "
+    assert text.startswith(start + "counted, so "), text
+    assert "not absent" in text and "hosts above" not in text, text
+    assert not SYNTAX.search(text), text
 
 
 def test_the_advice_says_up_to_three_indices_and_what_the_fifth_number_counts():
