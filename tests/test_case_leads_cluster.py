@@ -261,6 +261,22 @@ def test_each_lead_carries_the_reason_its_records_were_stamped_with(main):
     assert all(isinstance(r, str) and r for r in why.values()), why
 
 
+def test_a_value_in_five_indices_names_three_and_counts_the_other_two(rig):
+    client, new = rig
+    case = new("gfive")
+    keyword = {"type": "keyword"}
+    body = {"mappings": {"properties": {f: keyword for f in (
+        "host.id", "triage.verdict", "triage.value", "triage.reason")}}}  # fmt: skip
+    arts = [f"held{i}" for i in range(5)]
+    for a in arts:
+        client.indices.create(index=case.index(a), body=body)
+    stamp = {"triage.verdict": "SUSPICIOUS", "triage.value": PUB, "triage.reason": REASON}
+    put(client, case, [(a, "FIVE1", stamp) for a in arts])
+    [row] = srv.idx_case_summary(case_id=case.id)["leads"]["hosts"]["FIVE1"]["suspicious"]
+    assert len(row) == 5 and row[0] == PUB and row[2:] == [5, REASON, 2], row
+    assert len(row[1]) == 3 and set(row[1]) <= set(arts), row  # the other two are counted
+
+
 def test_each_host_leads_with_its_top_rules_high_and_above(main):
     client, case, _ = main
     hosts = srv.idx_case_summary(case_id=case.id)["leads"]["hosts"]
