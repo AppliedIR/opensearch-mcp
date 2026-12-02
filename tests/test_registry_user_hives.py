@@ -121,6 +121,13 @@ def test_a_system_hive_rows_id_is_unchanged(recmd, tmp_path):
     )
     (action,) = recmd
     assert "vhir.hive" not in action["_source"]
-    row = {k: v for k, v in action["_source"].items() if not k.startswith(("vhir.", "pipeline"))}
+    # the ECS copies are added after the id, like the vhir.* fields
+    copies = {field for field, _ in parse_csv._ECS["registry"].values()}
+    assert copies <= action["_source"].keys()
+    row = {
+        k: v
+        for k, v in action["_source"].items()
+        if not k.startswith(("vhir.", "pipeline")) and k not in copies
+    }
     row["vhir.table"] = action["_source"]["vhir.table"]
     assert action["_id"] == _doc_id(action["_index"], row, None, volatile_keys=_VOLATILE_KEYS)

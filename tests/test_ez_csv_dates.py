@@ -170,8 +170,8 @@ def test_a_scan_into_indices_made_before_0_6_5_says_so_once_per_index(ez_scan, s
     said = _said(ez_scan(mapping(), stored))
     assert len(said) == len(EXAMPLE)
     for artifact, example in EXAMPLE.items():
-        (line,) = [w for w in said if f"-{artifact}-0 was made" in w]
-        index = line.split(": ", 1)[1].split(" was made")[0]
+        (line,) = [w for w in said if f"-{artifact}-0 has an older" in w]
+        index = line.split(": ", 1)[1].split(" has an older")[0]
         assert line == note("dev01", index, example)
 
 
@@ -179,8 +179,8 @@ def test_a_scan_into_indices_without_ignore_malformed_says_their_records_are_rej
     said = _said(ez_scan(mapping(im=False), 10))
     assert len(said) == len(EXAMPLE)
     for artifact, example in EXAMPLE.items():
-        (line,) = [w for w in said if f"-{artifact}-0 was made" in w]
-        index = line.split(": ", 1)[1].split(" was made")[0]
+        (line,) = [w for w in said if f"-{artifact}-0 has an older" in w]
+        index = line.split(": ", 1)[1].split(" has an older")[0]
         assert line == rejected_note("dev01", index, example)
 
 
