@@ -182,7 +182,7 @@ LIMITS = "this include limits the other artifacts to those named; not run: "
 
 def _left_out(note: str) -> set:
     """The names the note says the include leaves out."""
-    listed = note.partition(LIMITS)[2].split("; ")[0]
+    listed = note.partition(LIMITS)[2].split(". ")[0]
     return set(filter(None, listed.split(", ")))
 
 
@@ -295,6 +295,28 @@ def test_red_a_long_list_ends_with_how_many_more(logged):
     shown, _, more = listed.rpartition(", and ")
     assert len(shown) <= 120 and more.endswith(" more"), why
     assert shown.count("'bogus") + int(more.split()[0]) == 40, why
+
+
+@pytest.mark.parametrize("given", [["a" * 130], ["a" * 130, "bbbbb"]], ids=["alone", "and-one"])
+def test_red_a_name_past_the_limit_is_cut_to_fit_not_dropped(logged, given):
+    srv, evidence, _seen = logged
+    why = _preview(srv, evidence, include=given)["error"]
+    listed = why.partition("include names ")[2].partition(", which")[0]
+    first, _, more = listed.partition(", and ")
+    assert first.startswith("'aaaa") and first.endswith("...") and len(first) <= 120, why
+    assert more == ("1 more" if len(given) > 1 else ""), why
+
+
+def test_red_the_note_s_clauses_are_separated_by_full_stops(logged):
+    """The not-run clause's own "; " can't be read as the end of the clause."""
+    srv, evidence, _seen = logged
+    got = _preview(srv, evidence, include=["amcache"], exclude=["lnk"])
+    left_out = sorted(_runs(None, {"lnk"}, False) - _runs({"amcache"}, {"lnk"}, False))
+    assert got.get("scope_note", "").split(". ") == [
+        "amcache runs anyway (tier 1)",
+        LIMITS + ", ".join(left_out),
+        "excluding lnk changes nothing: the include leaves it out",
+    ], got
 
 
 def _never_run() -> set:
