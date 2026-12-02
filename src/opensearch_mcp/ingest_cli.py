@@ -1883,9 +1883,9 @@ def cmd_scan(args: argparse.Namespace) -> None:
                 total_alerts = _sum_hayabusa_alerts(hb_results)
                 # Show the per-host failure count beside the indexed total,
                 # so a partial success doesn't read as a plain "N alerts".
-                # Hayabusa failure dicts are values shaped
-                # {"status": "failed", "error": "..."}: see failed() and the
-                # rules-not-found entry in _run_hayabusa_batch, ingest.py.
+                # A Hayabusa failure is the dict that failed() in ingest.py
+                # writes for its host, or the rules-not-found entry in
+                # _run_hayabusa_batch.
                 failed_by_host = _hayabusa_failed(hb_results)
                 failed_hosts = len(failed_by_host)
                 empty_notes = [
