@@ -1177,7 +1177,8 @@ def _over(os_, way):  # a reply over the limit, by each way to a too_large
         c.search.return_value = {"_shards": shards, "hits": {"total": {"value": 900},
                                  "hits": [_hit(i) for i in range(200)]}}  # fmt: skip
         return srv.idx_search(query="*", index=INDEX, limit=200)
-    return srv._logged_query({**pad, "results": docs}, tool="idx_search", items="results",
+    return srv._logged_query({**pad, "results": docs}, srv.audit.resolve(), tool="idx_search",
+                             items="results",
                              docs=("results",), offset=0, hits=hits if way == "hits" else None,
                              params={}, result_summary="x")  # fmt: skip
 
