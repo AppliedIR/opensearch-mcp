@@ -301,7 +301,7 @@ def _case_leads(client, cid: str, scope, names=(), beside=None) -> dict | None:
     top = {"query_string": {"query": _HAYABUSA_TOP_QUERY}}
     rules_ix = _hayabusa_index(case_id=cid, client=client)
     alerts: dict = {}  # each host's alerts high and above, more than its top 3 rules can hold
-    for host, n, rules in per_host(rules_ix, top, "RuleTitle", into=dark):
+    for host, n, rules in per_host(rules_ix, top, "RuleTitle", into=dark, wide=True):
         if rules:
             alerts[host] = n
             hosts.setdefault(host, {})["rules"] = [[b["key"], b["doc_count"]] for b in rules]
