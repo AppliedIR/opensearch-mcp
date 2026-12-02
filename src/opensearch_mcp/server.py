@@ -202,9 +202,8 @@ _LEADS_ADVICE = {
     ),
 }
 _UNREAD_ADVICE = (
-    "The leads in these artifacts' indices could not be counted, so they are missing from the "
-    "hosts above, not absent: look in each with idx_search for the records triage judged "
-    "SUSPICIOUS."
+    "The leads in these artifacts' indices could not be counted, so they are missing from these "
+    "leads, not absent: look in each with idx_search for the records triage judged SUSPICIOUS."
 )
 _UNVALUED_ADVICE = (  # 8,191: triage.value's ignore_above (triage_remote and the templates)
     "Values triage judged SUSPICIOUS in these artifacts are missing from the hosts above, not "
@@ -287,7 +286,10 @@ def _case_leads(client, cid: str, scope, names=(), beside=None) -> dict | None:
             for h, vs in chosen.items()}  # fmt: skip
     exact = {"p": {"filters": {"filters": each}, "aggs": {"v": {"terms": {
         "field": "triage.value", "size": 3}, "aggs": why}}}}  # fmt: skip
-    counted = ask(_index(cid), judged, exact).get("p", {}).get("buckets", {}) if each else {}
+    gap: set = set()  # pass 2 from only some shards: a lower bound, so no row
+    counted = ask(_index(cid), judged, exact, gap).get("p", {}).get("buckets", {}) if each else {}
+    unread |= gap
+    counted = {} if gap else counted
     for host in chosen:
         found = counted.get(host, {}) if isinstance(counted, dict) else {}
         values = found.get("v", {}).get("buckets", [])
