@@ -1050,6 +1050,28 @@ def test_a_cut_case_summary_records_how_many_artifact_types_it_returned(run, mon
     assert logged[-1]["result_summary"].endswith(f"12 docs; {n} returned to fit")
 
 
+@pytest.mark.parametrize("include_fields", [False, True])
+def test_two_case_summary_pages_record_the_offset_and_fields_each_was_asked_for(
+    run,  # noqa: F811
+    monkeypatch,
+    include_fields,
+):
+    from opensearch_mcp import case_scope
+
+    monkeypatch.setattr(case_scope, "case_read_scope", lambda *a, **k: "case-acac00000001-*")
+    logged = []
+    monkeypatch.setattr(
+        srv.audit, "record", lambda **kw: logged.append(kw) or AuditOutcome(audit_id="aid-9")
+    )
+    hosts = [f"{i:04d}-{'h' * 28}" for i in range(2)]
+    for at in (0, 1):
+        run(_HostsCluster(hosts, TYPES), "idx_case_summary", case="acme", offset=at,
+            include_fields=include_fields)  # fmt: skip
+    first, second = (e["params"] for e in logged if e.get("tool") == "idx_case_summary")
+    assert first != second and (first["offset"], second["offset"]) == (0, 1)
+    assert first["include_fields"] is second["include_fields"] is include_fields
+
+
 def test_the_no_field_error_for_a_40000_character_name_fits(os_):
     c, _ = os_
     c.get.return_value = {"_id": "d1", "_index": INDEX, "_source": {"event.code": "1"}}
