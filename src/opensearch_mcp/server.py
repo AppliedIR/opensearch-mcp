@@ -238,7 +238,8 @@ def _case_leads(client, cid: str, scope, names=()) -> dict:
             info = getattr(e, "info", None)
             info = info.get("error", {}) if isinstance(info, dict) else {}
             failed = info.get("failed_shards", []) if isinstance(info, dict) else []
-            into.update({f.get("index") for f in failed if isinstance(f, dict)} or covered(index))
+            named = {f.get("index") for f in failed if isinstance(f, dict)}
+            into.update(covered(index) if not named or None in named else named)  # as "?" below
             return {}
         parts, gap = _gap_parts(got)  # the indices it names, else all it read
         named = set(gap["failed_indices"])  # (a timeout, a red index, a failure with no index)
