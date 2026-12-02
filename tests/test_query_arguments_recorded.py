@@ -116,6 +116,22 @@ def test_the_value_used_is_recorded(cases, monkeypatch, name, path):
 
 
 @pytest.mark.parametrize("path", ["result", "noindex"])
+@pytest.mark.parametrize("offset", [10000, 12000])
+def test_an_offset_past_the_first_10000_hits_is_refused_unsearched(
+    cases, monkeypatch, offset, path
+):
+    """OpenSearch refuses a search that reaches past its max_result_window: an offset
+    there is refused before any search, on both paths."""
+    _, activate = cases
+    activate("alpha")
+    cluster, extra = _clusters(path, Bodies)
+    reply = ask(monkeypatch, "idx_search", cluster=cluster, case_id="bravo", **extra,
+                query="event.code:4624", offset=offset, **WIN)  # fmt: skip
+    assert reply["error"].startswith(f"offset {offset} is past the first 10,000 hits"), reply
+    assert [b for b in cluster.bodies if "query" in b] == []
+
+
+@pytest.mark.parametrize("path", ["result", "noindex"])
 @pytest.mark.parametrize("name", list(REFUSED))
 def test_a_refused_call_has_one_entry_with_what_it_was_given(cases, monkeypatch, name, path):
     """Refused before any search, the call still has one entry, in the case it began
