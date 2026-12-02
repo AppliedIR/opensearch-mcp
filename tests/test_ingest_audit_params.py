@@ -515,3 +515,36 @@ def test_red_the_written_entry_holds_the_params_and_the_whole_text(logged, monke
     assert written["params"] == json.loads(json.dumps(_entry(seen)["params"], default=str))
     assert SECRET["password"] not in json.dumps(written)
     assert text in _text(written["result_summary"]), written["result_summary"]
+
+
+# The longest note, measured by the row below: the audit's bound
+NOTE_BOUND = 1385
+# Included and excluded: each "doesn't run" (the tier-1 tools and evtx)
+BOTH = "amcache evtx registry registry_user shellbags shimcache".split()
+# Excluded only: each "changes nothing", for the longest reason it can have
+LEAVES = (
+    "defender firewall httperr iis jumplists lnk plaso prefetch recyclebin srum ssh tasks "
+    "transcripts wer"
+).split()
+WHY = {
+    **dict.fromkeys(LEAVES, "the include leaves it out"),
+    **dict.fromkeys(["mft", "timeline", "usn"], "it doesn't run without full"),
+    "registry_user": "excluding registry already drops it",
+}
+
+
+def test_guard_the_longest_note_is_within_the_bound(logged):
+    """GUARD, measured: the call that gives every accepted name its longest clause
+    (full off; under full the EZ names' clauses are shorter), its note written out
+    by construction. Fails the day a clause grows or a name is added unbounded.
+    The leg prints the length (-rP)."""
+    srv, evidence, _seen = logged
+    assert set(BOTH) | set(WHY) == ingest.ARTIFACT_NAMES - _never_run()
+    clauses = [f"{n} doesn't run: the exclude drops it" for n in BOTH]
+    clauses += [f"excluding {n} changes nothing: {WHY[n]}" for n in sorted(WHY)]
+    want = ". ".join(_cap(c) for c in clauses) + "."
+    got = _preview(srv, evidence, include=BOTH, exclude=sorted({*BOTH, *WHY}), full=False)
+    note = got.get("scope_note", "")
+    print(f"longest scope note: {len(note)} characters ({len(want)} by construction)")
+    assert note == want, got
+    assert len(note) <= NOTE_BOUND, len(note)
