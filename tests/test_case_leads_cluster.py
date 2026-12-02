@@ -275,7 +275,8 @@ def test_each_kind_of_lead_gets_one_line_of_advice_naming_where_to_go(main):
     assert set(advice) == {"suspicious", "rules"}
     assert "not that it is malicious" in advice["suspicious"]
     assert "list_playbooks on forensic-mcp" in advice["suspicious"]
-    assert "not a finding" in advice["rules"] and "idx_list_detections" in advice["rules"]
+    route = "idx_search over the case's Hayabusa index finds the alerts of level high and above"
+    assert "not a finding" in advice["rules"] and route in advice["rules"], advice["rules"]
     for line in advice.values():
         assert not SYNTAX.search(line), line
 

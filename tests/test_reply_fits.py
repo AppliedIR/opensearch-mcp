@@ -642,6 +642,33 @@ def test_a_first_type_with_no_room_for_even_the_shortest_leads_says_they_are_lef
     assert "left out" in note and "include_fields false" in note, sorted(first)
 
 
+@pytest.mark.parametrize("fields", [True, False], ids=["fields", "types"])
+@pytest.mark.parametrize("leads", ["fit", "none"])
+def test_no_leads_note_when_the_leads_fit_or_there_are_none(run, monkeypatch, leads, fields):  # noqa: F811
+    cluster, _ = _leads_case(run, monkeypatch)
+    if leads == "none":
+        monkeypatch.setattr(srv, "_case_leads", lambda *a, **k: {})
+    first = run(cluster(20), "idx_case_summary", case="acme", include_fields=fields)
+    assert ("leads" in first) == (leads == "fit") and "leads_note" not in first, sorted(first)
+
+
+def test_leads_fit_beside_a_first_type_that_fits_only_with_the_host_lists_left_out(
+    run,  # noqa: F811
+    monkeypatch,
+):
+    from opensearch_mcp import triage_remote
+
+    monkeypatch.setattr(srv, "_hayabusa_index", lambda case_id="", client=None: "c-hayabusa")
+    monkeypatch.setattr(triage_remote, "_index", lambda *a, **k: "c-*")
+    hosts = _many_hosts(monkeypatch, 1000)  # no type fits with its host lists
+    c = _with_rules(_HostsCluster(hosts, TYPES), [f"H{h:03d}" for h in range(20)])
+    pages = _walk(lambda at: run(c, "idx_case_summary", case="acme", offset=at))
+    first = pages[0]
+    assert "hosts" not in first and first["hosts_note"].startswith("1000 hosts, left out")
+    assert first["leads"]["hosts"] and "leads_note" not in first, sorted(first)
+    assert [t for p in pages for t in p["artifacts"]] == TYPES
+
+
 @TEXTS
 def test_idx_status_pages_its_indices(os_, text):
     c, _ = os_

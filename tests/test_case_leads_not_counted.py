@@ -170,8 +170,9 @@ def test_an_unread_hayabusa_index_is_named_with_the_detections_advice_not_the_tr
     assert len(rules) == 1, got
     [advice] = rules
     assert got[advice] == (["hayabusa"], 0), got  # never beside the triage-stamped ones
-    assert "idx_list_detections" in advice and "not absent" in advice, advice
-    assert not any(w in advice for w in ("idx_search", "SUSPICIOUS", "triage")), advice
+    route = "idx_search over the case's Hayabusa index finds the alerts of level high and above"
+    assert route in advice and "not absent" in advice, advice
+    assert not any(w in advice for w in ("SUSPICIOUS", "triage")), advice  # not the unread note
     assert not SYNTAX.search(advice), advice
     [triage] = [a for a, (arts, _) in got.items() if arts == ["registry"]]
     assert "idx_search" in triage and "SUSPICIOUS" in triage, got  # the others keep theirs
