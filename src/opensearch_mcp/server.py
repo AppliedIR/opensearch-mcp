@@ -184,6 +184,10 @@ def _add_investigation_hints(resp: dict, artifacts: dict, case: str) -> None:
     _hints_delivered.update((case, h) for h in kept)
 
 
+# Where the rules' alerts are, in words (the leads count them at _HAYABUSA_TOP_QUERY's levels)
+_HAYABUSA_ROUTE = (
+    "idx_search over the case's Hayabusa index finds the alerts of level high and above"
+)
 _LEADS_ADVICE = {
     "suspicious": (
         "Values triage judged SUSPICIOUS on this host: the artifacts holding each, its records "
@@ -193,7 +197,7 @@ _LEADS_ADVICE = {
     ),
     "rules": (
         "The Hayabusa rules high and above that fired most on this host, by count. A rule match "
-        "is a lead to check, not a finding: idx_list_detections lists the alerts by severity."
+        f"is a lead to check, not a finding: {_HAYABUSA_ROUTE}."
     ),
 }
 _UNREAD_ADVICE = (
@@ -208,7 +212,7 @@ _UNVALUED_ADVICE = (
 )
 _DETECTIONS_ADVICE = (
     "The Hayabusa alerts in these indices could not be counted, so their rules are missing from "
-    "the hosts above, not absent: idx_list_detections lists the alerts by severity."
+    f"the hosts above, not absent: {_HAYABUSA_ROUTE}."
 )
 _LEADS_LEFT_OUT = (
     "The leads (each host's suspicious values and top rules) are left out to fit beside the "
@@ -216,10 +220,7 @@ _LEADS_LEFT_OUT = (
 )
 _LEADS_ELSEWHERE = {  # by include_fields: where the AI finds them then
     True: "this tool returns them with include_fields false",
-    False: (
-        "idx_list_detections lists the alerts by severity, and idx_search finds the records "
-        "triage judged SUSPICIOUS"
-    ),
+    False: f"{_HAYABUSA_ROUTE}, and idx_search finds the records triage judged SUSPICIOUS",
 }
 
 
