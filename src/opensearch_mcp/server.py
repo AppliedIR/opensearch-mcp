@@ -2983,6 +2983,26 @@ def _ingest_entry_params(args: dict, **extras) -> dict:
     return {**{k: v for k, v in args.items() if k not in _INGEST_UNRECORDED}, **extras}
 
 
+def _unknown_artifact_refusal(include, exclude) -> dict | None:
+    """A refusal when include or exclude names an artifact the run doesn't know
+    (the run would ignore it): the argument, its unknown names and the accepted
+    ones. Names are read as the ingest CLI reads them: split on commas, stripped,
+    lowercased."""
+    from opensearch_mcp.ingest import ARTIFACT_NAMES
+
+    for arg, given in (("include", include), ("exclude", exclude)):
+        if not given:  # the run passes no --include/--exclude for it
+            continue
+        names = {n.strip().lower() for n in ",".join(given).split(",")}
+        if unknown := sorted(names - ARTIFACT_NAMES):
+            accepted = ", ".join(sorted(ARTIFACT_NAMES))
+            return {
+                "error": f"{arg} names {unknown}, which the ingest doesn't know. "
+                f"Accepted names: {accepted}."
+            }
+    return None
+
+
 @server.tool()
 def idx_ingest(
     path: str,
@@ -3017,7 +3037,8 @@ def idx_ingest(
             if multi-host triage package. Required for flat directories.
         include: These artifact types (e.g., ["mft", "usn"]), plus the tier-1
             defaults and any event logs found.
-        exclude: Skip these artifact types (e.g., ["jumplists"]).
+        exclude: Skip these artifact types (e.g., ["jumplists"]). A name in include or
+            exclude that the ingest doesn't know is refused, with the accepted names.
         source_timezone: Evidence system's local timezone (e.g., "Eastern Standard Time").
         all_logs: Parse all evtx files (default: forensic logs only).
         reduced_ids: Filter to ~78 high-value Event IDs.
@@ -3036,6 +3057,8 @@ def idx_ingest(
     from opensearch_mcp.containers import SUDO_REMEDY, detect_container
     from opensearch_mcp.ingest import discover
 
+    if refused := _unknown_artifact_refusal(include, exclude):
+        return refused
     active = _active_case()  # one read: the input's folder and the run's case
     path, path_err = _case_path(path, active)
     args["path"] = path  # as the call uses it: the path read, not the one given

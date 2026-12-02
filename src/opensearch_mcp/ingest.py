@@ -111,6 +111,10 @@ _CUSTOM_ARTIFACTS = {
     "ssh",
 }
 
+# Every name include and exclude can select: what get_active_tools, the two sets
+# above and the CLI's evtx switch test them against
+ARTIFACT_NAMES = frozenset(TOOLS) | _PLASO_ARTIFACTS | _CUSTOM_ARTIFACTS | {"evtx"}
+
 
 def _artifact_to_tool(artifact_name: str) -> str | None:
     """Map discovery artifact name to tool name."""
