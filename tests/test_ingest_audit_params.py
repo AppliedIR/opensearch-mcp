@@ -55,7 +55,9 @@ def _call(srv, evidence, path, monkeypatch):
         monkeypatch.setattr(srv, "_container_scan", lambda *a, **k: {})
         srv.idx_ingest(path=str(evidence / "mac.dmg"), dry_run=True, **GIVEN, **SECRET)
     elif path == "refusal":
-        monkeypatch.setattr(shard_capacity, "check_shard_headroom", lambda *a, **k: (False, "full"))
+        monkeypatch.setattr(
+            shard_capacity, "check_shard_headroom", lambda *a, **k: (False, "full")
+        )
         srv.idx_ingest(path=str(evidence / "host-a"), dry_run=False, **GIVEN, **SECRET)
     else:
         srv.idx_ingest(path=str(evidence / "host-a"), dry_run=False, **GIVEN, **SECRET)
