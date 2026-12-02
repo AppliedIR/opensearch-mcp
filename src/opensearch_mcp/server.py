@@ -190,10 +190,11 @@ _HAYABUSA_ROUTE = (
 )
 _LEADS_ADVICE = {
     "suspicious": (
-        "Values triage judged SUSPICIOUS on this host: the artifacts holding each, its records "
-        "and why. SUSPICIOUS says a value is not the Windows default at that place, not that it "
-        "is malicious: check each one before it becomes a finding. list_playbooks on "
-        "forensic-mcp names the playbook that fits it."
+        "Values triage judged SUSPICIOUS on this host: the artifacts of up to three of the "
+        "indices holding each, its records and why; a fifth number counts the other indices "
+        "holding it, when there are any. SUSPICIOUS says a value is not the Windows default at "
+        "that place, not that it is malicious: check each one before it becomes a finding. "
+        "list_playbooks on forensic-mcp names the playbook that fits it."
     ),
     "rules": (
         "The Hayabusa rules high and above that fired most on this host, by count. A rule match "
@@ -205,10 +206,11 @@ _UNREAD_ADVICE = (
     "hosts above, not absent: look in each with idx_search for the records triage judged "
     "SUSPICIOUS."
 )
-_UNVALUED_ADVICE = (
-    "Triage judged values SUSPICIOUS in these artifacts before it recorded which value it judged, "
-    "so those values are missing from the hosts above, not absent: running idx_enrich_triage "
-    "again records them."
+_UNVALUED_ADVICE = (  # 8,191: triage.value's ignore_above (triage_remote and the templates)
+    "Values triage judged SUSPICIOUS in these artifacts are missing from the hosts above, not "
+    "absent, for one of two causes. Triage judged them before it recorded which value it judged: "
+    "running idx_enrich_triage again records them. Or a value is longer than 8,191 characters, "
+    "so it is kept in its record but can't be searched: idx_get_event reads it there."
 )
 _DETECTIONS_ADVICE = (
     "The Hayabusa alerts in these indices could not be counted, so their rules are missing from "
@@ -268,14 +270,18 @@ def _case_leads(client, cid: str, scope, names=(), beside=None) -> dict | None:
         ]
 
     hosts: dict = {}
+    # a: up to three of the indices holding a value; m: how many hold it (exact below 3000)
     why = {"r": {"top_hits": {"size": 1, "_source": ["triage.reason"]}},
-           "a": {"terms": {"field": "_index", "size": 3}}}  # fmt: skip
+           "a": {"terms": {"field": "_index", "size": 3}},
+           "m": {"cardinality": {"field": "_index"}}}  # fmt: skip
     judged = {"term": {"triage.verdict": "SUSPICIOUS"}}
     for host, _, values in per_host(_index(cid), judged, "triage.value", why):
         for v in values:
             hit = (v["r"]["hits"]["hits"] or [{}])[0].get("_source", {})
             where = sorted({artifact_type(a["key"], scope) for a in v["a"]["buckets"]})
             row = [v["key"], where, v["doc_count"], hit.get("triage.reason", "")]
+            more = v.get("m", {}).get("value", 0) - len(v["a"]["buckets"])
+            row += [more] if more > 0 else []  # the other indices holding it
             hosts.setdefault(host, {}).setdefault("suspicious", []).append(row)
     top = {"query_string": {"query": _HAYABUSA_TOP_QUERY}}
     rules_ix = _hayabusa_index(case_id=cid, client=client)
