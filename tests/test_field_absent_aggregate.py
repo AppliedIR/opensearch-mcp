@@ -74,7 +74,7 @@ class Cluster:
 
 @pytest.fixture
 def run(monkeypatch):
-    monkeypatch.setattr(srv.audit, "log", lambda **kw: "aid-1")
+    monkeypatch.setattr(srv.audit, "log", lambda tool, params, result_summary, **kw: "aid-1")
     monkeypatch.setattr(srv, "_get_active_case", lambda: None)
     logged: list[dict] = []  # what each answer is audited as
 
