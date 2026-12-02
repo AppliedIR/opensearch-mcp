@@ -168,7 +168,9 @@ def test_beside_an_audit_folder_with_no_parent_the_response_is_saved(
     assert json.loads(saved.read_text())["audit_id"] == reply["audit_id"]
     (entry,) = [json.loads(x) for x in (folder / "opensearch-mcp.jsonl").read_text()
                 .splitlines()]  # fmt: skip
-    assert entry["response"]["path"] == str(saved) and entry["case_id"] == "yet"
+    assert entry["response"]["path"] == str(saved)
+    # "yet" holds no CASE.yaml: its name is no case's id, and no case was asked for
+    assert entry.get("case_id") != "yet" and "caller_case_id" not in entry, entry
 
 
 def test_beside_an_unwritable_audit_folder_the_query_says_so(pointer, tmp_path, monkeypatch):

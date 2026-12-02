@@ -202,7 +202,16 @@ def _where(root, reply):
             if e.get("audit_id") == reply.get("audit_id")]  # fmt: skip
 
 
-def _matched_and_not(root, activate, monkeypatch, tool, named, switch=""):
+def _copies(root, reply):
+    """Each copy of the reply's entry: (folder it is in, its queried_case, whether its
+    case_id is the name "run", whether it carries a caller_case_id)."""
+    return [(c, e["params"].get("queried_case", ""), e.get("case_id") == "run",
+             "caller_case_id" in e)
+            for c in ("alpha", "bravo", "run") for e in entries(root / c)
+            if e.get("audit_id") == reply.get("audit_id")]  # fmt: skip
+
+
+def _matched_and_not(root, activate, monkeypatch, tool, named, switch="", where=_where):
     """Where the entry of a query of case `named` goes when an index matches and
     when none does, alpha active as each call starts (and `switch` once it has
     taken its case)."""
@@ -221,7 +230,7 @@ def _matched_and_not(root, activate, monkeypatch, tool, named, switch=""):
         activate("alpha")
         reply = ask(monkeypatch, tool, cluster=cluster, case_id=named, **extra)
         assert ("nothing was searched" in reply.get("error", "")) == bool(extra), reply
-        got.append(_where(root, reply))
+        got.append(where(root, reply))
     return got
 
 
@@ -246,8 +255,11 @@ def test_a_query_matching_no_index_records_its_case_as_a_matched_one(
 def test_with_an_audit_dir_set_both_answers_record_the_same(cases, monkeypatch, tool):
     root, activate = cases
     monkeypatch.setenv("VHIR_AUDIT_DIR", str(root / "run" / "audit"))
-    matched, unmatched = _matched_and_not(root, activate, monkeypatch, tool, "bravo")
-    assert matched == [("run", "run", "bravo")]
+    matched, unmatched = _matched_and_not(
+        root, activate, monkeypatch, tool, "bravo", where=_copies
+    )
+    # "run" holds no CASE.yaml: its name is no case's id, and no case was asked for
+    assert matched == [("run", "bravo", False, False)]
     assert unmatched == matched
 
 
