@@ -114,6 +114,11 @@ _KSTAT = "winlog.event_data.StatusDescription"
 # the SACL Microsoft's 4907 page shows as an example NewSd
 _SACL = "S:ARAI(AU;CISA;KA;;;S-1-5-21-3457937927-2839227994-823803824-1104)"
 
+_GROUP_SID = "S-1-5-21-1004336348-1177238915-682003330-1105"
+_GROUP = {"TargetUserName": "Sales", "TargetDomainName": "EXAMPLE", "TargetSid": _GROUP_SID}
+_MEMBER = {"MemberName": "CN=bob,CN=Users,DC=example,DC=test",
+           "MemberSid": "S-1-5-21-1004336348-1177238915-682003330-1106"}  # fmt: skip
+
 # (id, record, field, value)
 ROWS = [
     ("module-security", _sec(4624, {}), "event.module", "security"),
@@ -267,6 +272,25 @@ ROWS = [
      "STATUS_NO_SECRETS"),
     # holds on the code before this change: a code 4776's page doesn't list gives no text
     ("ntlm-status-unlisted", _sec(4776, {"Status": "0xC0000073"}), _KSTAT, None),
+    # a distribution group's events name the group in Target*, as the security ones do
+    ("group-distribution-created", _sec(4749, _GROUP), "group.name", "Sales"),
+    ("group-distribution-changed", _sec(4750, _GROUP), "group.domain", "EXAMPLE"),
+    ("group-distribution-deleted", _sec(4753, _GROUP), "group.id", _GROUP_SID),
+    ("group-distribution-member", _sec(4751, {**_GROUP, **_MEMBER}), "group.name", "Sales"),
+    ("member-distribution-added", _sec(4751, {**_GROUP, **_MEMBER}), "user.target.id",
+     _MEMBER["MemberSid"]),
+    ("member-distribution-removed", _sec(4752, {**_GROUP, **_MEMBER}), "user.target.id",
+     _MEMBER["MemberSid"]),
+    # a member added or removed is the account acted on, and the group its group
+    ("target-group-added", _sec(4732, {**_GROUP, **_MEMBER}), "user.target.group.name", "Sales"),
+    ("target-group-removed", _sec(4733, {**_GROUP, **_MEMBER}), "user.target.group.domain",
+     "EXAMPLE"),
+    ("target-group-distribution-added", _sec(4751, {**_GROUP, **_MEMBER}),
+     "user.target.group.id", _GROUP_SID),
+    ("target-group-distribution-removed", _sec(4752, {**_GROUP, **_MEMBER}),
+     "user.target.group.name", "Sales"),
+    # holds on the code before this change: a group change names no member
+    ("target-group-no-member", _sec(4735, _GROUP), "user.target.group.name", None),
     # a command line gives its arguments, split as Windows splits them, and their count:
     # one backslash before a quote is a literal quote, and the quoted part stays open
     ("args-4688", _sec(4688, {"CommandLine": "cmd.exe /c \"dir C:\\\""}), "process.args",
