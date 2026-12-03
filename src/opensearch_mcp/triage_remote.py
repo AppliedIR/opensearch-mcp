@@ -146,7 +146,7 @@ def _loop_result(
     """Not 'complete' when a gateway loop stopped on consecutive call failures,
     when every call it made failed, or when verdict writes failed.
     unwritten: the failed writes by verdict; cut: those the time limit stopped, named;
-    answered: the 5xx statuses OpenSearch answered failed writes with."""
+    answered: what OpenSearch answered failed writes with (_answered)."""
     reasons = []
     if consecutive_failures >= _MAX_CONSECUTIVE_FAILURES or (
         consecutive_failures and not succeeded
@@ -809,7 +809,7 @@ def _batch_stamp_verdicts(
     the call waits on, so one that outlasts the client's read timeout is
     still counted as written. unwritten gets the paths not written, by verdict.
     by (a time.monotonic() value): each write starts and ends before it; cut
-    gets each chunk it stops, named; answered, each 5xx status a write failed with.
+    gets each chunk it stops, named; answered, what a failed write was answered with.
     """
     from collections import defaultdict
 
@@ -1647,7 +1647,7 @@ def _enrich_registry_persistence(client, case_ix, on_progress=None, deadline=Non
     no_data: list[str] = []
 
     not_run = 0
-    answered: list = []  # the 5xx statuses rules failed with
+    answered: list = []  # what OpenSearch answered failed rules with (_answered)
 
     def by_query(**kw):  # inside the tool call's time limit, when it has one
         nonlocal not_run
