@@ -412,10 +412,21 @@ METADATA = {
 }
 
 
+def _params(monkeypatch) -> list:
+    """The params of each request the client hands the base transport, which sends none."""
+    sent: list = []
+
+    def keep(self, method, url, **kw):
+        sent.append(kw["params"])
+        return {}
+
+    monkeypatch.setattr(Transport, "perform_request", keep)
+    return sent
+
+
 @pytest.mark.parametrize("call", {**WORK, **METADATA})
 def test_only_the_requests_that_do_the_work_take_the_long_limit(tmp_path, monkeypatch, call):
-    sent = []
-    monkeypatch.setattr(Transport, "perform_request", lambda *a, **kw: sent.append(a[3]) or {})
+    sent = _params(monkeypatch)
     cfg = tmp_path / "opensearch.yaml"
     cfg.write_text("host: https://127.0.0.1:1\nuser: u\npassword: p\n")
     {**WORK, **METADATA}[call](client_mod.get_client(cfg))
@@ -424,14 +435,65 @@ def test_only_the_requests_that_do_the_work_take_the_long_limit(tmp_path, monkey
 
 
 def test_a_call_naming_its_own_limit_keeps_it(tmp_path, monkeypatch):
-    sent = []
-    monkeypatch.setattr(Transport, "perform_request", lambda *a, **kw: sent.append(a[3]) or {})
+    sent = _params(monkeypatch)
     cfg = tmp_path / "opensearch.yaml"
     cfg.write_text("host: https://127.0.0.1:1\nuser: u\npassword: p\n")
     os_client = client_mod.get_client(cfg)
     os_client.search(index="i", body={}, request_timeout=7)
     os_client.cluster.health(request_timeout=60)
     assert [p["request_timeout"] for p in sent] == [7, 60]
+
+
+@pytest.fixture
+def wire(tmp_path, monkeypatch):
+    """A client whose connection answers every request "{}" at once, keeping the timeout
+    each was given (`timeouts`, by path), and what the base transport was handed besides
+    the method and path, positionally (`extra`): the limit goes in as the client's public
+    request_timeout parameter, never as a positional transport argument."""
+    cfg = tmp_path / "opensearch.yaml"
+    cfg.write_text("host: https://127.0.0.1:1\nuser: u\npassword: p\n")
+    os_client = client_mod.get_client(cfg)
+    timeouts, extra, base = [], [], Transport.perform_request
+
+    def answer(self, method, url, params=None, body=None, timeout=None, **kw):
+        timeouts.append((url, timeout))
+        return 200, {}, "{}"
+
+    def handed(self, method, url, *a, **kw):
+        extra.append(a)
+        return base(self, method, url, *a, **kw)
+
+    monkeypatch.setattr(os_client.transport.connection_class, "perform_request", answer)
+    monkeypatch.setattr(Transport, "perform_request", handed)
+    return os_client, timeouts, extra
+
+
+TIME_LEFT = {  # each kind of request a TimeLeft limit is given to
+    "search": lambda c, t: c.search(index="i", body={}, request_timeout=t),
+    "update_by_query": lambda c, t: c.update_by_query(index="i", body={}, request_timeout=t),
+    "task poll": lambda c, t: c.tasks.get(task_id="n:1", request_timeout=t),
+    "listing": lambda c, t: c.cat.indices(index="i", format="json", request_timeout=t),
+    "put_mapping": lambda c, t: c.indices.put_mapping(index="i", body={}, request_timeout=t),
+}
+
+
+@pytest.mark.parametrize("call", TIME_LEFT)
+def test_a_time_left_limit_reaches_the_connection_clipped(wire, call):
+    os_client, timeouts, extra = wire
+    TIME_LEFT[call](os_client, client_mod.TimeLeft(5, time.monotonic() + 5))
+    assert len(timeouts) == 1 and 4 <= timeouts[0][1] <= 5, timeouts
+    assert extra == [()], extra  # nothing positional past the method and the path
+
+
+def test_the_persistence_probe_and_rules_reach_the_connection_within_the_deadline(
+    wire, monkeypatch
+):
+    os_client, timeouts, extra = wire
+    monkeypatch.setattr(triage_remote, "_index", lambda ix, at="": f"case-c1-{at}*")
+    triage_remote._enrich_registry_persistence(os_client, "c1", deadline=time.monotonic() + 5)
+    assert "/_search" in timeouts[0][0] and timeouts[0][1] <= 5, timeouts  # the probe, not 10
+    assert len(timeouts) > 1 and all(t is not None and t <= 5 for _, t in timeouts), timeouts
+    assert all(a == () for a in extra), extra
 
 
 @pytest.mark.timeout(DEFAULT_LIMIT + STEP + 10)

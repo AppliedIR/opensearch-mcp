@@ -348,6 +348,128 @@ def test_a_task_that_fails_names_what_opensearch_answered(end, said):
     assert f"(SUSPICIOUS 500; OpenSearch answered {said})" in res["reason"], res
 
 
+def _not_a_rule(body):
+    """A verdict write or the clear of retired stamps, not a persistence rule's write."""
+    params = body["script"].get("params", {})
+    return "params" in body["script"] and "prefix" not in params and "known" not in params
+
+
+def _left_unwritten(n, what="verdicts were written"):
+    return (
+        f"{n} documents changed while {what} (version conflicts) and were left unwritten; "
+        "re-run idx_enrich_triage to write them"
+    )
+
+
+class Conflicted(StubOS):
+    """Every verdict write and clear writes `updated` documents and leaves `conflicts` on
+    a version conflict (they changed while it ran); `left` totals those."""
+
+    def __init__(self, updated=0, conflicts=1, **kw):
+        super().__init__(**kw)
+        self.updated, self.conflicts, self.left = updated, conflicts, 0
+
+    def update_by_query(self, index, body, **kw):
+        resp = super().update_by_query(index, body, **kw)
+        if not _not_a_rule(body):
+            return resp
+        self.left += self.conflicts
+        return {**resp, "updated": self.updated, "version_conflicts": self.conflicts}
+
+
+def _what(name):
+    return "retired stamps were cleared" if name == "_cleared" else "verdicts were written"
+
+
+@pytest.mark.parametrize("name", GW + ["_cleared"])
+def test_a_step_whose_every_write_conflicted_failed(name):
+    step = _enrich(Conflicted(updated=0))[name]
+    n = step.get("version_conflicts", 0)
+    assert step["status"] == "failed" and n >= 1, step
+    assert step.get("enriched", 0) == step.get("cleared", 0) == 0, step
+    assert _left_unwritten(n, _what(name)) in step["reason"], step
+
+
+@pytest.mark.parametrize("name", GW + ["_cleared"])
+def test_a_step_with_some_writes_conflicted_is_incomplete_with_the_count(name):
+    step = _enrich(Conflicted(updated=1))[name]
+    n = step.get("version_conflicts", 0)
+    assert step["status"] == "incomplete" and n >= 1, step
+    assert step.get("enriched", 0) + step.get("cleared", 0) >= 1, step
+    assert step["reason"] == _left_unwritten(n, _what(name)), step
+
+
+def test_every_conflict_of_a_run_is_named_in_a_step():
+    stub = Conflicted(updated=1, conflicts=3)
+    res = _enrich(stub)
+    named = sum(r.get("version_conflicts", 0) for r in res.values() if isinstance(r, dict))
+    assert stub.left > 0 and named == stub.left, (named, stub.left)
+
+
+class RulesConflicted(StubOS):
+    """Every persistence rule's write (or only the Winlogon Shell rule's, `only_shell`)
+    writes `updated` documents and leaves one on a version conflict."""
+
+    def __init__(self, updated=0, only_shell=False):
+        super().__init__()
+        self.updated, self.only_shell, self.left = updated, only_shell, 0
+
+    def update_by_query(self, index, body, **kw):
+        resp = super().update_by_query(index, body, **kw)
+        shell = body["script"].get("params", {}).get("prefix") == "Winlogon Shell: "
+        if _not_a_rule(body) or (self.only_shell and not shell):
+            return resp
+        self.left += 1
+        return {**resp, "updated": self.updated, "version_conflicts": 1}
+
+
+def test_persistence_whose_every_rule_write_conflicted_failed():
+    stub = RulesConflicted(updated=0)
+    res = tr._enrich_registry_persistence(stub, "c1")
+    assert (res["status"], res["enriched"]) == ("failed", 0), res
+    assert res["version_conflicts"] == stub.left >= 15, res
+    assert res["reason"] == _left_unwritten(stub.left, "persistence flags were written"), res
+
+
+def test_persistence_with_one_rule_write_conflicted_is_incomplete_with_the_count():
+    applied = tr._enrich_registry_persistence(StubOS(), "c1")["enriched"]
+    res = tr._enrich_registry_persistence(RulesConflicted(updated=1, only_shell=True), "c1")
+    assert (res["status"], res["version_conflicts"]) == ("incomplete", 1), res
+    assert res["enriched"] == applied and "rules_failed" not in res, res
+    assert res["reason"] == _left_unwritten(1, "persistence flags were written"), res
+
+
+def test_idx_enrich_triage_is_incomplete_when_a_step_left_documents_on_a_conflict():
+    with (
+        patch.object(tr, "gateway_available", return_value=False),
+        patch.object(srv, "_get_os", return_value=RulesConflicted(updated=1, only_shell=True)),
+        patch.object(srv.audit, "log", return_value=None),
+    ):
+        resp = srv.idx_enrich_triage(case_id="c1")
+    assert resp["status"] == "incomplete", resp
+    assert "registry_persistence" in resp["incomplete_artifacts"], resp
+    assert "registry_persistence" not in resp.get("failed_artifacts", []), resp
+
+
+class TaskConflicted(TaskStub):
+    """Chunk 2's task ends with 100 of its documents left on a version conflict."""
+
+    def _task(self, task_id, **kw):
+        done = super()._task(task_id, **kw)
+        if task_id == "n:2" and done.get("completed"):
+            done["response"] = {"updated": 400, "failures": [], "version_conflicts": 100}
+        return done
+
+
+def test_a_task_that_left_documents_on_a_conflict_is_incomplete_with_the_count():
+    clock = FakeClock()
+    res = _amcache_slow(TaskConflicted(clock, takes=1.0), clock)
+    assert res["status"] == "incomplete", res
+    assert (res["enriched"], res["version_conflicts"]) == (1100, 100), res
+    assert res["reason"] == _left_unwritten(100), res
+    assert "write_failures" not in res, res
+
+
 def test_failed_writes_are_named_by_each_verdict():
     clock = FakeClock()
     verdicts = {
