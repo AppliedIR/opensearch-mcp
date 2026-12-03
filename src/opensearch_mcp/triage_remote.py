@@ -61,8 +61,8 @@ _CUT_OFF = "still running at the tool call's time limit; the cluster may still f
 
 
 def _write_limit(by) -> dict:
-    """The request limit for a stamp write that must start and finish by `by`
-    (a time.monotonic() value); none, and the client's own."""
+    """The request limit for a stamp write, or a mapping request, that must start
+    and finish by `by` (a time.monotonic() value); none, and the client's own."""
     if by is None:
         return {}
     left = by - time.monotonic()
@@ -193,11 +193,7 @@ def enrich_remote(
         pass
 
     results: dict = {"_reference_op": ref}
-    # an index made before triage recorded the value it judged would map it as text
-    from opensearch_mcp.mappings import put_stamp_fields
-
-    value = {"triage.value": {"type": "keyword", "ignore_above": 8191}}
-    results["_mapped"] = put_stamp_fields(client, None, _index(case_ix), value)["failed"]
+    every = _index(case_ix)  # the case's indices, mapped below
 
     # Stamps this version no longer writes are removed (events other than process
     # creation and 7045, and values of a service key other than ImagePath);
@@ -205,6 +201,7 @@ def enrich_remote(
     results["_cleared"] = _clear_stamps(client, case_ix, deadline)
     if deadline is not None and time.monotonic() >= deadline:  # nothing after it can start
         done = results["_cleared"]["status"] == "complete"  # it may finish at the limit
+        results["_mapped"] = [{"index": every, "error": _NOT_STARTED}]  # named, not done
         results["_stopped" if done else "_cleared"] = {
             "status": "failed",
             "reason": (
@@ -216,6 +213,15 @@ def enrich_remote(
             ),
         }
         return results
+
+    # An index made before triage recorded the value it judged would map it as text:
+    # mapped before the first stamp write, each request within what is left of the
+    # tool call's limit; one with too little left isn't sent and is named not started.
+    from opensearch_mcp.mappings import put_stamp_fields
+
+    value = {"triage.value": {"type": "keyword", "ignore_above": 8191}}
+    mapped = put_stamp_fields(client, None, every, value, limit=lambda: _write_limit(deadline))
+    results["_mapped"] = mapped["failed"]
 
     # --- Gateway-independent: registry persistence R1-R14, R16 ---
     results["registry_persistence"] = _enrich_registry_persistence(

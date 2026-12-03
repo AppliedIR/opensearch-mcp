@@ -22,15 +22,15 @@ def test_an_index_ingest_makes_while_enrich_runs_is_mapped_and_in_the_leads(rig,
     case = new("glate")
     put(client, case, [("shimcache", "LATE1", {"Path": PUB})])
     late = f"{case.prefix}shimcache-1"
-    clear = tr._clear_stamps
+    first = tr._enrich_registry_persistence  # the first step after the mapping
 
-    def ingest_then_clear(c, case_ix, deadline=None):  # _clear_stamps' own signature
+    def ingest_then_first(c, case_ix, on_progress=None, deadline=None):  # the step's signature
         got = client.bulk(body=[{"index": {"_index": late}}, {"host.id": "LATE1", "Path": LATE}],
                           refresh=True)  # fmt: skip
         assert not got.get("errors"), got
-        return clear(c, case_ix, deadline)
+        return first(c, case_ix, on_progress, deadline)
 
-    monkeypatch.setattr(tr, "_clear_stamps", ingest_then_clear)
+    monkeypatch.setattr(tr, "_enrich_registry_persistence", ingest_then_first)
     tr.enrich_remote(client, case.id)
     client.indices.refresh(index=case.prefix + "*")
     leads = srv.idx_case_summary(case_id=case.id)["leads"]["hosts"]["LATE1"]["suspicious"]

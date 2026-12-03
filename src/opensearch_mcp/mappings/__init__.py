@@ -317,25 +317,28 @@ def install_component_templates(client) -> dict[str, Any]:
 STAMP_FIELDS = ("vhir.original.path", "vhir.original.sha256", "vhir.content_hash")
 
 
-def put_stamp_fields(client, audit=None, indices: str = "", props=None) -> dict[str, Any]:
+def put_stamp_fields(
+    client, audit=None, indices: str = "", props=None, limit=dict
+) -> dict[str, Any]:
     """Map the stamp's fields `keyword` on the open indices of one case,
     `indices` (`case-<c12>-*`, the run's; none when ""), one put_mapping each
     (one index's conflict doesn't stop the others), recorded as one step when
-    `audit` is given. `props` maps other fields instead."""
+    `audit` is given. `props` maps other fields instead. `limit()` gives each
+    request's own limit; one it raises for isn't sent, and fails with its reason."""
     results: dict[str, Any] = {"patched": [], "failed": []}
     if not indices:
         return results
     props = props or {f: HOST_KEY_FIELDS[f] for f in STAMP_FIELDS}
     try:
         rows = client.cat.indices(index=indices, h="index", format="json",
-                                  expand_wildcards="open")  # fmt: skip
+                                  expand_wildcards="open", **limit())  # fmt: skip
     except Exception as e:
         results["failed"].append({"index": indices, "error": str(e)})
         rows = []
     names = [r.get("index") for r in rows if isinstance(r, dict)] if isinstance(rows, list) else []
     for index in sorted(n for n in names if n):
         try:
-            client.indices.put_mapping(index=index, body={"properties": props})
+            client.indices.put_mapping(index=index, body={"properties": props}, **limit())
             results["patched"].append(index)
         except Exception as e:
             logger.warning("put_stamp_fields: %s failed: %s", index, e)
