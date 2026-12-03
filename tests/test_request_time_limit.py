@@ -179,6 +179,23 @@ def _not_started(res, *names):
 
 
 @pytest.mark.timeout(PROBE_LIMIT + STEP + 10)
+def test_no_write_follows_once_the_cluster_stopped_answering(silent_cluster, sent):
+    """A step's page keeps its local checks, but no stamp write it makes after the
+    cluster left a request unanswered is sent: each raises NotSent before it is sent."""
+    client = srv.get_client()
+    stamp = [{"update": {"_index": "case-c1-x", "_id": "1"}}, {"doc": {"triage": {"v": 1}}}]
+    with client_mod.watch_run() as run:
+        with pytest.raises(ConnectionTimeout):
+            client.indices.refresh(index="case-c1-*", request_timeout=PROBE_LIMIT)
+        with pytest.raises(client_mod.NotSent):
+            client.bulk(body=stamp)
+        with pytest.raises(client_mod.NotSent):
+            client.update_by_query(index="case-c1-x", body={"query": {"match_all": {}}})
+    assert run.unanswered is not None
+    assert len(sent) == 1 and sent[0].endswith("/_refresh"), sent  # the writes never left
+
+
+@pytest.mark.timeout(PROBE_LIMIT + STEP + 10)
 def test_a_silent_cluster_ends_the_run_at_the_refresh(silent_cluster, sent, monkeypatch):
     """The best-effort refresh before an enrichment run waits its own limit, no more.
     The cluster didn't answer it, so the run ends there: the clear (the real one) and
