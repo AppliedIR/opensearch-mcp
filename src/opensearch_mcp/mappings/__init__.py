@@ -865,12 +865,15 @@ def patch_evtx_indices(client, audit=None) -> dict[str, Any]:
     field over an index's field limit) never costs the raise. A third maps
     every other field the template declares, as the template maps it, where
     the index doesn't map it yet, after the SID's, so its refusal never costs
-    the SID. The first put also adds the template's user-data rule to an index
-    whose rules lack it, last, and the SACL companions' rules it lacks, first:
-    a companion an index already maps keeps its mapping. A refused SID put is
-    named with its field, a refused field put with its fields. A limit is
-    never lowered, and an index already at the template's limits with every
-    rule and field is sent nothing.
+    the SID. A fourth raises the ignore_above of every other keyword field the
+    index maps below the template's, or adds it where the index has none (a
+    value too long to index otherwise refuses its whole record), each logged
+    "updated" once the put succeeds. The first put also adds the template's
+    user-data rule to an index whose rules lack it, last, and the SACL
+    companions' rules it lacks, first: a companion an index already maps keeps
+    its mapping. A refused SID put is named with its field, a refused field or
+    cap put with its fields. A limit is never lowered, and an index already at
+    the template's limits with every rule and field is sent nothing.
     Records already stored keep the limit they were indexed with and the
     fields they were indexed with."""
     results: dict[str, Any] = {"patched": {}, "unchanged": [], "failed": []}
@@ -908,7 +911,17 @@ def patch_evtx_indices(client, audit=None) -> dict[str, Any]:
         raised = [*sacl_missing, *raised]
         sid_missing = _SID not in _event_data(mapping, "user")
         missing = [f for f in fields if f != "winlog.user.identifier" and not _mapped(mapping, f)]
-        if not props and raised == rules and not sid_missing and not missing:
+        capped: dict[str, dict] = {}  # keyword fields outside event data below their cap
+        changes: list[str] = []
+        for field, want in fields.items():
+            have = None if field.startswith(_EVENT_DATA + ".") else _field_at(mapping, field)
+            if have is None or want.get("type") != "keyword":
+                continue
+            upd, made = _toward(field, have, want)
+            if made:
+                capped[field] = upd
+                changes += made
+        if not props and raised == rules and not sid_missing and not missing and not capped:
             results["unchanged"].append(index)
             continue
         patched: list[str] = []
@@ -946,6 +959,17 @@ def patch_evtx_indices(client, audit=None) -> dict[str, Any]:
             except Exception as e:
                 logger.warning("patch_evtx_indices: %s's template fields failed: %s", index, e)
                 results["failed"].append({"index": index, "error": str(e), "fields": missing})
+        if capped:
+            try:
+                client.indices.put_mapping(
+                    index=index, body={"properties": _template_props(list(capped), capped)}
+                )
+                patched += list(capped)
+                for change in changes:
+                    logger.info("updated %s %s", index, change)
+            except Exception as e:
+                logger.warning("patch_evtx_indices: %s's caps failed: %s", index, e)
+                results["failed"].append({"index": index, "error": str(e), "fields": list(capped)})
         if patched:
             results["patched"][index] = patched
     if audit is not None and (results["patched"] or results["failed"]):

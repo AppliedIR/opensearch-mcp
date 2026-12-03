@@ -45,7 +45,8 @@
           "type": "text"
         },
         "process.executable": {
-          "type": "keyword"
+          "type": "keyword",
+          "ignore_above": 8191
         },
         "process.args": {
           "type": "keyword",

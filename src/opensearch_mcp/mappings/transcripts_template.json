@@ -12,7 +12,7 @@
         "user.name": {"type": "keyword"},
         "user.domain": {"type": "keyword"},
         "user.runas": {"type": "keyword"},
-        "process.executable": {"type": "keyword"},
+        "process.executable": {"type": "keyword", "ignore_above": 8191},
         "process.command_line": {"type": "text", "fields": {"keyword": {"type": "keyword", "ignore_above": 2048}}},
         "process.args": {"type": "keyword", "ignore_above": 8191},
         "process.args_count": {"type": "long"},
