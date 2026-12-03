@@ -283,7 +283,8 @@ def test_a_clear_still_running_at_the_time_limit_ends_the_tool_call(gateway, mon
     assert gateway["clock"].t - 1000.0 <= 240 + 1  # one poll past it at most
     assert all(limit is not None and 0 < limit <= 240 for limit in cluster.limits)
     assert gateway["at"] == [(0.0, "get_health")]  # the versions, read first; no value checked
-    assert set(details) == {"_reference_op", "_cleared"}  # nothing else starts
+    assert set(details) == {"_reference_op", "_cleared", "_mapped"}  # nothing else starts
+    assert [m["error"] for m in details["_mapped"]] == [tr._NOT_STARTED]  # named, not done
     reason = details["_cleared"]["reason"]
     assert details["_cleared"]["status"] == "failed"
     assert "stopped at the tool call's time limit while clearing retired stamps" in reason
@@ -297,7 +298,8 @@ def test_a_clear_that_ends_at_the_time_limit_keeps_its_count(gateway, monkeypatc
     details = _tool(cluster)
     assert gateway["clock"].t - 1000.0 == 240
     assert details["_cleared"] == {"status": "complete", "cleared": 4}  # it finished
-    assert set(details) == {"_reference_op", "_cleared", "_stopped"}  # nothing else starts
+    assert set(details) == {"_reference_op", "_cleared", "_stopped", "_mapped"}  # nothing else
+    assert [m["error"] for m in details["_mapped"]] == [tr._NOT_STARTED]  # named, not done
     reason = details["_stopped"]["reason"]
     assert details["_stopped"]["status"] == "failed"
     assert "stopped at the tool call's time limit after clearing retired stamps" in reason
@@ -324,6 +326,61 @@ def test_the_refresh_before_the_checks_keeps_its_short_limit(gateway):
     cluster = Cluster(n=1)
     _tool(cluster)
     assert cluster.indices.refresh.call_args.kwargs.get("request_timeout") == 10
+
+
+class Mapped(Cluster):
+    """A case with one index to map. Each mapping request and each stamp write is
+    logged in order, with its request limit; the clear's own requests are not."""
+
+    def __init__(self, **kw):
+        super().__init__(**kw)
+        self.sent = []  # (what, request limit)
+        self.cat = MagicMock()
+        self.cat.indices.side_effect = lambda **k: self._log("list", k, [{"index": "case-c1-0"}])
+        self.indices.put_mapping.side_effect = lambda **k: self._log("map", k, {})
+
+    def _log(self, what, kw, answer):
+        self.sent.append((what, kw.get("request_timeout")))
+        return answer
+
+    def update_by_query(self, index, body, **kw):
+        if "for (f in params.f)" not in str(body):  # a stamp write, not the clear's script
+            self._log("write", kw, None)
+        return super().update_by_query(index, body, **kw)
+
+
+@pytest.mark.parametrize("route", ROUTES)
+def test_the_value_is_mapped_before_the_first_stamp_is_written(gateway, route):
+    cluster = Mapped(n=10)
+    ROUTES[route](cluster)
+    order = [what for what, _ in cluster.sent]
+    assert "map" in order and "write" in order, order
+    assert order.index("map") < order.index("write"), order
+
+
+def test_the_tool_calls_mapping_waits_only_for_what_is_left(gateway):
+    cluster = Mapped(n=10)
+    _tool(cluster)
+    limits = [limit for what, limit in cluster.sent if what in ("list", "map")]
+    assert limits and all(isinstance(x, client_mod.TimeLeft) for x in limits), limits
+    assert all(0 < x <= min(client_mod.REQUEST_TIMEOUT, 240) for x in limits), limits
+
+
+def test_the_background_mapping_keeps_the_client_limit(gateway):
+    cluster = Mapped(n=10)
+    _background(cluster)
+    assert {limit for what, limit in cluster.sent if what in ("list", "map")} == {None}
+
+
+def test_a_mapping_the_time_limit_leaves_no_time_for_is_not_started(gateway, monkeypatch):
+    gateway["clock"].step = 1.25  # the versions' read; the clear then ends 0.75 s before 240
+    cluster = _slow_clear(gateway, monkeypatch, clear_for=119)  # two tasks: done at 239.25 s
+    cluster.cat = MagicMock()
+    cluster.cat.indices.return_value = [{"index": "case-c1-x-0"}]
+    details = _tool(cluster)
+    assert details["_cleared"] == {"status": "complete", "cleared": 4}  # inside the limit
+    assert [m["error"] for m in details["_mapped"]] == [tr._NOT_STARTED], details["_mapped"]
+    assert not cluster.cat.indices.called and not cluster.indices.put_mapping.called
 
 
 class SlowPages(Cluster):
