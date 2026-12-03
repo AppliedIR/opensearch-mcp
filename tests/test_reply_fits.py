@@ -484,9 +484,9 @@ def test_a_hit_none_of_which_fits_is_named_within_the_limit_or_the_note_says_nar
             got = resp.get("not_returned")
             assert got == [{"_index": INDEX, "_id": "d0"}] or got is None and srv._NARROW in note
             named += bool(got)
-        else:  # returned, cut or whole
-            named += [r["_id"] for r in resp.get("results", [])] == ["d0"]
-    assert named
+        else:  # returned, cut or whole: not a pad that names it in not_returned
+            assert [r["_id"] for r in resp.get("results", [])] == ["d0"], pad
+    assert named  # some pad names the hit in not_returned
 
 
 def test_a_hit_whose_id_alone_is_over_the_limit_is_not_named_and_the_note_says_narrow(os_):
