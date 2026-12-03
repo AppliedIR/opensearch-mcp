@@ -51,7 +51,7 @@ Evtx records are ECS-aligned. The record header gives `event.provider`, `event.a
 `mappings/evtx_fields.tsv` takes its `user.*`, `user.target.*`, `user.effective.*`, `group.*`, `process.*` and
 `source.*` fields from those rows only: `user.*` is the account that acted, `user.target.*` the account acted on.
 `process.name` and `process.parent.name` are file names (`cmd.exe`); the paths are in `process.executable` and
-`process.parent.executable`. An index made before 0.6.6.2 keeps its older records' meanings. Tell them apart by
+`process.parent.executable`. Records ingested before 0.6.6.3 can keep older meanings (the MCP instructions name which). Tell them apart by
 exact `pipeline_version` values (a terms aggregation, never a range: it is a keyword).
 
 ### Query (MCP Tools)
