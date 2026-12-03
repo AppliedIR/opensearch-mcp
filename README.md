@@ -14,7 +14,7 @@ Forensic evidence indexing for [Valhuntir](https://github.com/AppliedIR/Valhunti
 
 ## Why This Exists
 
-A KAPE triage collection from 30 hosts produces evidence records across hundreds of artifact types. An LLM reading these directly would consume billions of tokens and still miss patterns buried in the noise.
+A KAPE triage collection from 30 hosts produces evidence records across many artifact types. An LLM reading these directly would consume billions of tokens and still miss patterns buried in the noise.
 
 opensearch-mcp solves this by **parsing evidence programmatically and indexing it into OpenSearch**, then giving the LLM purpose-built query tools. The LLM asks structured questions ("show me all 4688 events where the parent process is cmd.exe") and gets precise answers — no token waste on raw log parsing, no missed evidence from context window limits. The LLM focuses on investigation logic. The parsers handle the data.
 
@@ -125,7 +125,7 @@ cd opensearch-mcp
 ./scripts/setup-opensearch.sh
 ```
 
-This starts a Docker container with OpenSearch 3.5 and creates the GeoIP enrichment pipeline. The 16 index templates (including Hayabusa and Plaso) are installed by opensearch-mcp at its first verified connection (see [First-run ordering note](#first-run-ordering-note-cold-clusters)). Detection is handled by Hayabusa, which runs automatically after evtx ingest if installed. It uses Hayabusa's own rule set, which comes with the Hayabusa install, not with Valhuntir (about 4,900 rule files in Hayabusa v3.9.0, most of them Sigma).
+This starts a Docker container with OpenSearch 3.5 and creates the GeoIP enrichment pipeline. The 16 index templates (including Hayabusa and Plaso) are installed by opensearch-mcp at its first verified connection (see [First-run ordering note](#first-run-ordering-note-cold-clusters)). Detection is handled by Hayabusa, which runs automatically after evtx ingest if installed. It uses Hayabusa's own rule set, which comes with the Hayabusa install, not with Valhuntir: about 4,900 rule files in the Hayabusa rules folder on a SIFT install (measured with Hayabusa v3.9.0).
 
 ### 2. Ingest evidence
 
