@@ -12,6 +12,8 @@ are real; the cluster is a stand-in. Values are synthetic.
 
 from __future__ import annotations
 
+import re
+
 import pytest
 from sift_common import host_identity as hi
 
@@ -70,12 +72,20 @@ def test_every_name_of_the_machine_is_reachable_by_its_pages(case, limit):  # no
     assert seen == raws
 
 
-def test_the_note_names_the_call_that_lists_the_rest(case):  # noqa: F811
+def test_the_notes_call_walked_to_the_end_lists_the_rest_each_once(case):  # noqa: F811
+    """The row's names, then the call its note names walked to the end by the
+    tool's own pages: every name, each once, in order."""
     mid, raws = big_machine(case)
     row = srv.idx_host_inventory(limit=1)["machines"][0]
-    k = len(row["names"])
-    rest = srv.idx_host_inventory(machine=mid, offset=k, limit=200)
-    assert rest["names"][0]["raw"] == raws[k]
+    call = re.search(r'idx_host_inventory\(machine="(\w+)", offset=(\d+)\)$', row["names_note"])
+    assert call and call[1] == mid, row["names_note"]
+    seen, offset = [n["raw"] for n in row["names"]], int(call[2])
+    while offset < len(raws):
+        page = srv.idx_host_inventory(machine=call[1], offset=offset, limit=200)
+        seen += [n["raw"] for n in page["names"]]
+        offset, last = page.get("next_offset", offset + 200), offset
+        assert offset > last
+    assert seen == raws and len(set(seen)) == NAMES
 
 
 def test_a_machine_not_in_the_case_is_named_in_the_error(case):  # noqa: F811
