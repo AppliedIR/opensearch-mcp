@@ -330,17 +330,19 @@ def test_the_refresh_before_the_checks_keeps_its_short_limit(gateway):
 
 class Mapped(Cluster):
     """A case with one index to map. Each mapping request and each stamp write is
-    logged in order, with its request limit; the clear's own requests are not."""
+    logged in order, with its request limit and, given a clock, the seconds into the
+    run it was sent at; the clear's own requests are not."""
 
-    def __init__(self, **kw):
+    def __init__(self, clock=None, **kw):
         super().__init__(**kw)
-        self.sent = []  # (what, request limit)
+        self.clock, self.sent, self.at = clock, [], []  # (what, request limit); its time
         self.cat = MagicMock()
         self.cat.indices.side_effect = lambda **k: self._log("list", k, [{"index": "case-c1-0"}])
         self.indices.put_mapping.side_effect = lambda **k: self._log("map", k, {})
 
     def _log(self, what, kw, answer):
         self.sent.append((what, kw.get("request_timeout")))
+        self.at.append(self.clock.t - 1000.0 if self.clock else None)
         return answer
 
     def update_by_query(self, index, body, **kw):
@@ -358,12 +360,23 @@ def test_the_value_is_mapped_before_the_first_stamp_is_written(gateway, route):
     assert order.index("map") < order.index("write"), order
 
 
-def test_the_tool_calls_mapping_waits_only_for_what_is_left(gateway):
-    cluster = Mapped(n=10)
+@pytest.mark.parametrize("spent", [0, 210], ids=["all-of-it-left", "30-s-left"])
+def test_the_tool_calls_mapping_waits_only_for_what_is_left(gateway, monkeypatch, spent):
+    """Each mapping request waits what is left of the 240 s when it is sent, at most
+    the client's 120: with 30 s left, 30, which a fixed limit would not give."""
+    clock = gateway["clock"]
+
+    def clear(*a):  # the clear takes `spent` seconds
+        clock.t += spent
+        return {"status": "complete", "cleared": 0}
+
+    monkeypatch.setattr(tr, "_clear_stamps", clear)
+    cluster = Mapped(clock=clock, n=10)
     _tool(cluster)
-    limits = [limit for what, limit in cluster.sent if what in ("list", "map")]
-    assert limits and all(isinstance(x, client_mod.TimeLeft) for x in limits), limits
-    assert all(0 < x <= min(client_mod.REQUEST_TIMEOUT, 240) for x in limits), limits
+    sent = [(at, x) for (what, x), at in zip(cluster.sent, cluster.at) if what in ("list", "map")]
+    assert sent and all(isinstance(x, client_mod.TimeLeft) for _, x in sent), sent
+    assert all(x == min(client_mod.REQUEST_TIMEOUT, 240 - at) for at, x in sent), sent
+    assert all(at == spent for at, _ in sent), sent  # sent right after the clear
 
 
 def test_the_background_mapping_keeps_the_client_limit(gateway):

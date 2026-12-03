@@ -160,20 +160,76 @@ def test_the_status_probes_keep_their_own_limit(monkeypatch):
     assert all(c.kwargs.get("request_timeout") == PROBE_LIMIT for c in calls)
 
 
-class _Refreshed(Exception):
-    """Raised where the clear would start: the refresh before it has returned."""
+@pytest.fixture
+def sent(monkeypatch):
+    """The path of each request the client sends: a request a run doesn't send isn't here."""
+    paths, send = [], Transport.perform_request
+
+    def spy(self, method, url, *a, **kw):
+        paths.append(url)
+        return send(self, method, url, *a, **kw)
+
+    monkeypatch.setattr(Transport, "perform_request", spy)
+    return paths
+
+
+def _not_started(res, *names):
+    for name in names:
+        assert res[name] == {"status": "failed", "reason": "not started: cluster not answering"}
 
 
 @pytest.mark.timeout(PROBE_LIMIT + STEP + 10)
-def test_a_silent_cluster_ends_the_refresh_at_the_probe_limit(silent_cluster, monkeypatch):
-    """The best-effort refresh before an enrichment run waits its own limit, no more."""
+def test_a_silent_cluster_ends_the_run_at_the_refresh(silent_cluster, sent, monkeypatch):
+    """The best-effort refresh before an enrichment run waits its own limit, no more.
+    The cluster didn't answer it, so the run ends there: the clear (the real one) and
+    every later step are named not started, and nothing more is sent."""
     monkeypatch.setattr(triage_remote, "gateway_available", lambda: False)
     monkeypatch.setattr(triage_remote, "_index", lambda ix, at="": f"case-c1-{at}*")  # names only
-    monkeypatch.setattr(triage_remote, "_clear_stamps", MagicMock(side_effect=_Refreshed))
     start = time.monotonic()
-    with pytest.raises(_Refreshed):
-        triage_remote.enrich_remote(srv.get_client(), "c1")
+    res = triage_remote.enrich_remote(srv.get_client(), "c1")
     assert PROBE_LIMIT - STEP <= time.monotonic() - start <= PROBE_LIMIT + STEP
+    assert len(sent) == 1 and sent[0].endswith("/_refresh"), sent  # the refresh, no more
+    _not_started(res, "_cleared", "registry_persistence")
+    assert [m["error"] for m in res["_mapped"]] == ["not started: cluster not answering"]
+    reason = res["_not_answering"]["reason"]
+    assert res["_not_answering"]["status"] == "failed"
+    assert "OpenSearch did not answer a request" in reason and "sent nothing more" in reason
+    assert "incomplete, not clean" in reason and "Tell the examiner" in reason
+
+
+@pytest.mark.timeout(PROBE_LIMIT + STEP + 10)
+def test_a_step_the_cluster_does_not_answer_ends_the_run_there(silent_cluster, sent, monkeypatch):
+    """The mapping's index listing waits its own 10 s and gets no answer: the run ends
+    after the mapping, so registry persistence (its probe and rules) is not started."""
+    client = srv.get_client()
+    client.indices.refresh = lambda **kw: {}
+    monkeypatch.setattr(triage_remote, "gateway_available", lambda: False)
+    monkeypatch.setattr(triage_remote, "_index", lambda ix, at="": f"case-c1-{at}*")
+    monkeypatch.setattr(triage_remote, "_clear_stamps", lambda *a: {"status": "complete"})
+    start = time.monotonic()
+    res = triage_remote.enrich_remote(client, "c1")
+    assert PROBE_LIMIT - STEP <= time.monotonic() - start <= PROBE_LIMIT + STEP
+    assert len(sent) == 1 and "/_cat/indices" in sent[0], sent  # the listing, no more
+    assert res["_mapped"] and res["_mapped"][0]["error"] != "not started: cluster not answering"
+    _not_started(res, "registry_persistence")
+    assert res["_not_answering"]["status"] == "failed"
+
+
+@pytest.mark.timeout(PROBE_LIMIT + STEP + 10)
+def test_a_tool_call_the_cluster_stopped_answering_is_incomplete(silent_cluster, monkeypatch):
+    """On the tool route too: the refresh's 10 s is not the tool call's time limit, so
+    the run ends there, and the reply says incomplete, never complete."""
+    client = srv.get_client()
+    monkeypatch.setattr(srv, "_get_os", lambda: client)
+    monkeypatch.setattr(triage_remote, "gateway_available", lambda: False)
+    monkeypatch.setattr(triage_remote, "_index", lambda ix, at="": f"case-c1-{at}*")
+    start = time.monotonic()
+    resp = srv.idx_enrich_triage(case_id="c1")
+    assert PROBE_LIMIT - STEP <= time.monotonic() - start <= PROBE_LIMIT + STEP
+    assert resp["status"] == "incomplete", resp
+    failed = set(resp["failed_artifacts"])
+    assert {"_not_answering", "_cleared", "registry_persistence"} <= failed, resp
+    _not_started(resp["details"], "_cleared", "registry_persistence")
 
 
 @pytest.mark.timeout(PROBE_LIMIT + STEP + 10)
