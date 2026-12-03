@@ -10,8 +10,9 @@ rows send such a task through the real parser and the real flush into the
 stand-in cluster that applies that rule with the template the install puts:
 the record is stored, its Command kept in task.command and not indexed. An
 index made before the cap gets it from the install. Triage reads task.command
-by its terms, so a task whose Command has none is counted as not checked, and
-the reason says how to find it. Values are synthetic.
+by its terms, so a task whose Command has none fails the step, as a Run value
+too long to read does: it is counted (`too_long`), and the reason says how to
+find it. Values are synthetic.
 """
 
 from __future__ import annotations
@@ -120,19 +121,20 @@ def _docs(tmp_path, short):  # the long one, a task with no Command, and a short
 
 
 @pytest.mark.parametrize("short", [False, True], ids=["alone", "beside a short one"])
-def test_a_task_whose_command_has_no_term_is_counted_not_checked(
+def test_a_task_whose_command_has_no_term_is_counted_and_fails_the_step(
     request, capped, tmp_path, short
 ):
     assert CAP < len(NINE) and len(NINE.encode()) < IMMENSE
     docs = _docs(tmp_path, short)
     results, sent, _ = request.getfixturevalue("triage")({"case-cmdline-tasks-h1": docs}, {})
     task = results["tasks"]
-    assert (task["status"], task["checked"], task["not_checked"]) == ("complete", short, 1)
-    assert task["not_checked_reason"] == UNREAD and NINE not in sent
+    assert (task["status"], task["checked"], task.get("too_long")) == ("failed", short, 1)
+    assert task.get("not_checked", 0) == 0  # those name no executable: none here
+    assert task["reason"] == UNREAD and NINE not in sent
     assert [d["_id"] for d in docs if tcl._match(STATED, d)] == ["long"]  # the query it states
 
 
-def test_when_the_count_fails_every_task_with_no_term_is_counted(
+def test_when_the_count_fails_every_task_with_no_term_is_counted_and_fails_the_step(
     request, capped, tmp_path, monkeypatch
 ):
     search = tcl.Cluster.search
@@ -148,5 +150,5 @@ def test_when_the_count_fails_every_task_with_no_term_is_counted(
     docs = _docs(tmp_path, True)
     results, _, _ = request.getfixturevalue("triage")({"case-cmdline-tasks-h1": docs}, {})
     task = results["tasks"]
-    assert (task["status"], task["checked"], task["not_checked"]) == ("complete", 1, 2)
-    assert task["not_checked_reason"] == UNTOLD
+    assert (task["status"], task["checked"], task.get("too_long")) == ("failed", 1, 2)
+    assert task["not_checked"] == 0 and task["reason"] == UNTOLD
