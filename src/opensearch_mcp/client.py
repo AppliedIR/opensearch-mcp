@@ -1,5 +1,6 @@
 """Centralized OpenSearch client factory."""
 
+import contextlib
 import contextvars
 import http.client
 import time
@@ -33,6 +34,45 @@ class TimeLeft(float):
 
 _one_attempt = contextvars.ContextVar("one_attempt", default=False)
 
+NOT_SENT = "not sent: OpenSearch did not answer an earlier request in this run"
+
+
+class NotSent(Unreachable):
+    """A request a watched run did not send: the cluster left an earlier one unanswered."""
+
+    def __str__(self) -> str:
+        return NOT_SENT
+
+
+class RunWatch:
+    """A run that sends nothing more once the cluster leaves a request unanswered: a lost
+    connection, or a timeout that isn't the run's own time limit (one within a second of
+    one of its deadlines, time.monotonic() values). The first is kept in `unanswered`."""
+
+    def __init__(self, *deadlines):
+        self.deadlines = [d for d in deadlines if d is not None]
+        self.unanswered: Exception | None = None
+
+    def saw(self, e: Exception) -> None:
+        now = time.monotonic()
+        if isinstance(e, ConnectionTimeout) and any(now >= d - 1 for d in self.deadlines):
+            return  # the run's own time limit, not a cluster that didn't answer
+        self.unanswered = self.unanswered or e
+
+
+_watch: contextvars.ContextVar = contextvars.ContextVar("run_watch", default=None)
+
+
+@contextlib.contextmanager
+def watch_run(*deadlines):
+    """The requests sent in this block, on any client, as one RunWatch."""
+    run = RunWatch(*deadlines)
+    token = _watch.set(run)
+    try:
+        yield run
+    finally:
+        _watch.reset(token)
+
 
 class _Transport(Transport):
     max_retries = property(  # none inside a TimeLeft request: it retries itself
@@ -41,6 +81,9 @@ class _Transport(Transport):
     )
 
     def perform_request(self, method, url, params=None, body=None, timeout=None, **kw):
+        run = _watch.get()
+        if run is not None and run.unanswered is not None:
+            raise NotSent("N/A", NOT_SENT, run.unanswered)  # nothing more to a silent cluster
         params = dict(params or {})
         if not (timeout or params.get("request_timeout")):
             params["request_timeout"] = REQUEST_TIMEOUT if any(w in url for w in _WORK) else 10
@@ -51,6 +94,12 @@ class _Transport(Transport):
             return super().perform_request(method, url, params, body, timeout, **kw)
         except ConnectionTimeout as e:
             e.limit = limit  # the one in force, for the timeout reply
+            if run is not None:
+                run.saw(e)
+            raise
+        except Unreachable as e:  # a lost or refused connection
+            if run is not None:
+                run.saw(e)
             raise
 
     def _within(self, limit, method, url, params, body, **kw):
