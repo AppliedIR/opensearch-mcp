@@ -17,7 +17,7 @@ ADDED = [
     "event.module", "network.protocol", "network.type", "process.args",
     "process.parent.args", "registry.data.strings", "registry.data.type",
     "registry.hive", "registry.key", "related.hosts", "service.name", "service.type",
-    "sysmon.dns.status", "user.changes.name", "user.target.group.domain",
+    "sysmon.dns.status", "triage.value", "user.changes.name", "user.target.group.domain",
     "user.target.group.id", "user.target.group.name",
     "winlog.event_data.NewUACList", "winlog.event_data.StatusDescription",
     "winlog.event_data.TicketEncryptionTypeDescription",
