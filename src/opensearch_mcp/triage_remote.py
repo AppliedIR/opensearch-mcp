@@ -542,12 +542,13 @@ def _no_term_tasks(
     by their own search after the read: those with a Command over the cap by
     process.command_line, a text field the parser fills whenever there is a
     Command; a task with no Command (a COM handler) has neither. When that
-    count fails (see _count), every task with no term is counted as `gap`,
-    the docs the read matched less those its pages held, and the reason says
-    it may include tasks with no Command; that fails the step even at 0."""
+    count fails (see _count), the reason says so and why, and that some tasks
+    may not have been checked; `gap`, the docs the read matched less those its
+    pages held, is the number, given as the read's estimate (it can be low).
+    That fails the step even at 0."""
     where = f"exists process.command_line and not exists {field}"
     has_command = {"exists": {"field": "process.command_line"}}
-    n = _count(
+    n, failed = _count(
         client,
         index_pattern,
         {
@@ -558,11 +559,9 @@ def _no_term_tasks(
         },
         deadline,
     )
-    if n is None:
-        return gap, (
-            f"{gap} tasks have no {field} term (no Command, or one over 8191 characters) and "
-            f"were not checked; find those with a Command with {where}"
-        )
+    if failed:
+        what = f"tasks with no {field} term (no Command, or one over 8191 characters)"
+        return gap, _uncounted(what, failed, gap, f"find those with a Command with {where}")
     if not n:
         return None
     return n, (
@@ -571,12 +570,15 @@ def _no_term_tasks(
     )
 
 
-def _count(client: OpenSearch, index: str, query: dict, deadline: float | None) -> int | None:
-    """The docs `query` matches, from a search of its own; None when that
-    count failed: it raised, timed out or lost a shard, whatever total it
-    gave. Under `deadline` it waits only for what is left, as a Distinct page
-    does, and with none left it isn't made: a count that failed."""
-    found, kw = None, {}
+def _count(
+    client: OpenSearch, index: str, query: dict, deadline: float | None
+) -> tuple[int, str | None]:
+    """The docs `query` matches, from a search of its own, as (n, None); or
+    (0, why) when that count failed, why in short: "timed out", "N shard(s)
+    failed", "no time left", or the error's first line. Under `deadline` it
+    waits only for what is left, as a Distinct page does, and with none left
+    it isn't made."""
+    found, kw, why = None, {}, "no time left"
     if deadline is not None:
         left = deadline - time.monotonic()
         kw = {"request_timeout": TimeLeft(max(1.0, min(REQUEST_TIMEOUT, left)))}
@@ -588,13 +590,31 @@ def _count(client: OpenSearch, index: str, query: dict, deadline: float | None) 
                 body={"query": query, "size": 0, "track_total_hits": True},
                 **kw,
             )
-        except Exception:
-            found = None
+        except Exception as e:
+            timed_out = isinstance(e, (TimeoutError, ConnectionTimeout))
+            why = "timed out" if timed_out else (str(e).splitlines() or [type(e).__name__])[0]
+    if found is None:
+        return 0, why
     # a count only some shards made (timed out, or shards failed) is no count: as one that failed
-    if found is None or found.get("timed_out") or (found.get("_shards") or {}).get("failed"):
-        return None
+    failed = (found.get("_shards") or {}).get("failed")
+    if found.get("timed_out") or failed:
+        return 0, "timed out" if found.get("timed_out") else f"{failed} shard(s) failed"
     n = (found.get("hits") or {}).get("total") or 0
-    return n.get("value", 0) if isinstance(n, dict) else n
+    return (n.get("value", 0) if isinstance(n, dict) else n), None
+
+
+def _uncounted(what: str, why: str, estimate: int, find: str) -> str:
+    """The reason when the count of `what` failed: it says so and why, that
+    some may not have been checked, and the read's number only as its
+    estimate (none at 0), which can be low when evidence was ingested during
+    the read; never "0 ... were not checked"."""
+    est = (
+        f": the read's estimate is {estimate}, which can be low when evidence was ingested "
+        "during the read"
+        if estimate
+        else ""
+    )
+    return f"the count of {what} failed ({why}), so some may not have been checked{est}; {find}"
 
 
 def _not_read(no_term: tuple[int, str] | None, result: dict) -> dict:
@@ -1271,11 +1291,12 @@ def _enrich_registry_run_keys(
 
     # values with no keyword term (over 256 characters) are in no bucket: their own count,
     # after a whole read alone; one that fails gives the read's gap and fails the step
-    too_long, uncounted = 0, False
+    too_long, uncounted = 0, None
     if read_all and not (pages.error or pages.stopped):
         unkeyed = {"exists": {"field": "ValueData.keyword"}}
-        n = _count(client, index, {"bool": {**query["bool"], "must_not": [unkeyed]}}, deadline)
-        uncounted = n is None
+        n, uncounted = _count(
+            client, index, {"bool": {**query["bool"], "must_not": [unkeyed]}}, deadline
+        )
         too_long = max(0, pages.total - docs) if uncounted else n
     if not checked and not pages.stopped:
         if pages.error is not None:
@@ -1300,16 +1321,17 @@ def _enrich_registry_run_keys(
     )  # fmt: skip
 
 
-def _too_long(result: dict, n: int, uncounted: bool = False) -> dict:
+def _too_long(result: dict, n: int, uncounted: str | None = None) -> dict:
     """A result that also says how many Run-key values were too long to read.
-    `uncounted`: their count failed, so n is the read's gap, and the step
-    fails even at 0."""
+    `uncounted`: why their count failed; n is then the read's gap, given as
+    its estimate, and the step fails even at 0."""
     if not n and not uncounted:
         return result
-    why = (
-        f"{n} Run-key values are over 256 characters and were not checked; "
-        "find them with exists ValueData and not exists ValueData.keyword under the Run keys"
-    )
+    find = "find them with exists ValueData and not exists ValueData.keyword under the Run keys"
+    if uncounted:
+        why = _uncounted("Run-key values over 256 characters", uncounted, n, find)
+    else:
+        why = f"{n} Run-key values are over 256 characters and were not checked; {find}"
     reason = f"{result['reason']}; {why}" if result.get("reason") else why
     return {**result, "status": "failed", "reason": reason, "too_long": n}
 
