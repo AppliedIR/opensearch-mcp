@@ -18,16 +18,20 @@ find it. Values are synthetic.
 from __future__ import annotations
 
 import logging
+import time
 from unittest.mock import MagicMock, patch
 
 import pytest
 import test_triage_command_lines as tcl
+from opensearchpy import ConnectionTimeout
 from test_case_index_catch_up import LOGGER, _Cluster, _install, _made_before
 from test_process_args_cap import CAP, IMMENSE, LONG, TASKS, _cluster, _deployed
 from test_triage_command_lines import triage  # noqa: F401 (a fixture)
 from test_windows_parser_ecs import _task
 
 from opensearch_mcp import bulk
+from opensearch_mcp import triage_remote as tr
+from opensearch_mcp.client import TimeLeft
 
 CAPPED = {"type": "keyword", "ignore_above": CAP}
 ARG = "/run"
@@ -218,3 +222,50 @@ def test_a_whole_count_of_0_leaves_the_step_as_it_was(request, capped, tmp_path,
     assert task["status"] != "failed" and task.get("too_long", 0) == 0, task
     assert task["checked"] == 1, task
     assert "task.command term" not in task.get("reason", ""), task
+
+
+class _Refused(dict):
+    def get(self, key, default=None):  # check_file refuses every value
+        return ConnectionError("refused")
+
+
+def test_a_read_the_breaker_stops_gives_no_count_of_the_tasks_with_no_term(
+    request, capped, tmp_path
+):
+    """Every check_file call fails, so the breaker stops the read with values
+    left: what the read summed is not a whole count, so the tasks with no term
+    are not counted, and the step fails with the breaker's reason alone."""
+    shorts = [_parsed(tmp_path, f"s{i}", f"C:\\Users\\Public\\s{i}.exe") for i in range(4)]
+    docs = _docs(tmp_path, False) + shorts  # the long one, a COM handler, four short ones
+    results, _, _ = request.getfixturevalue("triage")({"case-cmdline-tasks-h1": docs}, _Refused())
+    task = results["tasks"]
+    assert task["status"] == "failed", task
+    assert "consecutive gateway call failures" in task["reason"], task
+    assert task.get("too_long") is None and "task.command term" not in task["reason"], task
+
+
+def test_a_count_the_time_limit_stops_counts_every_task_with_no_term(
+    request, capped, tmp_path, monkeypatch
+):
+    """Under a tool call's time limit the count waits only for what is left of
+    it, as each page does; one that runs out is a count that failed, so every
+    task with no term is counted. Unbounded, it would answer past the limit."""
+    real, search = tr.enrich_remote, tcl.Cluster.search
+
+    def limited(client, case_id, **kw):
+        return real(client, case_id, deadline=time.monotonic() + 600, **kw)
+
+    def count(self, index=None, body=None, **kw):
+        unread = body.get("query", {}).get("bool", {}).get("must_not", [])
+        bounded = isinstance(kw.get("request_timeout"), TimeLeft)
+        if bounded and {"exists": {"field": "task.command"}} in unread:  # the count
+            raise ConnectionTimeout("TIMEOUT", "Read timed out", None)
+        return search(self, index=index, body=body, **kw)
+
+    monkeypatch.setattr(tr, "enrich_remote", limited)
+    monkeypatch.setattr(tcl.Cluster, "search", count)
+    docs = _docs(tmp_path, True)
+    results, _, _ = request.getfixturevalue("triage")({"case-cmdline-tasks-h1": docs}, {})
+    task = results["tasks"]
+    assert (task["status"], task["checked"], task.get("too_long")) == ("failed", 1, 2)
+    assert task["reason"] == UNTOLD
