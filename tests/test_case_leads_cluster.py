@@ -16,7 +16,7 @@ import pytest
 from sift_common import host_identity
 from sift_common.audit import AuditOutcome
 
-from opensearch_mcp import gateway, mappings
+from opensearch_mcp import case_scope, gateway, mappings
 from opensearch_mcp import server as srv
 from opensearch_mcp import triage_remote as tr
 from opensearch_mcp import write_context as wc
@@ -326,7 +326,7 @@ def test_a_value_outranked_by_more_values_than_a_shard_returns_is_counted_in_eve
     assert row == [lone, ["iso-a", "iso-b"], 11, REASON], row  # both indices, m 2: no fifth
 
 
-def test_a_value_too_long_to_search_is_read_whole_by_its_field_in_parts(rig):
+def test_a_value_too_long_to_search_is_read_whole_by_its_field_in_parts(rig, monkeypatch):
     """The route the note on unsearchable values gives: found by host, read by triage.value."""
     client, new = rig
     case = new("glong")
@@ -336,6 +336,7 @@ def test_a_value_too_long_to_search_is_read_whole_by_its_field_in_parts(rig):
     found = srv.idx_search(query='host.id:"LONG1"', index=case.index("registry"),
                            case_id=case.id)  # fmt: skip
     [hit] = found["results"]
+    monkeypatch.setattr(case_scope, "_active_case_id", lambda: case.id)  # active, as examiners do
     parts, at = [], 0
     while at is not None and len(parts) < 50:
         page = srv.idx_get_event(event_id=hit["_id"], index=hit["_index"], field="triage.value",
