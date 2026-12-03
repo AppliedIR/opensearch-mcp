@@ -40,29 +40,24 @@ def _stops(where, depth):
 
 
 def _depth(where):
-    """A nesting json.loads parses here and the surrogate walk can't recurse through.
-    It is probed, not assumed: both limits differ by Python version, and the walk's by
+    """The deep record's nesting, and whether the surrogate walk can recurse through it.
+    Probed, not assumed: both limits differ by Python version, and the walk's by
     sift-common too (one frame a level, or two in a py3.11 comprehension), under one
-    version number. The shallowest depth the walk stops at, plus SLACK, with json.loads
-    still parsing SLACK levels deeper; the test skips where no such depth exists."""
+    version number. Where json.loads still parses SLACK levels past the shallowest
+    depth the walk stops at, that depth plus SLACK: parsed, and too deep to walk.
+    Otherwise (json.loads stops first, as on py3.11 with a walk of one frame a level,
+    or the two stop within 2 * SLACK levels of each other) SLACK levels short of the
+    first stop: the deepest record both get through."""
     hi = 20000
     if _stops(where, hi) is None:
-        pytest.skip(f"json.loads and the surrogate walk both get through {hi} levels here")
+        return hi, True
     lo = 0  # a flat record: both get through
     while hi - lo > 1:
         mid = (lo + hi) // 2
         lo, hi = (lo, mid) if _stops(where, mid) else (mid, hi)
-    if _stops(where, hi) == "json.loads":
-        pytest.skip(
-            f"json.loads stops at {hi} levels, before the surrogate walk: no record here"
-            " is both parsed and too deep to walk"
-        )
-    if _stops(where, hi + 2 * SLACK) != "the walk":
-        pytest.skip(
-            f"json.loads stops within {2 * SLACK} levels of the surrogate walk ({hi}):"
-            " too close to tell which one parse_and_index would stop at"
-        )
-    return hi + SLACK
+    if _stops(where, hi) == "the walk" and _stops(where, hi + 2 * SLACK) == "the walk":
+        return hi + SLACK, False
+    return hi - SLACK, True
 
 
 def _record(i, where=None, depth=None, escape=True):
@@ -84,7 +79,8 @@ def _record(i, where=None, depth=None, escape=True):
     return {"data": data, "event_record_id": i, "timestamp": "2024-01-15T10:00:00Z"}
 
 
-def _send(monkeypatch, records):
+def _send(monkeypatch, records, sources=None):
+    """Counts and the record ids sent; each sent document goes to `sources` if given."""
     sent = []
     monkeypatch.setattr(
         parse_evtx,
@@ -97,17 +93,40 @@ def _send(monkeypatch, records):
     counts = parse_evtx.parse_and_index(
         evtx_path="rig.evtx", client=None, index_name="i", source_file="rig.evtx"
     )
+    if sources is not None:
+        sources.extend(a["_source"] for a in sent)
     return counts, [a["_source"]["winlog.record_id"] for a in sent]
 
 
 @pytest.mark.parametrize("where", ["System", "EventData"])
 def test_a_record_too_deep_for_the_walk_is_skipped_and_the_rest_are_sent(monkeypatch, where):
-    depth = _depth(where)
+    """Where json.loads parses a record the walk can't recurse through, that record is
+    skipped and counted. Where none exists, the deepest record both get through is
+    walked and sent whole. Either way every other record is sent."""
+    depth, walkable = _depth(where)
     records = [_record(i, where, depth) if i == DEEP else _record(i) for i in range(1, N + 1)]
     assert "\\u" in records[DEEP - 1]["data"]
-    counts, ids = _send(monkeypatch, records)
-    assert counts == (N - 1, 1, 0)
-    assert ids == [str(i) for i in range(1, N + 1) if i != DEEP]
+    sources = []
+    counts, ids = _send(monkeypatch, records, sources)
+    if not walkable:
+        assert counts == (N - 1, 1, 0)
+        assert ids == [str(i) for i in range(1, N + 1) if i != DEEP]
+    else:
+        assert counts == (N, 0, 0)
+        assert ids == [str(i) for i in range(1, N + 1)]
+        sent = sources[DEEP - 1]
+        if where == "EventData":
+            value = sent["winlog.event_data"]["Blob"]
+            for _ in range(depth):  # level by level: == on it would recurse as deep
+                assert list(value) == ["k"]
+                value = value["k"]
+            assert value == "José"
+        else:
+            # normalize_event keeps the System fields it names: the record is sent
+            # as it would be without the deep value
+            shallow = []
+            _send(monkeypatch, [_record(DEEP)], shallow)
+            assert sent == shallow[0]
 
 
 def _first_to_stop(where, step):
