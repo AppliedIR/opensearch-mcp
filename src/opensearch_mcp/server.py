@@ -1988,11 +1988,13 @@ def _fit_pages(
     cut=_cut_to,
     listed="",
     one=True,
+    named=False,
 ) -> tuple[dict, int | None]:
     """build(n), n of its most entries, cut to REPLY_BYTES by the steps below while over, by size;
     with the entries kept (None: not cut). `how` names or counts them; `narrow`: ask for less;
     `listed`: the key of the list a page's returned counts, when not its n entries; `one`: no page
-    is empty while one entry, cut, fits."""
+    is empty while one entry, cut, fits; `named`: an entry left out is named in the reply, so
+    that one entry is cut deeper only in its own lists, never the reply's own fields."""
 
     def page(n: int) -> dict:
         if n == most or how is None:  # None: build(n) says itself what it cut
@@ -2022,10 +2024,15 @@ def _fit_pages(
     if size(out) <= REPLY_BYTES and kept != 0:
         return out, kept
     if one and most:  # one entry cut deeper, the rest from its next_offset, before none
-        first, none = page(1), page(0)  # the reply's own fields stay as cut to top
+        first, none = page(1), page(0) if named else {}
         held = [k for k, x in first.items() if isinstance(x, list) and x != none.get(k)]
-        got, _ = fit_reply(lambda k: cut(first, top, deep=dict.fromkeys(held, _CUT_FLOOR + k)),
-                           top - _CUT_FLOOR, size)  # fmt: skip
+
+        def deeper(k: int) -> dict:  # named: the reply's own fields stay as cut to top
+            if not named:  # nothing names it if left out: the whole page cut deeper
+                return cut(first, _CUT_FLOOR + k)
+            return cut(first, top, deep=dict.fromkeys(held, _CUT_FLOOR + k))
+
+        got, _ = fit_reply(deeper, top - _CUT_FLOOR, size)
         if size(got) <= REPLY_BYTES:
             return got, 1
     if size(out) <= REPLY_BYTES:
@@ -2089,7 +2096,8 @@ def _logged_query(
 
     def fit(say, build=build) -> tuple[dict, int | None]:  # cut with say's words, then those whole
         out, kept = _fit_pages(build, most, offset, *how, size=lambda r: _reply_bytes(say({**r})),
-                               cut=cut, narrow=narrow, one=bare in (None, build))  # fmt: skip
+                               cut=cut, narrow=narrow, one=bare in (None, build),
+                               named=bool(hits))  # fmt: skip
         if kept == 0 and most and bare not in (None, build):  # no entry fits with the hosts
             return fit(say, bare)
         if kept == 0 and hits:  # each hit not returned, by what idx_get_event takes
