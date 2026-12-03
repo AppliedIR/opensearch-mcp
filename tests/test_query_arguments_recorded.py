@@ -128,7 +128,7 @@ def test_an_offset_past_the_first_10000_hits_is_refused_unsearched(
     reply = ask(monkeypatch, "idx_search", cluster=cluster, case_id="bravo", **extra,
                 query="event.code:4624", offset=offset, **WIN)  # fmt: skip
     assert reply["error"].startswith(f"offset {offset} is past the first 10,000 hits"), reply
-    assert [b for b in cluster.bodies if "query" in b] == []
+    assert cluster.bodies == []  # no search sent, with a query or without
 
 
 @pytest.mark.parametrize("path", ["result", "noindex"])
