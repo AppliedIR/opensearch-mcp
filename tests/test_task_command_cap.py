@@ -152,3 +152,30 @@ def test_when_the_count_fails_every_task_with_no_term_is_counted_and_fails_the_s
     task = results["tasks"]
     assert (task["status"], task["checked"], task.get("too_long")) == ("failed", 1, 2)
     assert task["not_checked"] == 0 and task["reason"] == UNTOLD
+
+
+@pytest.mark.parametrize(
+    ("short", "status"),
+    [(False, "empty"), (True, "complete")],
+    ids=["alone", "beside a short one"],
+)
+def test_tasks_with_no_command_alone_leave_the_step_as_it_was(
+    request, capped, tmp_path, monkeypatch, short, status
+):
+    search, counted = tcl.Cluster.search, []
+
+    def counting(self, index=None, body=None, **kw):  # the count of those with a Command
+        if {"exists": {"field": "task.command"}} in body["query"].get("bool", {}).get(
+            "must_not", []
+        ):
+            counted.append(body)
+        return search(self, index=index, body=body, **kw)
+
+    monkeypatch.setattr(tcl.Cluster, "search", counting)
+    docs = [{"_id": "com", "task.name": "Com"}]  # a COM handler: no Command, no term
+    docs += [_parsed(tmp_path, "short", "C:\\Users\\Public\\short.exe")] * short
+    results, _, _ = request.getfixturevalue("triage")({"case-cmdline-tasks-h1": docs}, {})
+    task = results["tasks"]
+    assert len(counted) == 1  # the gap was counted, and none of it has a Command
+    assert (task["status"], task["checked"]) == (status, short)
+    assert "too_long" not in task and "reason" not in task
