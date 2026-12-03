@@ -187,13 +187,29 @@ def csv_date_fields() -> frozenset[str]:
     return frozenset(f for f, p in props.items() if p.get("type") == "date")
 
 
-def _stale(got: dict) -> list[str]:
-    """The csv template's formatted date fields that a mapping's properties
-    `got` map as dates without the template's format."""
-    props = _load_json(_MAPPINGS_DIR / "csv_template.json")["template"]["mappings"]["properties"]
-    want = {
-        f: p["format"] for f, p in props.items() if p.get("type") == "date" and p.get("format")
-    }
+def _governing_file(index: str) -> Path | None:
+    """The shipped file of the template that governs `index`; None if none."""
+    name = governing_template(index)
+    if name == _TEMPLATE_NAME:
+        return _EVTX_TEMPLATE_FILE
+    file = dict(_TEMPLATES_REGISTRY).get(name or "")
+    return _MAPPINGS_DIR / file if file else None
+
+
+def _stale(got: dict, index: str) -> list[str]:
+    """The date fields that `index`'s governing template declares with a
+    format and that its properties `got` map as dates without that format.
+    An index mapped as its own template gives has none, whatever another
+    template declares for a field of the same name."""
+    file = _governing_file(index)
+    if file is None:
+        return []
+    props = _load_json(file)["template"]["mappings"]["properties"]
+    want = {}
+    for f in _declared_fields(props):
+        p = _prop(props, f)
+        if p.get("type") == "date" and p.get("format"):
+            want[f] = p["format"]
     at = {f: _prop(got, f) for f in want}
     return sorted(
         f for f, fmt in want.items() if at[f].get("type") == "date" and at[f].get("format") != fmt
@@ -220,18 +236,19 @@ def _rejecting(got: dict, fields) -> bool:
 def stale_date_fields(
     client, index: str, why: list | None = None, rejecting: list | None = None
 ) -> list[str] | None:
-    """The csv template's date fields (the EZ tools' date columns) that `index`
-    maps as dates without the template's format: an index made before the
-    template declared that format, whose EZ dates go unparsed until it is
-    rebuilt from the template. None when the mapping can't be read, and why in
-    `why` when given. `rejecting` gets True when one is _rejecting."""
+    """The date fields `index`'s governing template declares with a format (for
+    an EZ-tool index, the csv template's: the EZ tools' date columns) that
+    `index` maps as dates without it: an index made before the template
+    declared that format, whose dates go unparsed until it is rebuilt from the
+    template. None when the mapping can't be read, and why in `why` when given.
+    `rejecting` gets True when one is _rejecting."""
     try:
         got = client.indices.get_mapping(index=index)[index]["mappings"].get("properties", {})
     except Exception as e:
         if why is not None:
             why.append(str(e) or type(e).__name__)
         return None
-    stale = _stale(got)
+    stale = _stale(got, index)
     if rejecting is not None and _rejecting(got, stale):
         rejecting.append(True)
     return stale
@@ -249,7 +266,7 @@ def stale_date_indices(
         got = {i: m["mappings"].get("properties", {}) for i, m in mappings.items()}
     except Exception:
         return {}
-    stale = {i: [f for f in _stale(props) if f in fields] for i, props in sorted(got.items())}
+    stale = {i: [f for f in _stale(props, i) if f in fields] for i, props in sorted(got.items())}
     stale = {i: fs for i, fs in stale.items() if fs}
     if rejecting is not None:
         rejecting.update(i for i, fs in stale.items() if _rejecting(got[i], fs))
@@ -636,15 +653,23 @@ def _field_at(mapping: dict, field: str) -> dict | None:
 
 
 def _toward(field: str, have: dict, want: dict) -> tuple[dict, list[str]]:
-    """`have` with the two changes OpenSearch accepts on a mapped field made
-    toward `want`: ignore_malformed on a date, and a .keyword ignore_above
-    raised (never lowered). Returns it and each "<field> <param> old→new"."""
+    """`have` with the changes OpenSearch accepts on a mapped field made
+    toward `want`: ignore_malformed on a date, and a keyword's or a .keyword's
+    ignore_above raised (never lowered); a keyword without one gets the
+    template's, since a value too long to index otherwise refuses its whole
+    record. Returns it and each "<field> <param> old→new"."""
     upd = copy.deepcopy(have)
     changes: list[str] = []
     if have.get("type") == want.get("type") == "date":
         if want.get("ignore_malformed") is True and have.get("ignore_malformed") is not True:
             upd["ignore_malformed"] = True
             changes.append(f"{field} ignore_malformed false→true")
+    if have.get("type") == want.get("type") == "keyword":
+        low, high = have.get("ignore_above"), want.get("ignore_above")
+        if isinstance(high, int) and (low is None or isinstance(low, int) and low < high):
+            upd["ignore_above"] = high
+            was = "none" if low is None else low
+            changes.append(f"{field} ignore_above {was}→{high}")
     sub_have = (have.get("fields") or {}).get("keyword")
     sub_want = (want.get("fields") or {}).get("keyword")
     if (

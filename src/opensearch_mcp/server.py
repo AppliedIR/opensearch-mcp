@@ -1571,7 +1571,7 @@ _IP_WILDCARD_HINT = (
 
 def _stale_dates_hint(client, scope: str, query: str, time_field: str = "") -> str:
     """A hint for each index of `scope` that maps an EZ date field the query
-    (or `time_field`) names without the template's format: a date range on it
+    (or `time_field`) names without its own template's format: a date range on it
     matches none of that index's records, or, mapped without ignore_malformed,
     the index rejected each record with a value in the EZ tools' format. ""
     for any other query."""

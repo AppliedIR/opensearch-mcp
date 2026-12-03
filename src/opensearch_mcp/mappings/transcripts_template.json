@@ -14,7 +14,7 @@
         "user.runas": {"type": "keyword"},
         "process.executable": {"type": "keyword"},
         "process.command_line": {"type": "text", "fields": {"keyword": {"type": "keyword", "ignore_above": 2048}}},
-        "process.args": {"type": "keyword"},
+        "process.args": {"type": "keyword", "ignore_above": 8191},
         "process.args_count": {"type": "long"},
         "event.start": {"type": "date", "ignore_malformed": true},
         "event.end": {"type": "date", "ignore_malformed": true},

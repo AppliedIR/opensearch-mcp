@@ -48,7 +48,8 @@
           "type": "keyword"
         },
         "process.args": {
-          "type": "keyword"
+          "type": "keyword",
+          "ignore_above": 8191
         },
         "process.command_line": {
           "type": "text",
