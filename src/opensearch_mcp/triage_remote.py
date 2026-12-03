@@ -398,8 +398,8 @@ def _enrich_file_artifact(
     each hash gets its own answer; a missing or empty hash is one more value.
     command_line (a task's command): check_file gets the executable it starts
     and the command itself as before; `checked` counts the values sent and
-    `not_checked` those that name no executable, plus the tasks whose Command
-    has no term to read (see _no_term_tasks), which `not_checked_reason` names."""
+    `not_checked` those that name no executable; a task whose Command has no
+    term to read (see _no_term_tasks) fails the step, as in _too_long."""
     from opensearch_mcp.case_scope import Distinct
 
     sources = [{"v": {"terms": {"field": path_field}}}]
@@ -575,15 +575,15 @@ def _no_term_tasks(
 
 
 def _not_read(no_term: tuple[int, str] | None, result: dict) -> dict:
-    """A tasks result that also counts the tasks with no term as not checked,
-    naming them in not_checked_reason; it doesn't fail the step. A step that
-    read no values but counted such tasks is complete, not empty."""
+    """A tasks result that also counts the tasks with no term. The rule
+    _too_long applies to Run values: a value that is there but couldn't be
+    read fails the step, counted in too_long, and the reason says how to find
+    it (not_checked is only for values with nothing to check)."""
     if not no_term:
         return result
     n, why = no_term
-    if result.get("status") == "empty":
-        result = {**result, "status": "complete"}
-    return {**result, "not_checked": result.get("not_checked", 0) + n, "not_checked_reason": why}
+    reason = f"{result['reason']}; {why}" if result.get("reason") else why
+    return {**result, "status": "failed", "reason": reason, "too_long": n}
 
 
 def _unread(result: dict, pages) -> dict:
