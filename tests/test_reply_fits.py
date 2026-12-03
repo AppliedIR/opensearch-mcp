@@ -952,6 +952,55 @@ def test_ids_over_512_characters_stay_whole_beside_cut_values(os_):
     assert resp["_cut"] == {f"results[{n}].f0": 70_000 for n in range(len(got))}
 
 
+# A document's own fields named as the reply's ids: content, cut like any other field
+HUGE = "r" * 70_000
+NAMED_AS_IDS = {"event.code": "1", "run_id": HUGE, "audit_id": HUGE, "next_offset": HUGE,
+                "meta": {"_id": HUGE, "_index": HUGE, "run_id": HUGE}}  # fmt: skip
+
+
+def test_a_hits_fields_named_as_ids_are_cut_and_its_own_id_and_index_stay_whole(os_):
+    c, _ = os_
+    c.get.return_value = hit = {"_id": "d1", "_index": INDEX, "_source": NAMED_AS_IDS}
+    c.search.return_value = {"hits": {"total": {"value": 1}, "hits": [hit]}}
+    resp = srv.idx_search(query="*", index=INDEX, compact=False)
+    assert len(_sent(resp)) <= LIMIT and "not_returned" not in resp
+    (got,) = resp["results"]
+    assert (got["_id"], got["_index"], got["event.code"]) == ("d1", INDEX, "1")
+    cut = ["run_id", "audit_id", "next_offset", "meta._id", "meta._index", "meta.run_id"]
+    assert resp["_cut"] == {f"results[0].{p}": 70_000 for p in cut}
+    assert got["run_id"].endswith("...") and got["meta"]["_id"].endswith("...")
+    assert "idx_get_event" in resp["_note"], resp["_note"]
+    for field in cut:  # each whole, by its path in the hit
+        pages = _walk(lambda at: srv.idx_get_event(event_id="d1", index=INDEX, field=field,
+                                                   offset=at))  # fmt: skip
+        assert "".join(p["value"] for p in pages) == HUGE, field
+
+
+def test_a_documents_fields_named_as_ids_are_cut_in_idx_get_event(os_):
+    c, _ = os_
+    c.get.return_value = {"_id": "d1", "_index": INDEX, "_source": NAMED_AS_IDS}
+    pages = _walk(lambda at: srv.idx_get_event(event_id="d1", index=INDEX, offset=at))
+    fields = ("event.code", "run_id", "meta")  # audit_id, next_offset: the reply's own, named
+    got = {k: v for p in pages for k, v in p.items() if k in fields}
+    assert set(got) == set(fields) and all(HUGE not in str(p.values()) for p in pages)
+    assert got["run_id"].endswith("...") and len(got["run_id"]) < len(HUGE)
+    assert all((p["_id"], p["_index"]) == ("d1", INDEX) for p in pages)
+    assert [p["_cut"]["run_id"] for p in pages if "run_id" in p] == [70_000]
+    assert all("['audit_id', 'next_offset']" in p["page_note"] for p in pages)
+    pages = _walk(lambda at: srv.idx_get_event(event_id="d1", index=INDEX, field="run_id",
+                                               offset=at))  # fmt: skip
+    assert "".join(p["value"] for p in pages) == HUGE
+
+
+def test_a_runs_own_run_id_stays_whole_beside_a_cut_error(monkeypatch):
+    run = "run" + "i" * 997  # over any cut: the run's own id, which run_id= takes
+    failed = {"name": "evtx", "status": "failed", "error": "e" * 70_000}
+    _ingests(monkeypatch, [_ingest(run, [failed])])
+    resp = srv.idx_ingest_status()
+    assert len(_sent(resp)) <= LIMIT and resp["ingests"][0]["run_id"] == run
+    assert 70_000 in resp["_cut"].values() and not any("run_id" in p for p in resp["_cut"])
+
+
 BUCKETS = {"idx_aggregate": ("agg", _aggregate, "buckets", "key"),
            "idx_field_values": ("values", _values, "values", "value")}  # fmt: skip
 
