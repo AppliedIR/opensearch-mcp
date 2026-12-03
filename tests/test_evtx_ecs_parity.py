@@ -797,6 +797,40 @@ def test_a_constant_table_cites_no_evtxecmd_or_winlogbeat(name):
     assert _bad_cites(_tsv(f"evtx_const_{name}.tsv"), NOT_A_CONSTANT_SOURCE) == []
 
 
+# Microsoft's FilterHashtable page lists each standard keyword bit by its enum
+# name and decimal value; a row's text is the display string Windows shows
+# (Event Viewer), measured, not the page's name
+FILTERHASH = (
+    "PS-FILTERHASH",
+    "Microsoft Learn",
+    "https://learn.microsoft.com/powershell/scripting/samples/"
+    "creating-get-winevent-queries-with-filterhashtable?view=powershell-7.6"
+    "#using-enumerated-values-in-a-hash-table",
+)
+KEYWORDS = {
+    "ResponseTime": (281474976710656, "Response Time"),
+    "WdiContext": (562949953421312, "WDI Context"),
+    "WdiDiagnostic": (1125899906842624, "WDI Diag"),
+    "Sqm": (2251799813685248, "SQM"),
+    "AuditFailure": (4503599627370496, "Audit Failure"),
+    "AuditSuccess": (9007199254740992, "Audit Success"),
+    "CorrelationHint2": (18014398509481984, "Correlation Hint"),
+    "EventLogClassic": (36028797018963968, "Classic"),
+}
+
+
+def test_each_keyword_bit_cites_the_page_that_lists_its_enum_name_and_value():
+    key, source, url = FILTERHASH
+    rows = {int(code, 0): (text, cite) for code, text, cite in _tsv("evtx_const_keywords.tsv")}
+    cites = {r[0]: r[1:] for r in _tsv("evtx_fields_cites.tsv")}
+    want = {value: (text, key) for value, text in KEYWORDS.values()}
+    assert (rows, cites.get(key), normalize._KEYWORD_NAMES) == (
+        want,
+        [source, url],
+        {value: text for value, text in KEYWORDS.values()},
+    )
+
+
 @pytest.mark.parametrize("cite", ["ECM", "WLB", "MSL4624 ECM"])
 def test_a_banned_cite_is_found(cite):
     assert _bad_cites([["1", "x", cite]], NOT_A_CONSTANT_SOURCE) == [["1", "x", cite]]
