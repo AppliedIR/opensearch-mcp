@@ -374,6 +374,32 @@ def test_a_wintools_staging_copy_is_a_step_recorded_before_the_call_that_names_i
     assert produced == [step["audit_id"], "wintools-steve-20261009-007"]
 
 
+# the staging is in produced_by before the Windows call: a call that raises
+# still leaves the caller the step that wrote the copy it was to read
+def test_a_wintools_call_that_raises_leaves_the_staging_step_in_produced_by(
+    case, tmp_path, monkeypatch
+):
+    from opensearch_mcp import ops, wintools
+    from opensearch_mcp.wintools import run_tool_and_get_csv
+
+    prefetch = tmp_path / "mnt" / "vol1" / "Prefetch"  # outside the case: staged
+    prefetch.mkdir(parents=True)
+    (prefetch / "CMD.EXE-1.pf").write_bytes(b"pf1")
+    _fake_wintools(case, monkeypatch, "PECmd_Output.csv")
+
+    def fails(command, purpose, input_files=None, timeout=300, produced_by=None):
+        raise RuntimeError("wintools-mcp call failed: connection refused")
+
+    monkeypatch.setattr(wintools, "run_windows_tool", fails)
+    produced: list = []
+    with ops.recording(AuditWriter(mcp_name="opensearch-ingest-1"), case, "ingest_prefetch", {}):
+        with pytest.raises(RuntimeError, match="wintools-mcp call failed"):
+            run_tool_and_get_csv("PECmd.exe", "-d", str(prefetch), hostname="HOST1",
+                                 produced_by=produced)  # fmt: skip
+    (step,) = [e for e in _entries(case) if e["tool"] == "stage_for_wintools"]
+    assert produced == [step["audit_id"]]
+
+
 # RED: the staging step is in the audit before the Windows
 # call starts (the tracer's "earlier" rule), with no back-link to the call; a
 # folder staged as a whole, and one file staged
