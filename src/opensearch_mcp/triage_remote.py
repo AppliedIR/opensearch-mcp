@@ -398,7 +398,8 @@ def _enrich_file_artifact(
     each hash gets its own answer; a missing or empty hash is one more value.
     command_line (a task's command): check_file gets the executable it starts
     and the command itself as before; `checked` counts the values sent and
-    `not_checked` those that name no executable."""
+    `not_checked` those that name no executable, plus the tasks whose Command
+    has no term to read (see _no_term_tasks), which `not_checked_reason` names."""
     from opensearch_mcp.case_scope import Distinct
 
     sources = [{"v": {"terms": {"field": path_field}}}]
@@ -408,7 +409,7 @@ def _enrich_file_artifact(
         sub = {"sizes": {"terms": {"field": "Size.keyword", "size": 1}}}
     pages = Distinct(
         client, index_pattern, sources, {"query_string": {"query": query}}, sub, deadline,
-        allow_no_indices=False,
+        track_total=command_line, allow_no_indices=False,
     )  # fmt: skip
 
     verdicts: dict = {}
@@ -416,6 +417,7 @@ def _enrich_file_artifact(
     succeeded = False
     counts = {"checked": 0, **({"not_checked": 0} if command_line else {})}
     last = None
+    docs, read_all = 0, True
     for bucket in pages:
         if consecutive_failures >= _MAX_CONSECUTIVE_FAILURES:
             print(
@@ -423,7 +425,9 @@ def _enrich_file_artifact(
                 f"— stopping {artifact_name}",
                 file=sys.stderr,
             )
+            read_all = False  # the breaker: the values left are unread
             break
+        docs += bucket.get("doc_count", 0)
         path = bucket["key"]["v"]
         if path != last:  # a new value (Amcache's pages hold each path's hashes in turn)
             if on_progress and last is None:
@@ -471,17 +475,26 @@ def _enrich_file_artifact(
             continue
         consecutive_failures, succeeded = 0, True
 
+    # the tasks with no term are in the total only: counted over a whole read alone
+    no_term = None
+    if command_line and read_all and pages.error is None and not pages.stopped:
+        no_term = _no_term_tasks(
+            client, index_pattern, query, path_field, max(0, pages.total - docs)
+        )
     if last is None and not pages.stopped:
         from opensearchpy.exceptions import NotFoundError
 
         if pages.error is None:
-            return {"status": "empty", "checked": 0}
+            return _not_read(no_term, {"status": "empty", "checked": 0})
         if isinstance(pages.error, NotFoundError):
             return {"status": "skipped", "reason": "index not found"}
         print(f"  WARNING: {artifact_name} aggregation failed: {pages.error}", file=sys.stderr)
         return _search_outcome(pages.error)
     if not verdicts:
-        return _unread(_loop_result(consecutive_failures, succeeded, **counts, enriched=0), pages)
+        return _not_read(
+            no_term,
+            _unread(_loop_result(consecutive_failures, succeeded, **counts, enriched=0), pages),
+        )
 
     by_hash = {p: v for p, v in verdicts.items() if "verdict" not in v}
     plain = {p: v for p, v in verdicts.items() if "verdict" in v}
@@ -504,13 +517,73 @@ def _enrich_file_artifact(
             enriched=enriched,
         )
 
-    return _unread(
-        _loop_result(
-            consecutive_failures, succeeded, write_failures, unwritten=unwritten, cut=cut,
-            **counts, enriched=enriched,
+    return _not_read(
+        no_term,
+        _unread(
+            _loop_result(
+                consecutive_failures, succeeded, write_failures, unwritten=unwritten, cut=cut,
+                **counts, enriched=enriched,
+            ),
+            pages,
         ),
-        pages,
     )  # fmt: skip
+
+
+def _no_term_tasks(
+    client: OpenSearch, index_pattern: str, query: str, field: str, gap: int
+) -> tuple[int, str] | None:
+    """The `gap` tasks with no `field` term (task.command, ignore_above 8191),
+    so in no bucket, as (count, reason); None when there are none. Those with
+    a Command over the cap are counted by process.command_line, a text field
+    the parser fills whenever there is a Command; a task with no Command (a
+    COM handler) has neither. When that count fails, every task with no term
+    is counted, and the reason says it may include tasks with no Command."""
+    if not gap:
+        return None
+    where = f"exists process.command_line and not exists {field}"
+    try:
+        found = client.search(
+            index=index_pattern,
+            allow_no_indices=False,
+            body={
+                "query": {
+                    "bool": {
+                        "filter": [
+                            {"query_string": {"query": query}},
+                            {"exists": {"field": "process.command_line"}},
+                        ],
+                        "must_not": [{"exists": {"field": field}}],
+                    }
+                },
+                "size": 0,
+                "track_total_hits": True,
+            },
+        )
+    except Exception:
+        return gap, (
+            f"{gap} tasks have no {field} term (no Command, or one over 8191 characters) and "
+            f"were not checked; find those with a Command with {where}"
+        )
+    n = (found.get("hits") or {}).get("total") or 0
+    n = n.get("value", 0) if isinstance(n, dict) else n
+    if not n:
+        return None
+    return n, (
+        f"{n} tasks have a Command over 8191 characters, so no {field} term, and were not "
+        f"checked; find them with {where}"
+    )
+
+
+def _not_read(no_term: tuple[int, str] | None, result: dict) -> dict:
+    """A tasks result that also counts the tasks with no term as not checked,
+    naming them in not_checked_reason; it doesn't fail the step. A step that
+    read no values but counted such tasks is complete, not empty."""
+    if not no_term:
+        return result
+    n, why = no_term
+    if result.get("status") == "empty":
+        result = {**result, "status": "complete"}
+    return {**result, "not_checked": result.get("not_checked", 0) + n, "not_checked_reason": why}
 
 
 def _unread(result: dict, pages) -> dict:
