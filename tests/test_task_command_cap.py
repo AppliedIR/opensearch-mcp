@@ -30,7 +30,7 @@ from test_process_args_cap import CAP, IMMENSE, LONG, TASKS, _cluster, _deployed
 from test_triage_command_lines import triage  # noqa: F401 (a fixture)
 from test_windows_parser_ecs import _task
 
-from opensearch_mcp import bulk
+from opensearch_mcp import bulk, case_scope
 from opensearch_mcp import triage_remote as tr
 from opensearch_mcp.client import TimeLeft
 
@@ -306,3 +306,68 @@ def test_a_count_with_no_time_left_is_not_made_and_counts_every_task_with_no_ter
     assert not sent, sent  # no count was asked for
     assert (task["status"], task["checked"], task.get("too_long")) == ("failed", 1, 2)
     assert task["reason"] == UNTOLD
+
+
+def _tasks_read(monkeypatch, page):
+    """Cluster.search with `page(composite, reply)` applied to each page of the
+    tasks' read; returns the bodies of the counts of the tasks with no term."""
+    search, sent = tcl.Cluster.search, []
+
+    def wrapped(self, index=None, body=None, **kw):
+        unread = body.get("query", {}).get("bool", {}).get("must_not", [])
+        if {"exists": {"field": "task.command"}} in unread:  # the count
+            sent.append(body)
+        out = search(self, index=index, body=body, **kw)
+        comp = (body.get("aggs") or {}).get("p", {}).get("composite", {})
+        return page(comp, out) if "task.command" in str(comp.get("sources")) else out
+
+    monkeypatch.setattr(tcl.Cluster, "search", wrapped)
+    return sent
+
+
+def test_a_read_a_page_error_ends_gives_no_count_of_the_tasks_with_no_term(
+    request, capped, tmp_path, monkeypatch
+):
+    """The tasks' second page answers for only some shards: the read ends with
+    an error, what it summed is not a whole count, so the tasks with no term
+    are not counted, and the step fails with the page's reason."""
+
+    def page(comp, out):  # the second page loses a shard
+        return {**out, "_shards": {"total": 2, "failed": 1}} if comp.get("after") else out
+
+    sent = _tasks_read(monkeypatch, page)
+    docs = _docs(tmp_path, True)
+    results, _, _ = request.getfixturevalue("triage")({"case-cmdline-tasks-h1": docs}, {})
+    task = results["tasks"]
+    assert task["status"] == "failed", task
+    assert task["reason"].startswith("a page answered for only some shards"), task
+    assert not sent, sent  # no count was asked for
+    assert task.get("too_long") is None and "task.command term" not in task["reason"], task
+
+
+def test_a_read_the_deadline_stops_gives_no_count_of_the_tasks_with_no_term(
+    request, capped, tmp_path, monkeypatch
+):
+    """The tasks' first page is read, then the clock is at the deadline: the
+    read stops, what it summed is not a whole count, so the tasks with no term
+    are not counted, and the step fails with the time limit's reason."""
+    real, late, by = tr.enrich_remote, [], time.monotonic() + 600
+
+    def limited(client, case_id, **kw):
+        return real(client, case_id, deadline=by, **kw)
+
+    def page(comp, out):  # after the first page, the pager's clock is at the deadline
+        late.append(comp)
+        return out
+
+    clock = SimpleNamespace(monotonic=lambda: by if late else time.monotonic())
+    monkeypatch.setattr(case_scope, "time", clock)
+    monkeypatch.setattr(tr, "enrich_remote", limited)
+    sent = _tasks_read(monkeypatch, page)
+    docs = _docs(tmp_path, True)
+    results, _, _ = request.getfixturevalue("triage")({"case-cmdline-tasks-h1": docs}, {})
+    task = results["tasks"]
+    assert task["status"] == "failed", task
+    assert task["reason"].startswith("stopped at the tool call's time limit"), task
+    assert not sent, sent  # no count was asked for
+    assert task.get("too_long") is None and "task.command term" not in task["reason"], task
