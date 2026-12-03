@@ -98,13 +98,15 @@ class _Transport(Transport):
         if run is not None and run.unanswered is not None:
             raise NotSent("N/A", NOT_SENT, run.unanswered)  # nothing more to a silent cluster
         params = dict(params or {})
-        if not (timeout or params.get("request_timeout")):
+        if timeout:  # handed on as the public request_timeout, never as a positional
+            params["request_timeout"] = timeout
+        if not params.get("request_timeout"):
             params["request_timeout"] = REQUEST_TIMEOUT if any(w in url for w in _WORK) else 10
-        limit = timeout or params["request_timeout"]
+        limit = params["request_timeout"]
         try:
             if isinstance(limit, TimeLeft):
                 return self._within(limit, method, url, params, body, **kw)
-            return super().perform_request(method, url, params, body, timeout, **kw)
+            return super().perform_request(method, url, params=params, body=body, **kw)
         except ConnectionTimeout as e:
             e.limit = limit  # the one in force, for the timeout reply
             if run is not None:
@@ -118,7 +120,8 @@ class _Transport(Transport):
     def _within(self, limit, method, url, params, body, **kw):
         """One attempt at a time, each with what is left of `limit`, retried as
         opensearch-py retries, as many times (none in a watched run), while a second of it
-        is left."""
+        is left. Each attempt's limit goes in params as request_timeout, the client's public
+        parameter, not as a positional transport argument (not public, not in every release)."""
         params.pop("request_timeout", None)
         end = time.monotonic() + limit
         token = _one_attempt.set(True)
@@ -126,7 +129,8 @@ class _Transport(Transport):
             for tries_left in range(_retries(self), -1, -1):
                 left = end - time.monotonic()
                 try:
-                    return super().perform_request(method, url, dict(params), body, left, **kw)
+                    attempt = {**params, "request_timeout": left}
+                    return super().perform_request(method, url, params=attempt, body=body, **kw)
                 except TransportError as e:
                     if isinstance(e, ConnectionTimeout):
                         retry = self.retry_on_timeout

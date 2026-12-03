@@ -4883,13 +4883,19 @@ def idx_enrich_triage(
 
     total_enriched = sum(r.get("enriched", 0) for r in results.values() if isinstance(r, dict))
     failed = [k for k, r in results.items() if isinstance(r, dict) and r.get("status") == "failed"]
+    # steps that wrote some of their documents and left others on a version conflict
+    partial = [
+        k for k, r in results.items() if isinstance(r, dict) and r.get("status") == "incomplete"
+    ]
     resp = {
-        "status": "incomplete" if failed else "complete",
+        "status": "incomplete" if failed or partial else "complete",
         "documents_enriched": total_enriched,
         "details": results,
     }
     if failed:
         resp["failed_artifacts"] = failed
+    if partial:
+        resp["incomplete_artifacts"] = partial
     from opensearch_mcp import ops
 
     # what the run did: a later fact about its reference step

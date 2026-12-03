@@ -1985,7 +1985,7 @@ def cmd_scan(args: argparse.Namespace) -> None:
                 failed = [
                     f"{k} ({r.get('reason', '')})"
                     for k, r in triage_results.items()
-                    if isinstance(r, dict) and r.get("status") == "failed"
+                    if isinstance(r, dict) and r.get("status") in ("failed", "incomplete")
                 ]
                 if failed:
                     print(

@@ -62,8 +62,17 @@ class _Unapplied(_WriteFailed):
         self.codes = codes
 
 
-def _applied(resp: dict) -> dict:
-    """A by-query's reply, or its task's response, when none of its documents failed."""
+class _Answers(list):
+    """What OpenSearch answered a step's writes with: each status or error type a write
+    failed with, once each, in order (_answered); and `conflicts`, the documents a by-query
+    left unwritten because they changed while it ran (its version_conflicts)."""
+
+    conflicts = 0
+
+
+def _applied(resp: dict, answered: list | None = None) -> dict:
+    """A by-query's reply, or its task's response, when none of its documents failed.
+    The documents it left on a version conflict weren't written: added to `answered`."""
     failures = resp.get("failures") if isinstance(resp, dict) else None
     if isinstance(failures, list) and failures:
         codes: list = []
@@ -72,7 +81,24 @@ def _applied(resp: dict) -> dict:
             if isinstance(code, int) and code not in codes:
                 codes.append(code)
         raise _Unapplied(f"{len(failures)} documents failed", codes)
+    conflicts = resp.get("version_conflicts") if isinstance(resp, dict) else None
+    if isinstance(answered, _Answers) and isinstance(conflicts, int) and conflicts > 0:
+        answered.conflicts += conflicts
     return resp
+
+
+def _conflicted(n: int, what: str, applied: int, counts: dict) -> dict:
+    """A step that left `n` documents on a version conflict: incomplete, or failed when
+    none of its writes was applied; named, and re-runnable."""
+    return {
+        "status": "incomplete" if applied else "failed",
+        "reason": (
+            f"{n} documents changed while {what} (version conflicts) and were left "
+            "unwritten; re-run idx_enrich_triage to write them"
+        ),
+        **counts,
+        "version_conflicts": n,
+    }
 
 
 class _TimeLimit(TimeoutError):
@@ -125,13 +151,13 @@ def _said(statuses: list) -> str:
     return "OpenSearch answered " + ", ".join(str(code) for code in statuses)
 
 
-def _ubq(client, **kw):
+def _ubq(client, answered=None, **kw):
     try:
         resp = client.update_by_query(**kw)
     except Exception as e:
         print(f"  WARNING: update_by_query failed: {e}", file=sys.stderr)
         raise _WriteFailed from e
-    return _applied(resp)  # documents it failed: _Unapplied, a _WriteFailed
+    return _applied(resp, answered)  # documents it failed: _Unapplied, a _WriteFailed
 
 
 def _loop_result(
@@ -146,7 +172,8 @@ def _loop_result(
     """Not 'complete' when a gateway loop stopped on consecutive call failures,
     when every call it made failed, or when verdict writes failed.
     unwritten: the failed writes by verdict; cut: those the time limit stopped, named;
-    answered: what OpenSearch answered failed writes with (_answered)."""
+    answered: what OpenSearch answered failed writes with (_answered); an _Answers with
+    conflicts makes the step incomplete, or failed when it wrote nothing (_conflicted)."""
     reasons = []
     if consecutive_failures >= _MAX_CONSECUTIVE_FAILURES or (
         consecutive_failures and not succeeded
@@ -171,8 +198,14 @@ def _loop_result(
         )
         more = [f"and {len(cut) - _NAMED} more"] if len(cut) > _NAMED else []
         counts["unwritten_at_time_limit"] = cut[:_NAMED] + more
+    conflicts = getattr(answered, "conflicts", 0)
     if reasons:
+        if conflicts:  # named too, beside what failed
+            reasons.append(_conflicted(conflicts, "verdicts were written", 0, {})["reason"])
+            counts["version_conflicts"] = conflicts
         return {"status": "failed", "reason": "; ".join(reasons), **counts}
+    if conflicts:
+        return _conflicted(conflicts, "verdicts were written", counts.get("enriched"), counts)
     return {"status": "complete", **counts}
 
 
@@ -313,7 +346,8 @@ def _enrich(client, case_id, on_progress, audit, deadline, write_deadline, run) 
     if _ended(results, run, case_id, "clearing retired stamps"):
         return results
     if deadline is not None and time.monotonic() >= deadline:  # nothing after it can start
-        done = results["_cleared"]["status"] == "complete"  # it may finish at the limit
+        cleared = results["_cleared"]  # it may finish at the limit; with conflicts, ran to its end
+        done = cleared["status"] == "complete" or "version_conflicts" in cleared
         results["_mapped"] = [{"index": every, "error": _NOT_STARTED}]  # named, not done
         results["_stopped" if done else "_cleared"] = {
             "status": "failed",
@@ -632,7 +666,7 @@ def _enrich_file_artifact(
     plain = {p: v for p, v in verdicts.items() if "verdict" in v}
     unwritten: dict = {}
     cut: list = []
-    answered: list = []
+    answered = _Answers()
     enriched, write_failures = _batch_stamp_verdicts(
         client, index_pattern, path_field, plain, query, unwritten, write_deadline, cut, answered
     )
@@ -891,6 +925,7 @@ def _batch_stamp_verdicts(
                         },
                     },
                     by=by,
+                    answered=answered,
                     requests_per_second=1000,
                 )
             except Exception as e:
@@ -956,16 +991,24 @@ def _clear_stamps(client, case_ix, deadline=None):
     ]
     from opensearchpy.exceptions import NotFoundError
 
-    cleared = 0
+    cleared, answered = 0, _Answers()
     for index, query in scopes:
         try:
             cleared += _ubq_to_completion(
-                client, index=index, body={"query": query, "script": script}, deadline=deadline
+                client,
+                index=index,
+                body={"query": query, "script": script},
+                deadline=deadline,
+                answered=answered,
             )
         except NotFoundError:
             continue  # no such index: no stamps in it to clear
         except Exception as e:
             return {"status": "failed", "reason": f"retired stamps could not be cleared: {e}"}
+    if answered.conflicts:  # those keep their retired stamps
+        return _conflicted(
+            answered.conflicts, "retired stamps were cleared", cleared, {"cleared": cleared}
+        )
     return {"status": "complete", "cleared": cleared}
 
 
@@ -973,7 +1016,7 @@ _CLEAR_WAIT = 3600  # seconds a clear may take before triage gives up on it
 
 
 def _ubq_to_completion(
-    client, index, body, wait=_CLEAR_WAIT, poll=1.0, deadline=None, by=None, **kw
+    client, index, body, wait=_CLEAR_WAIT, poll=1.0, deadline=None, by=None, answered=None, **kw
 ) -> int:
     """Run an update_by_query as a task and wait for it, returning its count.
 
@@ -983,7 +1026,8 @@ def _ubq_to_completion(
     gives the true count, and nothing after it starts first. A deadline (a
     time.monotonic() value) ends the wait and each request at it as well. `by`
     is stricter, for a stamp write: one its first poll would cut doesn't
-    start, every request it makes ends by it, and one it stops raises _TimeLimit."""
+    start, every request it makes ends by it, and one it stops raises _TimeLimit.
+    answered (an _Answers) gets the documents it left on a version conflict."""
     if by is not None:
         if by - time.monotonic() < poll + 1:  # the cut below, at its first poll
             raise _TimeLimit(_NOT_STARTED)
@@ -1007,7 +1051,7 @@ def _ubq_to_completion(
     )
     task = resp.get("task")
     if not task:  # nothing matched an index: no task was started
-        return _applied(resp).get("updated", 0)
+        return _applied(resp, answered).get("updated", 0)
     end = time.monotonic() + wait if deadline is None else min(time.monotonic() + wait, deadline)
     while True:
         status = client.tasks.get(task_id=task, **limit())
@@ -1016,7 +1060,7 @@ def _ubq_to_completion(
                 kind = error.get("type") if isinstance(error, dict) else None
                 what = error.get("reason", error) if isinstance(error, dict) else error
                 raise _Unapplied(str(what), [kind] if kind else [])
-            return _applied(status.get("response", {})).get("updated", 0)
+            return _applied(status.get("response", {}), answered).get("updated", 0)
         if by is not None and time.monotonic() + poll + 1 > end:  # no poll that would end past it
             raise _TimeLimit(_CUT_OFF)
         if time.monotonic() > end:
@@ -1205,6 +1249,7 @@ def _stamp_by_hash(
                     },
                 },
                 by=by,
+                answered=answered,
                 requests_per_second=1000,
             )
         except Exception as e:
@@ -1287,7 +1332,7 @@ def _enrich_services(client, index, query, extract, artifact_name, on_progress=N
     if on_progress:
         on_progress("triage_start", artifact=artifact_name)
     enriched = write_failures = consecutive_failures = unanswered = 0
-    answered: list = []
+    answered = _Answers()
     succeeded = False
     for (name, image_path), ids in groups.items():
         if consecutive_failures >= _MAX_CONSECUTIVE_FAILURES:
@@ -1310,6 +1355,7 @@ def _enrich_services(client, index, query, extract, artifact_name, on_progress=N
             }
             resp = _ubq(
                 client,
+                answered,
                 index=index,
                 body={
                     "query": {"ids": {"values": ids}},
@@ -1385,7 +1431,7 @@ def _enrich_registry_run_keys(
     enriched = 0
     write_failures = 0
     cut: list = []
-    answered: list = []
+    answered = _Answers()
     checked = docs = 0
     state = {"failures": 0, "ok": False}
     read_all = True
@@ -1441,7 +1487,7 @@ def _enrich_registry_run_keys(
                     requests_per_second=1000,
                     **_write_limit(write_deadline),
                 )
-                enriched += _applied(resp).get("updated", 0)
+                enriched += _applied(resp, answered).get("updated", 0)
             except Exception as e:
                 write_failures += 1
                 _answered(answered, e)
@@ -1525,7 +1571,7 @@ def _enrich_registry_check_file(
     enriched = 0
     write_failures = 0
     cut: list = []
-    answered: list = []
+    answered = _Answers()
     checked = 0
     state = {"failures": 0, "ok": False}
     for bucket in pages:
@@ -1566,6 +1612,7 @@ def _enrich_registry_check_file(
                 script_lines.append("ctx._source.remove('triage.lolbin')")
             resp = _ubq(
                 client,
+                answered,
                 index=index,
                 body={
                     # Only the documents this loop selected: another rule's
@@ -1647,7 +1694,7 @@ def _enrich_registry_persistence(client, case_ix, on_progress=None, deadline=Non
     no_data: list[str] = []
 
     not_run = 0
-    answered: list = []  # what OpenSearch answered failed rules with (_answered)
+    answered = _Answers()  # what OpenSearch answered failed rules with, and the conflicts
 
     def by_query(**kw):  # inside the tool call's time limit, when it has one
         nonlocal not_run
@@ -1657,7 +1704,8 @@ def _enrich_registry_persistence(client, case_ix, on_progress=None, deadline=Non
                 raise TimeoutError
             kw["request_timeout"] = TimeLeft(min(left, REQUEST_TIMEOUT), deadline)
         try:
-            return _applied(client.update_by_query(**kw))  # documents it failed: not applied
+            # documents it failed: not applied; ones it left on a conflict: in answered
+            return _applied(client.update_by_query(**kw), answered)
         except Exception as e:
             _answered(answered, e)
             raise
@@ -2105,4 +2153,11 @@ def _enrich_registry_persistence(client, case_ix, on_progress=None, deadline=Non
                 "its own limit"
             )
         result.update(status="failed", reason=reason, rules_failed=rules_failed)
+    if answered.conflicts:  # incomplete, or failed when no rule's write was applied
+        what = _conflicted(answered.conflicts, "persistence flags were written", total_updated, {})
+        if result["status"] == "failed":
+            result["reason"] += f"; {what['reason']}"
+        else:
+            result.update(status=what["status"], reason=what["reason"])
+        result["version_conflicts"] = answered.conflicts
     return result
