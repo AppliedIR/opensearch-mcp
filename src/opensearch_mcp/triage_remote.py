@@ -303,6 +303,24 @@ def enrich_remote(
         return _enrich(client, case_id, on_progress, audit, deadline, write_deadline, run)
 
 
+def unfinished(results: dict) -> tuple[dict[str, str], dict[str, str]]:
+    """The steps of an enrich_remote run that failed, and those it left incomplete, each
+    with its reason. A field mapping the cluster refused (`_mapped`, each index with its
+    error) is a failed step: a refused write, as a write's failed documents are."""
+    failed, incomplete = {}, {}
+    for name, r in results.items():
+        if isinstance(r, dict) and r.get("status") == "failed":
+            failed[name] = r.get("reason", "")
+        elif isinstance(r, dict) and r.get("status") == "incomplete":
+            incomplete[name] = r.get("reason", "")
+    refused = [m for m in results.get("_mapped") or [] if isinstance(m, dict)]
+    if refused:
+        failed["_mapped"] = "the checked-value field was not mapped on " + "; ".join(
+            f"{m.get('index')} ({m.get('error')})" for m in refused
+        )
+    return failed, incomplete
+
+
 def _enrich(client, case_id, on_progress, audit, deadline, write_deadline, run) -> dict:
     """enrich_remote's run, watched by `run`."""
     from opensearch_mcp import ops

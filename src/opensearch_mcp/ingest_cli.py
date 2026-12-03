@@ -1962,7 +1962,7 @@ def cmd_scan(args: argparse.Namespace) -> None:
             triage_note = ""
             try:
                 print("\nRunning triage enrichment...")
-                from opensearch_mcp.triage_remote import enrich_remote
+                from opensearch_mcp.triage_remote import enrich_remote, unfinished
 
                 def _triage_progress(event, **kw):
                     if event == "triage_start":
@@ -1982,11 +1982,8 @@ def cmd_scan(args: argparse.Namespace) -> None:
                 total_enriched = sum(
                     r.get("enriched", 0) for r in triage_results.values() if isinstance(r, dict)
                 )
-                failed = [
-                    f"{k} ({r.get('reason', '')})"
-                    for k, r in triage_results.items()
-                    if isinstance(r, dict) and r.get("status") in ("failed", "incomplete")
-                ]
+                failed_steps, partial = unfinished(triage_results)  # a refused mapping too
+                failed = [f"{k} ({why})" for k, why in {**failed_steps, **partial}.items()]
                 if failed:
                     print(
                         f"Triage enrichment incomplete: {total_enriched} documents updated;"

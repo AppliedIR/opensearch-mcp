@@ -4853,19 +4853,26 @@ def idx_enrich_triage(
 
     Requires gateway with windows-triage-mcp backend running.
 
-    Returns status "complete" when every step wrote all it had to, else
-    "incomplete". details has each step's status and reason:
+    Returns status "complete" when every step that ran wrote all it had to,
+    else "incomplete". details has each step's status and reason:
     - failed_artifacts: steps with status "failed" (a read or write failed, the
-      time limit passed, or none of their documents could be written);
+      time limit passed, or none of their documents could be written), and
+      "_mapped" when the cluster refused the checked-value field's mapping on
+      an index (details._mapped lists each index with its error);
     - incomplete_artifacts: steps with status "incomplete" (they wrote some
       documents and left others, e.g. documents that changed while they were
-      written, counted in the step's version_conflicts).
+      written, counted in the step's version_conflicts, which a failed step
+      can carry too).
     Each list appears only when it has a step. Re-run to write the rest.
+    Steps "skipped" (their index isn't there) or "empty" (nothing to check)
+    are reported in details and aren't failures; so are the file and service
+    steps a run without a configured gateway doesn't run (details._gateway
+    says so).
 
     Args:
         case_id: Case to enrich (default: active case).
     """
-    from opensearch_mcp.triage_remote import enrich_remote
+    from opensearch_mcp.triage_remote import enrich_remote, unfinished
 
     cid = case_id or _get_active_case()
     if not cid:
@@ -4891,20 +4898,18 @@ def idx_enrich_triage(
         return results
 
     total_enriched = sum(r.get("enriched", 0) for r in results.values() if isinstance(r, dict))
-    failed = [k for k, r in results.items() if isinstance(r, dict) and r.get("status") == "failed"]
-    # steps that wrote some of their documents and left others on a version conflict
-    partial = [
-        k for k, r in results.items() if isinstance(r, dict) and r.get("status") == "incomplete"
-    ]
+    # failed steps (a refused field mapping too), and those that wrote some of their
+    # documents and left others on a version conflict; each one's reason is in details
+    failed, partial = unfinished(results)
     resp = {
         "status": "incomplete" if failed or partial else "complete",
         "documents_enriched": total_enriched,
         "details": results,
     }
     if failed:
-        resp["failed_artifacts"] = failed
+        resp["failed_artifacts"] = list(failed)
     if partial:
-        resp["incomplete_artifacts"] = partial
+        resp["incomplete_artifacts"] = list(partial)
     from opensearch_mcp import ops
 
     # what the run did: a later fact about its reference step
