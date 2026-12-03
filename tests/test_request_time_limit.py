@@ -666,3 +666,21 @@ def test_a_metadata_timeout_between_the_deadlines_ends_the_run(silent_cluster, s
         "stopped at the index refresh before the checks: OpenSearch did not answer within 10 s"
     ), reason
     _not_started(res, "_cleared", "registry_persistence")
+
+
+@pytest.mark.timeout(LEFT + STEP + 10)
+def test_a_timeout_cut_to_the_deadline_is_the_time_limit(silent_cluster, sent, monkeypatch):
+    """The clear's limit is cut to the tool call's deadline, so its timeout there is the
+    time limit's, not the cluster's: the run doesn't end as unanswered, the clear names it."""
+    client = srv.get_client()
+    client.indices.refresh = lambda **kw: {}  # answered
+    monkeypatch.setattr(triage_remote, "gateway_available", lambda: False)
+    monkeypatch.setattr(triage_remote, "_index", lambda ix, at="": f"case-c1-{at}*")
+    start = time.monotonic()
+    res = triage_remote.enrich_remote(client, "c1", deadline=start + LEFT)
+    assert LEFT - STEP <= time.monotonic() - start <= LEFT + STEP
+    assert len(sent) == 1 and sent[0].endswith("/_update_by_query"), sent  # the clear, no more
+    assert "_not_answering" not in res, res
+    assert res["_cleared"]["reason"].startswith(
+        "stopped at the tool call's time limit while clearing retired stamps"
+    ), res

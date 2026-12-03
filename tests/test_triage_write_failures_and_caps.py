@@ -7,7 +7,7 @@ from __future__ import annotations
 from unittest.mock import MagicMock, patch
 
 import pytest
-from opensearchpy.exceptions import ConnectionTimeout
+from opensearchpy.exceptions import ConnectionTimeout, TransportError
 
 from opensearch_mcp import server as srv
 from opensearch_mcp import triage_remote as tr
@@ -106,6 +106,21 @@ def test_every_persistence_rule_whose_write_fails_is_counted():
     assert res["rules_failed"] == 15, res
 
 
+class ShellUnavailable(StubOS):
+    """The cluster answers the Winlogon Shell rule's write 503; every other rule is applied."""
+
+    def update_by_query(self, index, body, **kw):
+        if body["script"].get("params", {}).get("prefix") == "Winlogon Shell: ":
+            raise TransportError(503, "unavailable_shards_exception", {})
+        return super().update_by_query(index, body, **kw)
+
+
+def test_a_persistence_rule_the_cluster_answers_503_names_the_status():
+    res = tr._enrich_registry_persistence(ShellUnavailable(), "c1")
+    assert (res["status"], res["rules_failed"]) == ("failed", 1), res
+    assert res["reason"] == "1 persistence rules could not be applied (OpenSearch answered 503)"
+
+
 def test_idx_enrich_triage_is_incomplete_when_persistence_writes_fail():
     with (
         patch.object(tr, "gateway_available", return_value=False),
@@ -154,6 +169,24 @@ def test_the_values_of_every_failed_chunk_add_up():
     res = _amcache(ChunkedStub(fail=(1, 3)))
     assert res["write_failures"] == 700, res  # 500 + 200
     assert res["enriched"] == 500, res
+
+
+class Unavailable(ChunkedStub):
+    """The cluster answers the second chunk's write 503, a status a run doesn't retry."""
+
+    def update_by_query(self, index, body, **kw):
+        self.calls += 1
+        if self.calls == 2:
+            raise TransportError(503, "unavailable_shards_exception", {})
+        return {"updated": len(body["query"]["terms"]["FullPath.keyword"])}
+
+
+def test_a_write_the_cluster_answers_503_names_the_status():
+    res = _amcache(Unavailable())
+    assert res["status"] == "failed" and res["write_failures"] == 500, res
+    assert (
+        "500 verdicts could not be written to the index (SUSPICIOUS 500; OpenSearch answered 503)"
+    ) in res["reason"], res
 
 
 class FakeClock:
