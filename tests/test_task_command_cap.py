@@ -19,6 +19,7 @@ from __future__ import annotations
 
 import logging
 import time
+from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
 
 import pytest
@@ -267,5 +268,41 @@ def test_a_count_the_time_limit_stops_counts_every_task_with_no_term(
     docs = _docs(tmp_path, True)
     results, _, _ = request.getfixturevalue("triage")({"case-cmdline-tasks-h1": docs}, {})
     task = results["tasks"]
+    assert (task["status"], task["checked"], task.get("too_long")) == ("failed", 1, 2)
+    assert task["reason"] == UNTOLD
+
+
+def test_a_count_with_no_time_left_is_not_made_and_counts_every_task_with_no_term(
+    request, capped, tmp_path, monkeypatch
+):
+    """The read ends in time, but the clock reaches the deadline before the
+    count: none is sent, as Distinct sends no page then, and that is a count
+    that failed, so every task with no term is counted."""
+    real, count, search, sent = tr.enrich_remote, tr._no_term_tasks, tcl.Cluster.search, []
+    by = time.monotonic() + 600
+
+    def limited(client, case_id, **kw):
+        return real(client, case_id, deadline=by, **kw)
+
+    def late(*args, **kw):  # after the last page, the clock is at the deadline
+        monkeypatch.setattr(tr, "time", SimpleNamespace(monotonic=lambda: by))
+        try:
+            return count(*args, **kw)
+        finally:
+            monkeypatch.setattr(tr, "time", time)
+
+    def counting(self, index=None, body=None, **kw):
+        unread = body.get("query", {}).get("bool", {}).get("must_not", [])
+        if {"exists": {"field": "task.command"}} in unread:  # the count
+            sent.append(body)
+        return search(self, index=index, body=body, **kw)
+
+    monkeypatch.setattr(tr, "enrich_remote", limited)
+    monkeypatch.setattr(tr, "_no_term_tasks", late)
+    monkeypatch.setattr(tcl.Cluster, "search", counting)
+    docs = _docs(tmp_path, True)
+    results, _, _ = request.getfixturevalue("triage")({"case-cmdline-tasks-h1": docs}, {})
+    task = results["tasks"]
+    assert not sent, sent  # no count was asked for
     assert (task["status"], task["checked"], task.get("too_long")) == ("failed", 1, 2)
     assert task["reason"] == UNTOLD
