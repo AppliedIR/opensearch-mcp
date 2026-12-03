@@ -81,6 +81,19 @@ def _cut(by, e: Exception) -> str | None:
     return _CUT_OFF if timed_out and by is not None and time.monotonic() >= by - 1 else None
 
 
+def _answered(statuses: list | None, e: Exception) -> None:
+    """Keep the 5xx status OpenSearch answered a failed write with, once each: a run
+    retries none (client.watch_run), so the step's reason names it."""
+    e = e.__cause__ if isinstance(e, _WriteFailed) else e
+    code = getattr(e, "status_code", None)  # a TransportError's; "N/A" for a lost connection
+    if statuses is not None and isinstance(code, int) and code >= 500 and code not in statuses:
+        statuses.append(code)
+
+
+def _said(statuses: list) -> str:
+    return "OpenSearch answered " + ", ".join(str(code) for code in statuses)
+
+
 def _ubq(client, **kw):
     try:
         return client.update_by_query(**kw)
@@ -95,11 +108,13 @@ def _loop_result(
     write_failures: int = 0,
     unwritten: dict | None = None,
     cut: list | None = None,
+    answered: list | None = None,
     **counts,
 ) -> dict:
     """Not 'complete' when a gateway loop stopped on consecutive call failures,
     when every call it made failed, or when verdict writes failed.
-    unwritten: the failed writes by verdict; cut: those the time limit stopped, named."""
+    unwritten: the failed writes by verdict; cut: those the time limit stopped, named;
+    answered: the 5xx statuses OpenSearch answered failed writes with."""
     reasons = []
     if consecutive_failures >= _MAX_CONSECUTIVE_FAILURES or (
         consecutive_failures and not succeeded
@@ -109,9 +124,10 @@ def _loop_result(
         )
     if write_failures:
         which = ", ".join(f"{v} {n}" for v, n in sorted((unwritten or {}).items()))
+        said = ([which] if which else []) + ([_said(answered)] if answered else [])
         reasons.append(
             f"{write_failures} verdicts could not be written to the index"
-            + (f" ({which})" if which else "")
+            + (f" ({'; '.join(said)})" if said else "")
             + "; re-run idx_enrich_triage to write them"
         )
         counts["write_failures"] = write_failures
@@ -584,12 +600,21 @@ def _enrich_file_artifact(
     plain = {p: v for p, v in verdicts.items() if "verdict" in v}
     unwritten: dict = {}
     cut: list = []
+    answered: list = []
     enriched, write_failures = _batch_stamp_verdicts(
-        client, index_pattern, path_field, plain, query, unwritten, write_deadline, cut
+        client, index_pattern, path_field, plain, query, unwritten, write_deadline, cut, answered
     )
     if by_hash:
         more, failed = _stamp_by_hash(
-            client, index_pattern, path_field, hash_field, by_hash, unwritten, write_deadline, cut
+            client,
+            index_pattern,
+            path_field,
+            hash_field,
+            by_hash,
+            unwritten,
+            write_deadline,
+            cut,
+            answered,
         )
         enriched, write_failures = enriched + more, write_failures + failed
 
@@ -606,7 +631,7 @@ def _enrich_file_artifact(
         _unread(
             _loop_result(
                 consecutive_failures, succeeded, write_failures, unwritten=unwritten, cut=cut,
-                **counts, enriched=enriched,
+                answered=answered, **counts, enriched=enriched,
             ),
             pages,
         ),
@@ -742,6 +767,7 @@ def _batch_stamp_verdicts(
     unwritten: dict | None = None,
     by: float | None = None,
     cut: list | None = None,
+    answered: list | None = None,
 ) -> tuple[int, int]:
     """Batch-stamp verdicts by grouping paths with identical verdicts.
 
@@ -751,7 +777,7 @@ def _batch_stamp_verdicts(
     the call waits on, so one that outlasts the client's read timeout is
     still counted as written. unwritten gets the paths not written, by verdict.
     by (a time.monotonic() value): each write starts and ends before it; cut
-    gets each chunk it stops, named.
+    gets each chunk it stops, named; answered, each 5xx status a write failed with.
     """
     from collections import defaultdict
 
@@ -837,6 +863,7 @@ def _batch_stamp_verdicts(
                 )
             except Exception as e:
                 failed_values += len(chunk)
+                _answered(answered, e)
                 if unwritten is not None:
                     unwritten[verdict_str] = unwritten.get(verdict_str, 0) + len(chunk)
                 if cut is not None and (why := _cut(by, e)):
@@ -1090,13 +1117,21 @@ def _amcache_args(path: str, sha1: str, size: str) -> tuple[dict, str | None]:
 
 
 def _stamp_by_hash(
-    client, index_pattern, path_field, hash_field, by_hash, unwritten=None, by=None, cut=None
+    client,
+    index_pattern,
+    path_field,
+    hash_field,
+    by_hash,
+    unwritten=None,
+    by=None,
+    cut=None,
+    answered=None,
 ) -> tuple[int, int]:
     """Stamp each doc with the answer for its own path and hash; a doc with
     no hash, or an empty one, takes the "" answer. Each write runs as a task
     the call waits on; unwritten gets the paths not written, by verdict (a
-    path whose hashes have different verdicts counts once, as "A/B"). by and
-    cut as for _batch_stamp_verdicts."""
+    path whose hashes have different verdicts counts once, as "A/B"). by,
+    cut and answered as for _batch_stamp_verdicts."""
     source_path = path_field.removesuffix(".keyword")
     source_hash = hash_field.removesuffix(".keyword")
     script = (
@@ -1144,6 +1179,7 @@ def _stamp_by_hash(
         except Exception as e:
             print(f"  WARNING: update_by_query failed: {e}", file=sys.stderr)
             failed += len(chunk)
+            _answered(answered, e)
             if cut is not None and (why := _cut(by, e)):
                 cut.append(f"values {i + 1}-{i + len(chunk)} of {len(paths)} by hash, {why}")
             if unwritten is not None:
@@ -1220,6 +1256,7 @@ def _enrich_services(client, index, query, extract, artifact_name, on_progress=N
     if on_progress:
         on_progress("triage_start", artifact=artifact_name)
     enriched = write_failures = consecutive_failures = unanswered = 0
+    answered: list = []
     succeeded = False
     for (name, image_path), ids in groups.items():
         if consecutive_failures >= _MAX_CONSECUTIVE_FAILURES:
@@ -1259,14 +1296,20 @@ def _enrich_services(client, index, query, extract, artifact_name, on_progress=N
                 requests_per_second=1000,
             )
             enriched += resp.get("updated", 0)
-        except _WriteFailed:
+        except _WriteFailed as e:
             write_failures += 1
+            _answered(answered, e)
         except Exception:
             consecutive_failures += 1
     if on_progress:
         on_progress("triage_done", artifact=artifact_name, checked=len(groups), enriched=enriched)
     result = _loop_result(
-        consecutive_failures, succeeded, write_failures, checked=len(groups), enriched=enriched
+        consecutive_failures,
+        succeeded,
+        write_failures,
+        answered=answered,
+        checked=len(groups),
+        enriched=enriched,
     )
     if unanswered:
         why = f"{unanswered} check_service calls returned no verdict"
@@ -1311,6 +1354,7 @@ def _enrich_registry_run_keys(
     enriched = 0
     write_failures = 0
     cut: list = []
+    answered: list = []
     checked = docs = 0
     state = {"failures": 0, "ok": False}
     read_all = True
@@ -1369,6 +1413,7 @@ def _enrich_registry_run_keys(
                 enriched += resp.get("updated", 0)
             except Exception as e:
                 write_failures += 1
+                _answered(answered, e)
                 if why := _cut(write_deadline, e):
                     cut.append(f"the value {value_data!r}, {why}")
                 print(
@@ -1400,7 +1445,7 @@ def _enrich_registry_run_keys(
         _unread(
             _loop_result(
                 state["failures"], state["ok"], write_failures, cut=cut, checked=checked,
-                enriched=enriched,
+                answered=answered, enriched=enriched,
             ),
             pages,
         ),
@@ -1449,6 +1494,7 @@ def _enrich_registry_check_file(
     enriched = 0
     write_failures = 0
     cut: list = []
+    answered: list = []
     checked = 0
     state = {"failures": 0, "ok": False}
     for bucket in pages:
@@ -1511,6 +1557,7 @@ def _enrich_registry_check_file(
             enriched += resp.get("updated", 0)
         except (_WriteFailed, _TimeLimit) as e:
             write_failures += 1
+            _answered(answered, e)
             if why := _cut(write_deadline, e):
                 cut.append(f"the value {value!r}, {why}")
 
@@ -1531,6 +1578,7 @@ def _enrich_registry_check_file(
             state["ok"],
             write_failures,
             cut=cut,
+            answered=answered,
             checked=checked,
             enriched=enriched,
         ),
@@ -1568,16 +1616,20 @@ def _enrich_registry_persistence(client, case_ix, on_progress=None, deadline=Non
     no_data: list[str] = []
 
     not_run = 0
+    answered: list = []  # the 5xx statuses rules failed with
 
     def by_query(**kw):  # inside the tool call's time limit, when it has one
         nonlocal not_run
-        if deadline is None:
+        if deadline is not None:
+            if (left := deadline - time.monotonic()) < 1:
+                not_run += 1
+                raise TimeoutError
+            kw["request_timeout"] = TimeLeft(min(left, REQUEST_TIMEOUT), deadline)
+        try:
             return client.update_by_query(**kw)
-        if (left := deadline - time.monotonic()) < 1:
-            not_run += 1
-            raise TimeoutError
-        limit = TimeLeft(min(left, REQUEST_TIMEOUT), deadline)
-        return client.update_by_query(**kw, request_timeout=limit)
+        except Exception as e:
+            _answered(answered, e)
+            raise
 
     def _seen(resp, name):  # a rule whose query matched no row had nothing to check
         if not resp.get("total", 0):
@@ -2009,6 +2061,8 @@ def _enrich_registry_persistence(client, case_ix, on_progress=None, deadline=Non
         )
     if rules_failed:
         reason = f"{rules_failed} persistence rules could not be applied"
+        if answered:
+            reason += f" ({_said(answered)})"
         if not_run:
             reason += (
                 f"; {not_run} of them weren't started because the tool call reached its time "
