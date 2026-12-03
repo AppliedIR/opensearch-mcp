@@ -39,6 +39,30 @@ OLD = [
 ]  # fmt: skip
 TEXT = {"mappings": {"properties": {"triage.value": {"type": "text"}, "host.id": {
     "type": "keyword"}, "triage.verdict": {"type": "keyword"}}}}  # fmt: skip
+KEYWORD = {"mappings": {"properties": {"triage.value": {"type": "keyword"}, "host.id": {
+    "type": "keyword"}, "triage.verdict": {"type": "keyword"}}}}  # fmt: skip
+
+
+class _FirstPassTimesOut:
+    """The cluster, except that the triage counts' first pass answers as one that timed out:
+    from only some shards, naming no index. Records what the second pass asked and what the
+    cluster answered it."""
+
+    def __init__(self, client):
+        self.client, self.second, self.answer = client, "", None
+
+    def __getattr__(self, name):
+        return getattr(self.client, name)
+
+    def search(self, index=None, body=None, **kw):
+        got = self.client.search(index=index, body=body, **kw)
+        aggs = (body or {}).get("aggs", {})
+        field = aggs.get("h", {}).get("aggs", {}).get("v", {}).get("terms", {}).get("field")
+        if "p" in aggs:
+            self.second, self.answer = index, got
+        elif field == "triage.value":  # the first pass: the values each host is judged by
+            got = {**got, "timed_out": True}
+        return got
 
 
 def notes(leads) -> dict:
@@ -176,3 +200,27 @@ def test_an_unread_hayabusa_index_is_named_with_the_detections_advice_not_the_tr
     assert not SYNTAX.search(advice), advice
     [triage] = [a for a, (arts, _) in got.items() if arts == ["registry"]]
     assert "idx_search" in triage and "SUSPICIOUS" in triage, got  # the others keep theirs
+
+
+def test_a_second_pass_that_leaves_out_every_index_writes_no_row(rig, monkeypatch):  # noqa: F811
+    """The first pass times out and names no index, so all five are unread and the second
+    pass leaves each one out. The cluster answers that whole and empty (no shard asked, none
+    failed): no row is written, and the one note names all five as missing, not absent."""
+    client, new = rig
+    case = new("gnall")
+    names = [f"delim-all-unread-{i}" for i in range(5)]
+    for n in names:
+        client.indices.create(index=case.index(n), body=KEYWORD)
+    stamp = {"triage.verdict": "SUSPICIOUS", "triage.checked": True, "triage.reason": "why"}
+    put(client, case, [(n, "ALL1", {**stamp, "triage.value": f"C:\\all\\{n}.exe"}) for n in names])
+    seen = _FirstPassTimesOut(client)
+    monkeypatch.setattr(srv, "_get_os", lambda: seen)
+    leads = srv.idx_case_summary(case_id=case.id)["leads"]
+    left_out = {f"-{case.index(n)}" for n in names}
+    assert left_out <= set(seen.second.split(",")), seen.second
+    shards = seen.answer["_shards"]
+    assert (shards["total"], shards["successful"], shards["failed"]) == (0, 0, 0), seen.answer
+    assert all("suspicious" not in h for h in leads.get("hosts", {}).values()), leads
+    [(advice, (artifacts, more))] = notes(leads).items()
+    assert (artifacts, more) == (names, 0), leads
+    assert advice == srv._UNREAD_ADVICE and "not absent" in advice, advice
