@@ -72,17 +72,17 @@ Security	Microsoft-Windows-Security-Auditing	4798	event.type	user,info	-	const	M
 Security	Microsoft-Windows-Security-Auditing	4799	event.type	group,info	-	const	MSL4799 ECS-CAT
 Security	Microsoft-Windows-Security-Auditing	5140,5379	event.type	access	-	const	MSL5140 ECS-CAT
 Security	Microsoft-Windows-Eventlog	1102	event.type	deletion	-	const	MSL1102 ECS-CAT
-Security	Microsoft-Windows-Security-Auditing	4624,4625,4634	winlog.logon.type	LogonType		none	MSL4624 MSL4625 MSL4634
+Security	Microsoft-Windows-Security-Auditing	4624,4625,4634	winlog.logon.type	LogonType	-	none	MSL4624 MSL4625 MSL4634
 Security	Microsoft-Windows-Security-Auditing	4697,4768,4769,4770,4771	service.name	ServiceName	-	none	MSL4697 MSL4768 MSL4769 MSL4770 MSL4771 ECS-SVC
-*	*	*	user.name	TargetUserName,User		name	ECS-U
-*	*	*	user.domain	TargetUserName,User		domain	ECS-U
-*	*	*	user.effective.name	SubjectUserName		none	ECS-UU
-*	*	*	source.ip	IpAddress,Address		ip	ECS-SRC
-*	*	*	process.executable	Image,NewProcessName		none	ECS-P
-*	*	*	process.command_line	CommandLine		none	ECS-P
-*	*	*	process.parent.executable	ParentImage,ParentProcessName		none	ECS-P
-*	*	*	file.path	TargetFilename		none	ECS-F
-*	*	*	script_block_text	ScriptBlockText		none	PS4104
+*	*	*	user.name	TargetUserName,User	-	name	ECS-U
+*	*	*	user.domain	TargetUserName,User	-	domain	ECS-U
+*	*	*	user.effective.name	SubjectUserName	-	none	ECS-UU
+*	*	*	source.ip	IpAddress,Address	-	ip	ECS-SRC
+*	*	*	process.executable	Image,NewProcessName	-	none	ECS-P
+*	*	*	process.command_line	CommandLine	-	none	ECS-P
+*	*	*	process.parent.executable	ParentImage,ParentProcessName	-	none	ECS-P
+*	*	*	file.path	TargetFilename	-	none	ECS-F
+*	*	*	script_block_text	ScriptBlockText	-	none	PS4104
 Security	Microsoft-Windows-Security-Auditing	4625	winlog.logon.failure.status	Status	-	code:logon_failure_status	MSL4625
 Security	Microsoft-Windows-Security-Auditing	4625	winlog.logon.failure.sub_status	SubStatus	-	code:logon_failure_status	MSL4625
 Security	Microsoft-Windows-Security-Auditing	4697	service.type	ServiceType	-	code:service_types	MSL4697 ECS-SVC
@@ -94,6 +94,6 @@ Security	Microsoft-Windows-Security-Auditing	4771	winlog.event_data.StatusDescri
 Security	Microsoft-Windows-Security-Auditing	4776	winlog.event_data.StatusDescription	Status	-	code:ntlm_status	MSL4776 MS-ERREF-NTSTATUS
 Security	Microsoft-Windows-Security-Auditing	4907	winlog.event_data.NewSdSacl{n}Description	NewSd	-	sacl	MSL4907 MS-SDDL MS-ACE MS-SIDSTR
 Security	Microsoft-Windows-Security-Auditing	4907	winlog.event_data.OldSdSacl{n}Description	OldSd	-	sacl	MSL4907 MS-SDDL MS-ACE MS-SIDSTR
-Microsoft-Windows-Sysmon/Operational	Microsoft-Windows-Sysmon	*	sysmon.dns.status	QueryStatus		code:dns_status	MS-SEC-0-499 MS-SEC-1300-1699 MS-SEC-9000-11999
-Microsoft-Windows-Sysmon/Operational	Microsoft-Windows-Sysmon	*	registry.data.type	Details		registry_type	MS-REGTYPES
-Microsoft-Windows-Sysmon/Operational	Microsoft-Windows-Sysmon	*	registry.data.strings	Details		registry_dword	ECS-REG
+Microsoft-Windows-Sysmon/Operational	Microsoft-Windows-Sysmon	*	sysmon.dns.status	QueryStatus	-	code:dns_status	MS-SEC-0-499 MS-SEC-1300-1699 MS-SEC-9000-11999
+Microsoft-Windows-Sysmon/Operational	Microsoft-Windows-Sysmon	*	registry.data.type	Details	-	registry_type	MS-REGTYPES
+Microsoft-Windows-Sysmon/Operational	Microsoft-Windows-Sysmon	*	registry.data.strings	Details	-	registry_dword	ECS-REG

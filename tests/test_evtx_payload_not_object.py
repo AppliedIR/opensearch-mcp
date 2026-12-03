@@ -57,8 +57,8 @@ H = {
     "winlog.channel": "Security",
     "winlog.provider_name": "",
 }
-# the header constants, and the Security channel's module
-LEVEL = {"event.kind": "event", "log.level": "information", "event.module": "security"}
+# the header constants, and the Security channel's module (no Level, so no log.level)
+LEVEL = {"event.kind": "event", "event.module": "security"}
 
 
 @pytest.mark.parametrize(

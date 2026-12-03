@@ -149,6 +149,10 @@ def _sacl(value) -> list[str] | None:
     return [_ace_text(ace) for ace in _sacl_aces(str(value))] or None
 
 
+def _value(text: str) -> str | None:
+    return None if text in ("", "-") else text
+
+
 # What a row's transform makes of a source value; None means no value
 _TRANSFORMS = {
     "none": lambda v: v,
@@ -157,9 +161,10 @@ _TRANSFORMS = {
     "bool": lambda v: {"true": True, "false": False}.get(str(v).strip().lower()),
     "lower": lambda v: str(v).lower(),
     "ip": lambda v: _clean_ip(str(v)),
-    # a DOMAIN\name split splits a string; any other value is the name as given
-    "name": lambda v: (_split(v)[1] or None) if isinstance(v, str) else v,
-    "domain": lambda v: (_split(v)[0] or None) if isinstance(v, str) else None,
+    # a DOMAIN\name split splits a string; any other value is the name as given.
+    # An empty or placeholder half is no value (D6)
+    "name": lambda v: _value(_split(v)[1]) if isinstance(v, str) else v,
+    "domain": lambda v: _value(_split(v)[0]) if isinstance(v, str) else None,
     "realm_name": lambda v: _realm(v)[0] or None,
     "guid": _guid,
     "registry_type": _registry_type,
@@ -326,6 +331,9 @@ _KEYWORD_BITS = {text: bit for bit, text in _KEYWORD_NAMES.items()}
 _FAILURE_BIT, _SUCCESS_BIT = _KEYWORD_BITS["Audit Failure"], _KEYWORD_BITS["Audit Success"]
 # every field the table names, in the order it first names them
 FIELDS_TARGETS = list(dict.fromkeys(row[0] for rows in _FIELDS.values() for row in rows))
+# the rows every record without rows of its own takes, by identity: a keyed
+# row can equal one
+_GENERIC_ROWS = {id(row) for row in _FIELDS.get(("*", "*", "*"), [])}
 
 
 def _rows_for(channel, provider, eid) -> tuple[list, list]:
@@ -406,7 +414,7 @@ def _header(system: dict, provider_name: str) -> dict:
     """The record-header fields OSS Winlogbeat keeps (sys/winevent/event.go):
     an absent or zero number is left out, and so is a code with no name."""
     keywords = _num(system.get("Keywords")) or 0
-    opcode = system.get("Opcode")
+    opcode, level = system.get("Opcode"), system.get("Level")
     task = _TASK_NAMES.get(_num(system.get("Task"))) if provider_name == _AUDITING else None
     correlation, execution = _attrs(system.get("Correlation")), _attrs(system.get("Execution"))
     if keywords & _FAILURE_BIT:
@@ -426,7 +434,7 @@ def _header(system: dict, provider_name: str) -> dict:
         "winlog.version": _long(system.get("Version")) or None,
         "winlog.opcode": None if opcode is None else _OPCODE_NAMES.get(_num(opcode)),
         "winlog.keywords": [n for bit, n in _KEYWORD_NAMES.items() if keywords & bit] or None,
-        "log.level": _LEVEL_NAMES.get(_num(system.get("Level")) or 0),
+        "log.level": None if level is None else _LEVEL_NAMES.get(_num(level)),
         "winlog.activity_id": _guid(correlation.get("ActivityID") or ""),
         "winlog.related_activity_id": _guid(correlation.get("RelatedActivityID") or ""),
         "winlog.process.pid": _long(execution.get("ProcessID")) or None,
@@ -610,12 +618,19 @@ def normalize_event(data: dict) -> dict:
     rows, claimed = _rows_for(system.get("Channel"), provider_name, eid)
     for target in claimed:
         doc.pop(target, None)
-    for target, sources, skip, function in rows:
+    for row in rows:
+        target, sources, skip, function = row
         if function is None:
             doc[target] = list(sources)
             continue
+        # a generic row copies a scalar, as text; a nested value stays raw only
+        generic = id(row) in _GENERIC_ROWS
         for source in sources:
             value = payload.get(source)
+            if generic and isinstance(value, (dict, list)):
+                continue
+            if generic and value is not None:
+                value = str(value)
             if value is None or str(value) in skip:
                 continue
             value = function(value)

@@ -78,8 +78,8 @@ def test_a_minimal_header_leaves_out_what_it_lacks():
     absent = ["event.outcome", "winlog.opcode", "winlog.keywords", "winlog.version",
               "winlog.task", "event.action", "winlog.provider_guid", "winlog.record_id",
               "winlog.activity_id", "winlog.process.pid"]  # fmt: skip
-    present = (doc["log.level"], doc["event.kind"], doc["event.provider"])
-    assert ([k for k in absent if k in doc], present) == ([], ("information", "event", AUDITING))
+    present = (doc["event.kind"], doc["event.provider"])
+    assert ([k for k in absent + ["log.level"] if k in doc], present) == ([], ("event", AUDITING))
 
 
 @pytest.mark.parametrize(
