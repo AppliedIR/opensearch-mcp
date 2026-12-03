@@ -1,9 +1,10 @@
 """A Security event with no rows of its own names its actor in user.effective.name.
 
 The OpenSearch instructions say so: in such an event user.name is TargetUserName
-or absent, and user.effective.name the actor. Both come from the table's `*`
-rows, which every record without rows of its own takes. A DCSync search on
-user.name finds nothing in a 4662 record; the actor is in user.effective.name.
+or absent, user.domain its DOMAIN\\ part, user.effective.name the actor, and
+there is no user.id. All come from the table's `*` rows, which every record
+without rows of its own takes. A DCSync search on user.name or user.domain finds
+nothing in a 4662 record; the actor is in user.effective.name.
 
 The records are synthetic.
 """
@@ -21,24 +22,36 @@ def _rows():
 
 
 def test_the_rows_every_record_takes_put_subject_in_effective_and_target_in_user_name():
-    generic = {r[3]: r[4].split(",") for r in _rows() if r[:3] == ["*", "*", "*"]}
-    assert generic["user.effective.name"] == ["SubjectUserName"]
-    assert generic["user.name"][0] == "TargetUserName"
+    generic = {r[3]: (r[4].split(","), r[6]) for r in _rows() if r[:3] == ["*", "*", "*"]}
+    assert generic["user.effective.name"] == (["SubjectUserName"], "none")
+    assert generic["user.name"][0][0] == "TargetUserName"
+    # user.domain is the domain half of the very value user.name is the name half of
+    assert generic["user.domain"] == (generic["user.name"][0], "domain")
+    assert "user.id" not in generic
 
 
 # 4662: an operation on a directory object (DCSync's replication rights), no
-# TargetUserName; 4740: an account locked out, TargetUserName the account
+# TargetUserName; 4740: an account locked out, TargetUserName the account. The
+# actor's SubjectDomainName and SubjectUserSid fill neither user.domain nor user.id
+_BY = {"SubjectUserSid": "S-1-5-21-1-2-3-1104", "SubjectDomainName": "EXAMPLE"}
 CASES = [
-    ("4662-no-target", 4662, {"SubjectUserName": "eve", "SubjectDomainName": "EXAMPLE"}, ABSENT),
-    ("4740-target", 4740, {"SubjectUserName": "DC01$", "TargetUserName": "asmith"}, "asmith"),
-]
+    ("4662-no-target", 4662, {**_BY, "SubjectUserName": "eve"}, ABSENT, ABSENT),
+    ("4740-target", 4740, {**_BY, "SubjectUserName": "DC01$", "TargetUserName": "asmith"},
+     "asmith", ABSENT),
+    ("4740-domain-target", 4740,
+     {**_BY, "SubjectUserName": "DC01$", "TargetUserName": "CORP\\asmith"}, "asmith", "CORP"),
+]  # fmt: skip
 
 
-@pytest.mark.parametrize("eid, data, name", [c[1:] for c in CASES], ids=[c[0] for c in CASES])
+@pytest.mark.parametrize(
+    "eid, data, name, domain", [c[1:] for c in CASES], ids=[c[0] for c in CASES]
+)
 def test_a_security_event_with_no_rows_of_its_own_has_its_actor_in_user_effective_name(
-    eid, data, name
+    eid, data, name, domain
 ):
     assert not [r for r in _rows() if r[0] == "Security" and str(eid) in r[2].split(",")]
     doc = normalize_event(_record(eid, data))
     assert doc.get("user.name", ABSENT) == name
+    assert doc.get("user.domain", ABSENT) == domain
+    assert "user.id" not in doc
     assert doc.get("user.effective.name") == data["SubjectUserName"]
