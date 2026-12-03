@@ -311,6 +311,9 @@ ROWS = [
     ("kerberos-status-service", _sec(4769, {"Status": "0x1b"}), _KSTAT,
      "KDC_ERR_MUST_USE_USER2USER"),
     ("kerberos-status-etype", _sec(4769, {"Status": "0xe"}), _KSTAT, "KDC_ERR_ETYPE_NOTSUPP"),
+    # each takes only the codes its own page lists: 0x1B is 4769's alone, 0x1D 4768's
+    ("kerberos-status-tgt-lacks", _sec(4768, {"Status": "0x1B"}), _KSTAT, None),
+    ("kerberos-status-service-lacks", _sec(4769, {"Status": "0x1D"}), _KSTAT, None),
     # a pre-authentication failure's code takes 4771's own table, whose names differ
     ("kerberos-status-preauth", _sec(4771, {"Status": "0x18"}), _KSTAT,
      "KDC_ERR_PREAUTH_FAILED"),
@@ -670,8 +673,9 @@ def test_every_cite_a_generic_row_names_has_its_source_and_page():
 CONSTANTS = ["levels", "opcodes", "keywords", "security_tasks", "modules",
              "logon_failure_status", "service_types", "samr_user_account",
              "dns_status", "ace_types", "ace_flags", "ace_rights", "sid_aliases",
-             "kerberos_ticket_options", "kerberos_encryption_types", "kerberos_status",
-             "kerberos_preauth_status", "ntlm_status"]  # fmt: skip
+             "kerberos_ticket_options", "kerberos_encryption_types", "kerberos_tgt_status",
+             "kerberos_service_ticket_status", "kerberos_preauth_status",
+             "ntlm_status"]  # fmt: skip
 
 
 @pytest.mark.parametrize("name", CONSTANTS)
