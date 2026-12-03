@@ -22,6 +22,10 @@ def _nested(depth, escape=True):
 # levels of headroom each way: the probe's stack and parse_and_index's differ by a frame
 # or two, so the depth is kept this far from where either one stops
 SLACK = 25
+# a record sent whole stays this far short of where json.loads, the walk or
+# normalize_event first stops: on py3.11 normalize_event stopped only 4 levels past
+# json.loads (995 and 991, measured outside pytest)
+WHOLE_MARGIN = 100
 
 
 def _stops(where, depth):
@@ -39,6 +43,40 @@ def _stops(where, depth):
     return None
 
 
+def _parsed(where, depth):
+    """The record json.loads makes, its deep value built without json, so normalize_event
+    can be probed past the depth json.loads stops at."""
+    data = json.loads(_record(DEEP, where, 0)["data"])
+    value = "José"
+    for _ in range(depth):
+        value = {"k": value}
+    if where == "System":
+        data["Event"]["System"]["Extra"] = value
+    else:
+        data["Event"]["EventData"]["Blob"] = value
+    return data
+
+
+def _normalize_stop(where):
+    """The shallowest depth normalize_event can't recurse through; None to 20000."""
+
+    def stops(depth):
+        try:
+            parse_evtx.normalize_event(_parsed(where, depth))
+        except RecursionError:
+            return True
+        return False
+
+    hi = 20000
+    if not stops(hi):
+        return None
+    lo = 0  # a flat record: it gets through
+    while hi - lo > 1:
+        mid = (lo + hi) // 2
+        lo, hi = (lo, mid) if stops(mid) else (mid, hi)
+    return hi
+
+
 def _depth(where):
     """The deep record's nesting, and whether the surrogate walk can recurse through it.
     Probed, not assumed: both limits differ by Python version, and the walk's by
@@ -46,18 +84,18 @@ def _depth(where):
     version number. Where json.loads still parses SLACK levels past the shallowest
     depth the walk stops at, that depth plus SLACK: parsed, and too deep to walk.
     Otherwise (json.loads stops first, as on py3.11 with a walk of one frame a level,
-    or the two stop within 2 * SLACK levels of each other) SLACK levels short of the
-    first stop: the deepest record both get through."""
+    or the two stop within 2 * SLACK levels of each other) WHOLE_MARGIN levels short of
+    the first of json.loads, the walk and normalize_event to stop: a deep record all
+    three get through, sent whole."""
     hi = 20000
-    if _stops(where, hi) is None:
-        return hi, True
-    lo = 0  # a flat record: both get through
-    while hi - lo > 1:
-        mid = (lo + hi) // 2
-        lo, hi = (lo, mid) if _stops(where, mid) else (mid, hi)
-    if _stops(where, hi) == "the walk" and _stops(where, hi + 2 * SLACK) == "the walk":
-        return hi + SLACK, False
-    return hi - SLACK, True
+    if _stops(where, hi) is not None:
+        lo = 0  # a flat record: both get through
+        while hi - lo > 1:
+            mid = (lo + hi) // 2
+            lo, hi = (lo, mid) if _stops(where, mid) else (mid, hi)
+        if _stops(where, hi) == "the walk" and _stops(where, hi + 2 * SLACK) == "the walk":
+            return hi + SLACK, False
+    return min(hi, _normalize_stop(where) or hi) - WHOLE_MARGIN, True
 
 
 def _record(i, where=None, depth=None, escape=True):
@@ -101,8 +139,9 @@ def _send(monkeypatch, records, sources=None):
 @pytest.mark.parametrize("where", ["System", "EventData"])
 def test_a_record_too_deep_for_the_walk_is_skipped_and_the_rest_are_sent(monkeypatch, where):
     """Where json.loads parses a record the walk can't recurse through, that record is
-    skipped and counted. Where none exists, the deepest record both get through is
-    walked and sent whole. Either way every other record is sent."""
+    skipped and counted. Where none exists, a deep record json.loads, the walk and
+    normalize_event all get through is walked and sent whole. Either way every other
+    record is sent."""
     depth, walkable = _depth(where)
     records = [_record(i, where, depth) if i == DEEP else _record(i) for i in range(1, N + 1)]
     assert "\\u" in records[DEEP - 1]["data"]
