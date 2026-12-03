@@ -577,3 +577,92 @@ def test_a_request_with_no_deadline_keeps_the_client_retries(unavailable):
         client.search(index="case-c1-evtx", body={})
     assert e.value.status_code == 503
     assert len(seen) == 4  # the request and its three retries
+
+
+OK = b"HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: 2\r\n"
+OK += b"Connection: close\r\n\r\n{}"
+
+
+@pytest.fixture
+def lost_once(tmp_path, monkeypatch):
+    """A node that reads the first request whole and closes with no answer (the answer
+    is lost), then answers every later one at once. Yields each request it read, as the
+    node counts them: a retry inside the client is here too."""
+    listener = socket.socket()
+    listener.bind(("127.0.0.1", 0))
+    listener.listen(64)
+    seen = []
+
+    def serve():
+        while True:
+            try:
+                conn, _ = listener.accept()
+            except OSError:
+                return
+            seen.append(_read_request(conn).split(b"\r\n")[0])  # the request line
+            if len(seen) > 1:
+                conn.sendall(OK)
+            conn.close()
+
+    threading.Thread(target=serve, daemon=True).start()
+    cfg = tmp_path / "opensearch.yaml"
+    cfg.write_text(f"host: http://127.0.0.1:{listener.getsockname()[1]}\nuser: u\npassword: p\n")
+    monkeypatch.setattr(srv, "get_client", lambda: client_mod.get_client(cfg))
+    yield seen
+    listener.shutdown(socket.SHUT_RDWR)
+    listener.close()
+
+
+@pytest.mark.timeout(PROBE_LIMIT + STEP + 10)
+def test_a_connection_lost_once_ends_the_run_though_a_retry_would_be_answered(
+    lost_once, monkeypatch
+):
+    """A lost connection is unanswered even when the node would answer a retry: the
+    refresh is sent once, the run ends there, and nothing more is sent."""
+    monkeypatch.setattr(triage_remote, "gateway_available", lambda: False)
+    monkeypatch.setattr(triage_remote, "_index", lambda ix, at="": f"case-c1-{at}*")
+    res = triage_remote.enrich_remote(srv.get_client(), "c1")
+    assert len(lost_once) == 1 and b"/_refresh" in lost_once[0], lost_once  # sent once
+    reason = res["_not_answering"]["reason"]
+    assert reason.startswith(
+        "stopped at the index refresh before the checks: the connection to OpenSearch failed ("
+    ), reason
+    _not_started(res, "_cleared", "registry_persistence")
+
+
+STAMP = [{"update": {"_index": "case-c1-x", "_id": "1"}}, {"doc": {"triage": {"v": 1}}}]
+
+
+@pytest.mark.timeout(LEFT + STEP + 10)
+@pytest.mark.parametrize("limit", [None, LEFT], ids=["own limit", "time left"])
+def test_a_write_whose_answer_was_lost_is_never_sent_again(lost_once, limit):
+    """The node read the write and its answer never came, so it may have been applied:
+    the run never sends it a second time, and sends nothing after it."""
+    client = srv.get_client()
+    kw = {} if limit is None else {"request_timeout": client_mod.TimeLeft(limit)}
+    with client_mod.watch_run() as run:
+        with pytest.raises(OSConnectionError) as lost:
+            client.bulk(body=STAMP, **kw)
+        with pytest.raises(client_mod.NotSent):
+            client.bulk(body=STAMP, **kw)
+    assert not isinstance(lost.value, client_mod.NotSent) and run.unanswered is lost.value
+    assert len(lost_once) == 1 and b" /_bulk" in lost_once[0], lost_once  # one write, once
+
+
+@pytest.mark.timeout(PROBE_LIMIT + STEP + 10)
+def test_a_metadata_timeout_between_the_deadlines_ends_the_run(silent_cluster, sent, monkeypatch):
+    """The refresh keeps its own 10 s, a limit not cut to either deadline: its timeout is
+    the cluster's, though it comes after the read deadline and before the write deadline."""
+    monkeypatch.setattr(triage_remote, "gateway_available", lambda: False)
+    monkeypatch.setattr(triage_remote, "_index", lambda ix, at="": f"case-c1-{at}*")
+    start = time.monotonic()
+    res = triage_remote.enrich_remote(
+        srv.get_client(), "c1", deadline=start + LEFT, write_deadline=start + 60
+    )
+    assert PROBE_LIMIT - STEP <= time.monotonic() - start <= PROBE_LIMIT + STEP
+    assert len(sent) == 1 and sent[0].endswith("/_refresh"), sent  # the refresh, no more
+    reason = res["_not_answering"]["reason"]
+    assert reason.startswith(
+        "stopped at the index refresh before the checks: OpenSearch did not answer within 10 s"
+    ), reason
+    _not_started(res, "_cleared", "registry_persistence")
