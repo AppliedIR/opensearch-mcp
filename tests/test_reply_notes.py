@@ -93,7 +93,7 @@ def _unpaged(request):  # a list with no offset: the tool, asked for fewer
 
 def _hit_left_out(request):  # no hit fits: each named for idx_get_event
     c, _ = request.getfixturevalue("os_")
-    _hits(c, 1, "x" * 400, fields=100)
+    _hits(c, 1, "x" * 120, fields=400)  # over even with each value cut to 100 characters
     first = srv.idx_search(query="*", index=INDEX, compact=False)
     (named,) = first["not_returned"]
 
@@ -101,7 +101,7 @@ def _hit_left_out(request):  # no hit fits: each named for idx_get_event
         c.get.return_value = c.search.return_value["hits"]["hits"][0]
         pages = _walk(lambda at: srv.idx_get_event(event_id=named["_id"], index=named["_index"],
                                                    offset=at))  # fmt: skip
-        assert {k for p in pages for k in p if k.startswith("f")} == {f"f{i}" for i in range(100)}
+        assert {k for p in pages for k in p if k.startswith("f")} == {f"f{i}" for i in range(400)}
 
     return first["page_note"], rest
 
