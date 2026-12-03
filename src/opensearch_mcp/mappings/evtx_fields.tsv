@@ -51,17 +51,23 @@ Security	Microsoft-Windows-Security-Auditing	4728,4729,4732,4733,4746,4747,4751,
 Security	Microsoft-Windows-Security-Auditing	4728,4729,4732,4733,4746,4747,4751,4752,4756,4757,4761,4762	user.target.group.name	TargetUserName	-	none	MSL4732 MSL4733 MSL4751 MSL4752 MSL-ADGM MSL-ASGM ECS-UU
 Security	Microsoft-Windows-Security-Auditing	4728,4729,4732,4733,4746,4747,4751,4752,4756,4757,4761,4762	user.target.group.domain	TargetDomainName	-	none	MSL4732 MSL4733 MSL4751 MSL4752 MSL-ADGM MSL-ASGM ECS-UU
 Security	Microsoft-Windows-Security-Auditing	4728,4729,4732,4733,4746,4747,4751,4752,4756,4757,4761,4762	user.target.group.id	TargetSid	-,S-1-0-0	none	MSL4732 MSL4733 MSL4751 MSL4752 MSL-ADGM MSL-ASGM ECS-UU
-Security	Microsoft-Windows-Security-Auditing	4624,4625,4634,4647,4648,4768,4769,4771,4776,4778,4779	event.category	authentication	-	const	MSL4624 MSL4625 MSL4634 MSL4647 MSL4648 MSL4768 MSL4769 MSL4771 MSL4776 MSL4778 MSL4779 ECS-CAT
-Security	Microsoft-Windows-Security-Auditing	4672,4720,4722,4723,4724,4725,4726,4727,4728,4729,4730,4731,4732,4733,4734,4735,4737,4738,4744,4745,4746,4747,4748,4749,4750,4751,4752,4753,4754,4755,4756,4757,4758,4759,4760,4761,4762,4763,4764,4767,4781,4798,4799,5379	event.category	iam	-	const	MSL4672 MSL4720 MSL4722 MSL4723 MSL4724 MSL4725 MSL4726 MSL4731 MSL4732 MSL4733 MSL4734 MSL4735 MSL4738 MSL4749 MSL4750 MSL4751 MSL4752 MSL4753 MSL4764 MSL4767 MSL4781 MSL4798 MSL4799 MSL-ADGM MSL-ASGM ECS-CAT
-Security	Microsoft-Windows-Security-Auditing	4611,4616,4697,4719,4907	event.category	configuration	-	const	MSL4611 MSL4616 MSL4697 MSL4719 MSL4907 ECS-CAT
+Security	Microsoft-Windows-Security-Auditing	4624,4625,4634,4647,4648,4768,4769,4771,4776	event.category	authentication	-	const	MSL4624 MSL4625 MSL4634 MSL4647 MSL4648 MSL4768 MSL4769 MSL4771 MSL4776 ECS-CAT
+Security	Microsoft-Windows-Security-Auditing	4778	event.category	session	-	const	MSL4778 ECS-CAT
+Security	Microsoft-Windows-Security-Auditing	4779	event.category	session	-	const	MSL4779 ECS-CAT
+Security	Microsoft-Windows-Security-Auditing	4672	event.category	session	-	const	MSL4672 ECS-CAT
+Security	Microsoft-Windows-Security-Auditing	4720,4722,4723,4724,4725,4726,4727,4728,4729,4730,4731,4732,4733,4734,4735,4737,4738,4744,4745,4746,4747,4748,4749,4750,4751,4752,4753,4754,4755,4756,4757,4758,4759,4760,4761,4762,4763,4764,4767,4781,4798,4799	event.category	iam	-	const	MSL4720 MSL4722 MSL4723 MSL4724 MSL4725 MSL4726 MSL4731 MSL4732 MSL4733 MSL4734 MSL4735 MSL4738 MSL4749 MSL4750 MSL4751 MSL4752 MSL4753 MSL4764 MSL4767 MSL4781 MSL4798 MSL4799 MSL-ADGM MSL-ASGM ECS-CAT
+Security	Microsoft-Windows-Security-Auditing	4611	event.category	iam	-	const	MSL4611 ECS-CAT
+Security	Microsoft-Windows-Security-Auditing	4616,4719,4907	event.category	configuration	-	const	MSL4616 MSL4719 MSL4907 ECS-CAT
+Security	Microsoft-Windows-Security-Auditing	4697	event.category	configuration	-	const	MSL4697 ECS-CAT
 Security	Microsoft-Windows-Security-Auditing	4688	event.category	process	-	const	MSL4688 ECS-CAT
 Security	Microsoft-Windows-Security-Auditing	5140	event.category	network,file	-	const	MSL5140 ECS-CAT
 Security	Microsoft-Windows-Eventlog	1102	event.category	configuration	-	const	MSL1102 ECS-CAT
 Security	Microsoft-Windows-Security-Auditing	4624,4625,4648,4688,4768,4769,4771,4776,4778	event.type	start	-	const	MSL4624 MSL4625 MSL4648 MSL4688 MSL4768 MSL4769 MSL4771 MSL4776 MSL4778 ECS-CAT
 Security	Microsoft-Windows-Security-Auditing	4634,4647,4779	event.type	end	-	const	MSL4634 MSL4647 MSL4779 ECS-CAT
-Security	Microsoft-Windows-Security-Auditing	4672	event.type	admin	-	const	MSL4672 ECS-CAT
-Security	Microsoft-Windows-Security-Auditing	4611,4616,4719,4907	event.type	change	-	const	MSL4611 MSL4616 MSL4719 MSL4907 ECS-CAT
-Security	Microsoft-Windows-Security-Auditing	4697	event.type	installation	-	const	MSL4697 ECS-CAT
+Security	Microsoft-Windows-Security-Auditing	4672	event.type	info	-	const	MSL4672 ECS-CAT
+Security	Microsoft-Windows-Security-Auditing	4611	event.type	admin,change	-	const	MSL4611 ECS-CAT
+Security	Microsoft-Windows-Security-Auditing	4616,4719,4907	event.type	change	-	const	MSL4616 MSL4719 MSL4907 ECS-CAT
+Security	Microsoft-Windows-Security-Auditing	4697	event.type	creation	-	const	MSL4697 ECS-CAT
 Security	Microsoft-Windows-Security-Auditing	4720	event.type	user,creation	-	const	MSL4720 ECS-CAT
 Security	Microsoft-Windows-Security-Auditing	4722,4723,4724,4725,4738,4767,4781	event.type	user,change	-	const	MSL4722 MSL4723 MSL4724 MSL4725 MSL4738 MSL4767 MSL4781 ECS-CAT
 Security	Microsoft-Windows-Security-Auditing	4726	event.type	user,deletion	-	const	MSL4726 ECS-CAT
@@ -70,7 +76,7 @@ Security	Microsoft-Windows-Security-Auditing	4727,4731,4744,4749,4754,4759	event
 Security	Microsoft-Windows-Security-Auditing	4730,4734,4748,4753,4758,4763	event.type	group,deletion	-	const	MSL4734 MSL4753 MSL-ADGM MSL-ASGM ECS-CAT
 Security	Microsoft-Windows-Security-Auditing	4798	event.type	user,info	-	const	MSL4798 ECS-CAT
 Security	Microsoft-Windows-Security-Auditing	4799	event.type	group,info	-	const	MSL4799 ECS-CAT
-Security	Microsoft-Windows-Security-Auditing	5140,5379	event.type	access	-	const	MSL5140 ECS-CAT
+Security	Microsoft-Windows-Security-Auditing	5140	event.type	access	-	const	MSL5140 ECS-CAT
 Security	Microsoft-Windows-Eventlog	1102	event.type	deletion	-	const	MSL1102 ECS-CAT
 Security	Microsoft-Windows-Security-Auditing	4624,4625,4634	winlog.logon.type	LogonType	-	none	MSL4624 MSL4625 MSL4634
 Security	Microsoft-Windows-Security-Auditing	4697,4768,4769,4770,4771	service.name	ServiceName	-	none	MSL4697 MSL4768 MSL4769 MSL4770 MSL4771 ECS-SVC
