@@ -146,7 +146,7 @@ def test_a_silent_cluster_fails_each_query_tool_at_the_probe_limit(silent_cluste
     text = _reply(QUERY_TOOLS[tool])
     elapsed = time.monotonic() - start
     assert PROBE_LIMIT - STEP <= elapsed <= PROBE_LIMIT + STEP  # waited the probe, no more
-    assert "OpenSearch not running or not reachable" in text
+    assert "OpenSearch is not answering: " in text and srv._ASK_STATUS in text
 
 
 def test_the_status_probes_keep_their_own_limit(monkeypatch):
