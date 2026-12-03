@@ -229,6 +229,13 @@ ROWS = [
     ("level-missing", _sec(4624, {}), "log.level", None),
     ("level-not-a-number", _sys(_sec(4624, {}), Level="high"), "log.level", None),
     ("level-zero", _sys(_sec(4624, {}), Level="0"), "log.level", "information"),
+    # Microsoft's standard keyword bits and opcodes, as the cited pages list them
+    ("keyword-wdi-context", _sys(_sec(4624, {}), Keywords="0x2000000000000"),
+     "winlog.keywords", ["WDI Context"]),
+    # holds on the code before this change: bit 52 is Audit Failure alone
+    ("keyword-audit-failure-alone", _sys(_sec(4625, {}), Keywords="0x10000000000000"),
+     "winlog.keywords", ["Audit Failure"]),
+    ("opcode-receive", _sys(_sec(4624, {}), Opcode="240"), "winlog.opcode", "Receive"),
     ("entity-id", _sysmon(1, {"ProcessGuid": _PGUID}), "process.entity_id", _PGUID),
     ("pid", _sysmon(1, {"ProcessId": "12732"}), "process.pid", 12732),
     ("md5", _sysmon(1, {"Hashes": "MD5=12BBD805189F0097AC8014343A02BCEF,SHA256=AA"}),
