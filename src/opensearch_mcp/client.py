@@ -27,9 +27,15 @@ _WORK = "/_search /_count /_doc/ /_mget /_bulk _by_query /_tasks/ /_field_caps".
 
 
 class TimeLeft(float):
-    """A request limit that is what is left of a tool call's time limit. Its
-    retries share it: none starts past it, and each waits only what is left.
-    Any other limit keeps opensearch-py's retries, each with the whole limit."""
+    """A request limit that is what is left of a tool call's time limit, `by` that limit
+    (a time.monotonic() value). Its retries share it: none starts past it, and each waits
+    only what is left. Any other limit keeps opensearch-py's retries, each with the whole
+    limit."""
+
+    def __new__(cls, seconds, by=None):
+        left = super().__new__(cls, seconds)
+        left.by = by  # the deadline this request was cut to: its timeout near it is the run's
+        return left
 
 
 _one_attempt = contextvars.ContextVar("one_attempt", default=False)
@@ -46,16 +52,16 @@ class NotSent(Unreachable):
 
 class RunWatch:
     """A run that sends nothing more once the cluster leaves a request unanswered: a lost
-    connection, or a timeout that isn't the run's own time limit (one within a second of
-    one of its deadlines, time.monotonic() values). The first is kept in `unanswered`."""
+    or refused connection, or a timeout that isn't the run's own time limit. A timeout is
+    that limit only when its own request was cut to it (a TimeLeft `by` it) and came within
+    a second of it. The first is kept in `unanswered`."""
 
-    def __init__(self, *deadlines):
-        self.deadlines = [d for d in deadlines if d is not None]
+    def __init__(self):
         self.unanswered: Exception | None = None
 
     def saw(self, e: Exception) -> None:
-        now = time.monotonic()
-        if isinstance(e, ConnectionTimeout) and any(now >= d - 1 for d in self.deadlines):
+        by = getattr(getattr(e, "limit", None), "by", None)  # the deadline it was cut to
+        if isinstance(e, ConnectionTimeout) and by is not None and time.monotonic() >= by - 1:
             return  # the run's own time limit, not a cluster that didn't answer
         self.unanswered = self.unanswered or e
 
@@ -64,9 +70,11 @@ _watch: contextvars.ContextVar = contextvars.ContextVar("run_watch", default=Non
 
 
 @contextlib.contextmanager
-def watch_run(*deadlines):
-    """The requests sent in this block, on any client, as one RunWatch."""
-    run = RunWatch(*deadlines)
+def watch_run():
+    """The requests sent in this block, on any client, as one RunWatch. Each is sent once,
+    never retried: a lost connection is unanswered even when a retry would be answered, and
+    a request whose answer was lost, a write above all, is never sent again."""
+    run = RunWatch()
     token = _watch.set(run)
     try:
         yield run
@@ -74,9 +82,14 @@ def watch_run(*deadlines):
         _watch.reset(token)
 
 
+def _retries(transport) -> int:
+    """The retries a request may make: none in a watched run (watch_run), else the client's."""
+    return 0 if _watch.get() is not None else transport._max_retries
+
+
 class _Transport(Transport):
-    max_retries = property(  # none inside a TimeLeft request: it retries itself
-        lambda self: 0 if _one_attempt.get() else self._max_retries,
+    max_retries = property(  # none inside a TimeLeft request (it retries itself) or a run
+        lambda self: 0 if _one_attempt.get() else _retries(self),
         lambda self, n: setattr(self, "_max_retries", n),
     )
 
@@ -104,12 +117,13 @@ class _Transport(Transport):
 
     def _within(self, limit, method, url, params, body, **kw):
         """One attempt at a time, each with what is left of `limit`, retried as
-        opensearch-py retries, as many times, while a second of it is left."""
+        opensearch-py retries, as many times (none in a watched run), while a second of it
+        is left."""
         params.pop("request_timeout", None)
         end = time.monotonic() + limit
         token = _one_attempt.set(True)
         try:
-            for tries_left in range(self._max_retries, -1, -1):
+            for tries_left in range(_retries(self), -1, -1):
                 left = end - time.monotonic()
                 try:
                     return super().perform_request(method, url, dict(params), body, left, **kw)

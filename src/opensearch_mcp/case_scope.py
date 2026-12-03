@@ -324,7 +324,8 @@ class Distinct:
             kw = self.search_kw
             if self.deadline is not None:  # a page waits only for what's left of the deadline
                 left = self.deadline - time.monotonic()
-                kw = {**kw, "request_timeout": TimeLeft(max(1.0, min(REQUEST_TIMEOUT, left)))}
+                limit = TimeLeft(max(1.0, min(REQUEST_TIMEOUT, left)), self.deadline)
+                kw = {**kw, "request_timeout": limit}
             try:
                 resp = self.client.search(index=self.index, body=body, **kw)
                 shards = resp.get("_shards") or {}

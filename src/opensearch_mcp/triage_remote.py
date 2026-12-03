@@ -68,7 +68,7 @@ def _write_limit(by) -> dict:
     left = by - time.monotonic()
     if left < 1:
         raise _TimeLimit(_NOT_STARTED)
-    return {"request_timeout": TimeLeft(min(REQUEST_TIMEOUT, left))}
+    return {"request_timeout": TimeLeft(min(REQUEST_TIMEOUT, left), by)}
 
 
 def _cut(by, e: Exception) -> str | None:
@@ -214,10 +214,11 @@ def enrich_remote(
     On either route, a request the cluster leaves unanswered (a lost connection,
     or a timeout that isn't the time limit) ends the run after its step: every
     later step is named not started, and nothing more is sent (_ended).
+    No request in the run is retried, so none is sent twice (watch_run).
 
     Returns dict with counts per artifact type.
     """
-    with watch_run(deadline, write_deadline) as run:
+    with watch_run() as run:
         return _enrich(client, case_id, on_progress, audit, deadline, write_deadline, run)
 
 
@@ -665,7 +666,7 @@ def _count(
     found, kw, why = None, {}, "no time left"
     if deadline is not None:
         left = deadline - time.monotonic()
-        kw = {"request_timeout": TimeLeft(max(1.0, min(REQUEST_TIMEOUT, left)))}
+        kw = {"request_timeout": TimeLeft(max(1.0, min(REQUEST_TIMEOUT, left)), deadline)}
     if deadline is None or left > 0:
         try:
             found = client.search(
@@ -933,7 +934,8 @@ def _ubq_to_completion(
         if deadline is None:
             return {}
         left = max(1.0, deadline - time.monotonic())
-        return {"request_timeout": TimeLeft(left if by is None else min(REQUEST_TIMEOUT, left))}
+        left = left if by is None else min(REQUEST_TIMEOUT, left)
+        return {"request_timeout": TimeLeft(left, deadline)}
 
     resp = client.update_by_query(
         index=index,
@@ -1574,13 +1576,16 @@ def _enrich_registry_persistence(client, case_ix, on_progress=None, deadline=Non
         if (left := deadline - time.monotonic()) < 1:
             not_run += 1
             raise TimeoutError
-        return client.update_by_query(**kw, request_timeout=TimeLeft(min(left, REQUEST_TIMEOUT)))
+        limit = TimeLeft(min(left, REQUEST_TIMEOUT), deadline)
+        return client.update_by_query(**kw, request_timeout=limit)
 
     def _seen(resp, name):  # a rule whose query matched no row had nothing to check
         if not resp.get("total", 0):
             no_data.append(name)
 
-    probe_limit = 10 if deadline is None else max(1, min(10, deadline - time.monotonic()))
+    probe_limit = 10  # its own short limit, or less when the deadline is nearer
+    if deadline is not None:
+        probe_limit = TimeLeft(max(1, min(10, deadline - time.monotonic())), deadline)
     try:  # no registry index: say so, not "complete, 0"
         client.search(  # a probe: its own short limit
             index=index, body={"size": 0}, allow_no_indices=False, request_timeout=probe_limit
