@@ -254,6 +254,8 @@ def _enrich(client, case_id, on_progress, audit, deadline, write_deadline, run) 
         return results
 
     every = _index(case_ix)  # the case's indices, mapped below
+    if _ended(results, run, case_id, "reading the case's index names"):  # its listings
+        return results
 
     # Stamps this version no longer writes are removed (events other than process
     # creation and 7045, and values of a service key other than ImagePath);
