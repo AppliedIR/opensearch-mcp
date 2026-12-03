@@ -475,7 +475,7 @@ def _enrich_file_artifact(
             continue
         consecutive_failures, succeeded = 0, True
 
-    # the tasks with no term are in the total only: counted over a whole read alone
+    # the tasks with no term are in no bucket: their own count, after a whole read alone
     no_term = None
     if command_line and read_all and pages.error is None and not pages.stopped:
         no_term = _no_term_tasks(
@@ -537,18 +537,45 @@ def _no_term_tasks(
     gap: int,
     deadline: float | None = None,
 ) -> tuple[int, str] | None:
-    """The `gap` tasks with no `field` term (task.command, ignore_above 8191),
-    so in no bucket, as (count, reason); None when there are none. Those with
-    a Command over the cap are counted by process.command_line, a text field
-    the parser fills whenever there is a Command; a task with no Command (a
-    COM handler) has neither. When that count fails, every task with no term
-    is counted, and the reason says it may include tasks with no Command; so
-    too when it timed out or a shard failed, whatever total it gave. Under
-    `deadline` it waits only for what is left, as a Distinct page does, and
-    with none left it isn't made: a count that failed."""
-    if not gap:
-        return None
+    """The tasks with no `field` term (task.command, ignore_above 8191), so in
+    no bucket, as (count, reason); None when there are none. They are counted
+    by their own search after the read: those with a Command over the cap by
+    process.command_line, a text field the parser fills whenever there is a
+    Command; a task with no Command (a COM handler) has neither. When that
+    count fails (see _count), every task with no term is counted as `gap`,
+    the docs the read matched less those its pages held, and the reason says
+    it may include tasks with no Command; that fails the step even at 0."""
     where = f"exists process.command_line and not exists {field}"
+    has_command = {"exists": {"field": "process.command_line"}}
+    n = _count(
+        client,
+        index_pattern,
+        {
+            "bool": {
+                "filter": [{"query_string": {"query": query}}, has_command],
+                "must_not": [{"exists": {"field": field}}],
+            }
+        },
+        deadline,
+    )
+    if n is None:
+        return gap, (
+            f"{gap} tasks have no {field} term (no Command, or one over 8191 characters) and "
+            f"were not checked; find those with a Command with {where}"
+        )
+    if not n:
+        return None
+    return n, (
+        f"{n} tasks have a Command over 8191 characters, so no {field} term, and were not "
+        f"checked; find them with {where}"
+    )
+
+
+def _count(client: OpenSearch, index: str, query: dict, deadline: float | None) -> int | None:
+    """The docs `query` matches, from a search of its own; None when that
+    count failed: it raised, timed out or lost a shard, whatever total it
+    gave. Under `deadline` it waits only for what is left, as a Distinct page
+    does, and with none left it isn't made: a count that failed."""
     found, kw = None, {}
     if deadline is not None:
         left = deadline - time.monotonic()
@@ -556,39 +583,18 @@ def _no_term_tasks(
     if deadline is None or left > 0:
         try:
             found = client.search(
-                index=index_pattern,
+                index=index,
                 allow_no_indices=False,
-                body={
-                    "query": {
-                        "bool": {
-                            "filter": [
-                                {"query_string": {"query": query}},
-                                {"exists": {"field": "process.command_line"}},
-                            ],
-                            "must_not": [{"exists": {"field": field}}],
-                        }
-                    },
-                    "size": 0,
-                    "track_total_hits": True,
-                },
+                body={"query": query, "size": 0, "track_total_hits": True},
                 **kw,
             )
         except Exception:
             found = None
     # a count only some shards made (timed out, or shards failed) is no count: as one that failed
     if found is None or found.get("timed_out") or (found.get("_shards") or {}).get("failed"):
-        return gap, (
-            f"{gap} tasks have no {field} term (no Command, or one over 8191 characters) and "
-            f"were not checked; find those with a Command with {where}"
-        )
-    n = (found.get("hits") or {}).get("total") or 0
-    n = n.get("value", 0) if isinstance(n, dict) else n
-    if not n:
         return None
-    return n, (
-        f"{n} tasks have a Command over 8191 characters, so no {field} term, and were not "
-        f"checked; find them with {where}"
-    )
+    n = (found.get("hits") or {}).get("total") or 0
+    return n.get("value", 0) if isinstance(n, dict) else n
 
 
 def _not_read(no_term: tuple[int, str] | None, result: dict) -> dict:
@@ -1263,12 +1269,18 @@ def _enrich_registry_run_keys(
                     file=sys.stderr,
                 )
 
-    # values with no keyword term (over 256 characters) are in the total only
-    too_long = max(0, pages.total - docs) if read_all and not (pages.error or pages.stopped) else 0
+    # values with no keyword term (over 256 characters) are in no bucket: their own count,
+    # after a whole read alone; one that fails gives the read's gap and fails the step
+    too_long, uncounted = 0, False
+    if read_all and not (pages.error or pages.stopped):
+        unkeyed = {"exists": {"field": "ValueData.keyword"}}
+        n = _count(client, index, {"bool": {**query["bool"], "must_not": [unkeyed]}}, deadline)
+        uncounted = n is None
+        too_long = max(0, pages.total - docs) if uncounted else n
     if not checked and not pages.stopped:
         if pages.error is not None:
             return _search_outcome(pages.error)
-        return _too_long({"status": "empty", "checked": 0}, too_long)
+        return _too_long({"status": "empty", "checked": 0}, too_long, uncounted)
     if on_progress:
         on_progress(
             "triage_done",
@@ -1284,13 +1296,15 @@ def _enrich_registry_run_keys(
             ),
             pages,
         ),
-        too_long,
+        too_long, uncounted,
     )  # fmt: skip
 
 
-def _too_long(result: dict, n: int) -> dict:
-    """A result that also says how many Run-key values were too long to read."""
-    if not n:
+def _too_long(result: dict, n: int, uncounted: bool = False) -> dict:
+    """A result that also says how many Run-key values were too long to read.
+    `uncounted`: their count failed, so n is the read's gap, and the step
+    fails even at 0."""
+    if not n and not uncounted:
         return result
     why = (
         f"{n} Run-key values are over 256 characters and were not checked; "

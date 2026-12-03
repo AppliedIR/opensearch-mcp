@@ -53,6 +53,8 @@ class Cluster:
             hit = {"_id": "v1", "_source": {"Name": "s", "Binary (Registry)": "C:\\a.exe"}}
             return {"hits": {"hits": [hit]}}
         if not aggs:
+            if "ValueData.keyword" in str(body.get("query")):  # the count of the unkeyed
+                return {"hits": {"hits": [], "total": {"value": self.unkeyed}}}
             if "event.code" in str(body):
                 hit = {"_id": "e1", "_source": {"winlog.event_data": {"ServiceName": "s"}}}
                 return {"hits": {"hits": [hit]}}
