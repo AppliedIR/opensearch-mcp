@@ -134,19 +134,41 @@ def test_a_task_whose_command_has_no_term_is_counted_and_fails_the_step(
     assert [d["_id"] for d in docs if tcl._match(STATED, d)] == ["long"]  # the query it states
 
 
-def test_when_the_count_fails_every_task_with_no_term_is_counted_and_fails_the_step(
-    request, capped, tmp_path, monkeypatch
-):
+def _count_answers(monkeypatch, answer):
+    """The count of the tasks with a Command and no term answers `answer`: an
+    exception is raised, a dict is the reply; every other search runs."""
     search = tcl.Cluster.search
 
-    def failing(self, index=None, body=None, **kw):  # the count of those with a Command
+    def count(self, index=None, body=None, **kw):
         if {"exists": {"field": "task.command"}} in body["query"].get("bool", {}).get(
             "must_not", []
         ):
-            raise ConnectionError("refused")
+            if isinstance(answer, Exception):
+                raise answer
+            return answer
         return search(self, index=index, body=body, **kw)
 
-    monkeypatch.setattr(tcl.Cluster, "search", failing)
+    monkeypatch.setattr(tcl.Cluster, "search", count)
+
+
+ZERO = {"hits": {"total": {"value": 0}, "hits": []}}  # a count of 0
+
+
+@pytest.mark.parametrize(
+    "answer",
+    [
+        ConnectionError("refused"),
+        {**ZERO, "timed_out": True, "_shards": {"total": 1, "failed": 0}},
+        {**ZERO, "timed_out": False, "_shards": {"total": 2, "failed": 1}},
+    ],
+    ids=["refused", "timed out", "a shard failed"],
+)
+def test_when_the_count_fails_every_task_with_no_term_is_counted_and_fails_the_step(
+    request, capped, tmp_path, monkeypatch, answer
+):
+    """A count that raised, timed out or lost a shard is no count, whatever
+    its total: every task with no term is counted, never none."""
+    _count_answers(monkeypatch, answer)
     docs = _docs(tmp_path, True)
     results, _, _ = request.getfixturevalue("triage")({"case-cmdline-tasks-h1": docs}, {})
     task = results["tasks"]
@@ -179,3 +201,14 @@ def test_tasks_with_no_command_alone_leave_the_step_as_it_was(
     assert len(counted) == 1  # the gap was counted, and none of it has a Command
     assert (task["status"], task["checked"]) == (status, short)
     assert "too_long" not in task and "reason" not in task
+
+
+def test_a_whole_count_of_0_leaves_the_step_as_it_was(request, capped, tmp_path, monkeypatch):
+    """Every shard answered in time and none has a Command with no term: the
+    tasks with no term have no Command (a COM handler), and nothing fails."""
+    _count_answers(monkeypatch, {**ZERO, "timed_out": False, "_shards": {"total": 1, "failed": 0}})
+    docs = _docs(tmp_path, True)
+    results, _, _ = request.getfixturevalue("triage")({"case-cmdline-tasks-h1": docs}, {})
+    task = results["tasks"]
+    assert task["status"] != "failed" and task.get("too_long", 0) == 0, task
+    assert "task.command term" not in task.get("reason", ""), task
