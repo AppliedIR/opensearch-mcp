@@ -18,7 +18,8 @@
           "type": "keyword"
         },
         "task.command": {
-          "type": "keyword"
+          "type": "keyword",
+          "ignore_above": 8191
         },
         "task.arguments": {
           "type": "text"
