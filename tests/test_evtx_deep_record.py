@@ -16,21 +16,53 @@ N, DEEP = 5, 3
 
 def _nested(depth, escape=True):
     text = '"Jos\\u00e9"' if escape else '"rig"'  # a \u escape: the record takes the walk
-    for _ in range(depth):
-        text = '{"k": ' + text + "}"
-    return text
+    return '{"k": ' * depth + text + "}" * depth
 
 
-def _depth():
-    """The deepest nesting json.loads still parses here and the walk cannot recurse
-    through: py3.12's json goes deeper than its recursion limit, py3.10's does not."""
-    for depth in (5000, 700):
-        try:
-            json.loads(_nested(depth))
-        except RecursionError:
-            continue
-        return depth
-    pytest.fail("json.loads parses neither depth")
+# levels of headroom each way: the probe's stack and parse_and_index's differ by a frame
+# or two, so the depth is kept this far from where either one stops
+SLACK = 25
+
+
+def _stops(where, depth):
+    """Which of json.loads and the surrogate walk can't recurse through a record with
+    a \\u escape nested `depth` levels deep, json.loads first; None if both can."""
+    data = _record(DEEP, where, depth)["data"]
+    try:
+        data = json.loads(data)
+    except RecursionError:
+        return "json.loads"
+    try:
+        parse_evtx._visible_surrogates(data)
+    except RecursionError:
+        return "the walk"
+    return None
+
+
+def _depth(where):
+    """A nesting json.loads parses here and the surrogate walk can't recurse through.
+    It is probed, not assumed: both limits differ by Python version, and the walk's by
+    sift-common too (one frame a level, or two in a py3.11 comprehension), under one
+    version number. The shallowest depth the walk stops at, plus SLACK, with json.loads
+    still parsing SLACK levels deeper; the test skips where no such depth exists."""
+    hi = 20000
+    if _stops(where, hi) is None:
+        pytest.skip(f"json.loads and the surrogate walk both get through {hi} levels here")
+    lo = 0  # a flat record: both get through
+    while hi - lo > 1:
+        mid = (lo + hi) // 2
+        lo, hi = (lo, mid) if _stops(where, mid) else (mid, hi)
+    if _stops(where, hi) == "json.loads":
+        pytest.skip(
+            f"json.loads stops at {hi} levels, before the surrogate walk: no record here"
+            " is both parsed and too deep to walk"
+        )
+    if _stops(where, hi + 2 * SLACK) != "the walk":
+        pytest.skip(
+            f"json.loads stops within {2 * SLACK} levels of the surrogate walk ({hi}):"
+            " too close to tell which one parse_and_index would stop at"
+        )
+    return hi + SLACK
 
 
 def _record(i, where=None, depth=None, escape=True):
@@ -41,7 +73,7 @@ def _record(i, where=None, depth=None, escape=True):
         '"Provider": {"#attributes": {"Name": "Microsoft-Windows-Security-Auditing"}}'
     )
     event_data = '{"SubjectUserName": "rig", "NewProcessName": "C:\\\\a.exe"'
-    deep = _nested(depth or _depth(), escape) if where else ""
+    deep = _nested(depth, escape) if where else ""
     if where == "System":
         system += ', "Extra": ' + deep
     if where == "EventData":
@@ -70,7 +102,8 @@ def _send(monkeypatch, records):
 
 @pytest.mark.parametrize("where", ["System", "EventData"])
 def test_a_record_too_deep_for_the_walk_is_skipped_and_the_rest_are_sent(monkeypatch, where):
-    records = [_record(i, where) if i == DEEP else _record(i) for i in range(1, N + 1)]
+    depth = _depth(where)
+    records = [_record(i, where, depth) if i == DEEP else _record(i) for i in range(1, N + 1)]
     assert "\\u" in records[DEEP - 1]["data"]
     counts, ids = _send(monkeypatch, records)
     assert counts == (N - 1, 1, 0)
