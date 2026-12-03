@@ -544,6 +544,24 @@ def test_a_hit_that_fits_only_beside_index_names_cut_is_named_and_they_stay_whol
     assert resp["failed_indices"] == failed  # every name whole
 
 
+def test_a_bucket_that_fits_only_with_the_reply_cut_below_500_characters_is_returned_cut(os_):
+    """Nothing names a bucket left out, so the one bucket is returned cut, with the reply's
+    own fields cut below 500 characters beside it, rather than none and a note to narrow."""
+    c, _ = os_
+    failed = [f"{INDEX}-{i:03d}-" + "q" * 190 for i in range(150)]  # about 34 KB of names
+    shards = {"total": 150, "successful": 0, "failed": 150,
+              "failures": [e for i in failed for e in psa.failures(i, "boom")]}  # fmt: skip
+    long = "k" * 2_000
+    agg = {"agg": {"buckets": [{"key": long, "doc_count": 7}]}}
+    c.search.return_value = {"_shards": shards, "hits": {"total": {"value": 7}, "hits": []},
+                             "aggregations": agg}  # fmt: skip
+    resp = _aggregate()
+    assert len(_sent(resp)) <= LIMIT
+    (b,) = resp["buckets"]  # the one bucket, cut
+    assert b["count"] == 7 and b["key"].endswith("...") and long.startswith(b["key"][:-3])
+    assert resp["_cut"]["buckets[0].key"] == 2_000
+
+
 def test_a_list_that_fits_only_cut_below_500_characters_keeps_every_entry():
     lines = [f"{i:03d}" + "w" * 600 for i in range(100)]  # over at 500 each, under at 100
     resp, kept = srv._fit_pages(lambda n: {"audit_id": "aid-9", "warnings": lines}, 0, 0)
