@@ -309,6 +309,16 @@ def test_a_name_cut_under_a_list_is_returned_whole_by_its_path_in_the_hit(os_):
         assert got == [{"keys": [*at, KEY], "value": "v"}, {"keys": [*at, NEAR], "value": "w"}]
 
 
+def test_field_set_to_a_path_through_a_list_returns_the_value_there(os_):
+    """[i] reaches a list's item, as _cut names write it: the value whole."""
+    c, _ = os_
+    _doc(c, {"x": [{"y": "first"}, {"y": "z" * 40_000}]})
+    assert _named("x[1]") == {"y": "z" * 40_000}
+    field = "x[1].y"
+    pages = _walk(lambda at: srv.idx_get_event(event_id="d1", index=INDEX, field=field, offset=at))
+    assert "".join(p["value"] for p in pages) == "z" * 40_000
+
+
 def test_field_set_to_a_name_as_cut_keeps_the_note_for_its_own_cut_echo(os_):
     """The name as cut is over 500 characters, so the reply's echo of field is cut
     too: its _note says what _cut holds and what value holds, both."""
