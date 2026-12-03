@@ -265,22 +265,34 @@ ROWS = [
     ("t-logon", "T4624", "winlog.logon.type", "10"),
     ("t-failed", "T4625", "winlog.logon.type", "10"),
     ("t-logoff", "T4634", "winlog.logon.type", "10"),
-    ("c-iam", "F4672", "event.category", ["iam"]),
+    ("c-session", "F4672", "event.category", ["session"]),
     ("c-config", "F4697", "event.category", ["configuration"]),
+    ("c-config-policy", "F4719", "event.category", ["configuration"]),
     ("c-share", "F5140", "event.category", ["network", "file"]),
     ("c-cleared", "U1102", "event.category", ["configuration"]),
     ("c-start", "F4768", "event.type", ["start"]),
     ("c-end", "F4647", "event.type", ["end"]),
-    ("c-admin", "F4672", "event.type", ["admin"]),
+    ("c-info", "F4672", "event.type", ["info"]),
     ("c-change", "F4719", "event.type", ["change"]),
-    ("c-install", "F4697", "event.type", ["installation"]),
+    ("c-service-created", "F4697", "event.type", ["creation"]),
     ("c-create", "F4720", "event.type", ["user", "creation"]),
     ("c-uchange", "F4725", "event.type", ["user", "change"]),
     ("c-delete", "F4726", "event.type", ["user", "deletion"]),
     ("c-gchange", "F4756", "event.type", ["group", "change"]),
     ("c-uinfo", "F4798", "event.type", ["user", "info"]),
-    ("c-access", "F5379", "event.type", ["access"]),
+    ("c-access", "F5140", "event.type", ["access"]),
+    # an id Microsoft documents no page for: no source for a constant
+    ("c-undocumented", "F5379", ("event.category", "event.type"), ABSENT),
     ("c-deletion", "U1102", "event.type", ["deletion"]),
+]  # fmt: skip
+# each id's category and type, compared as sets: its Microsoft event page,
+# and the event types ECS expects for the category
+CATEGORISED = [
+    ("F4611", ["iam"], ["admin", "change"]),
+    ("F4672", ["session"], ["info"]),
+    ("F4697", ["configuration"], ["creation"]),
+    ("C4778", ["session"], ["start"]),
+    ("C4779", ["session"], ["end"]),
 ]  # fmt: skip
 # each id whose Microsoft page names the subject and its logon id
 ROWS += [
@@ -341,6 +353,13 @@ def test_each_record_names_who_acted(rec, field, want):
         assert doc.get(field) == want
 
 
+@pytest.mark.parametrize("rec, category, kind", CATEGORISED, ids=[r[0] for r in CATEGORISED])
+def test_each_id_takes_the_category_and_type_its_page_supports(rec, category, kind):
+    doc = normalize_event(ALL[rec])
+    got = (set(doc.get("event.category") or ()), set(doc.get("event.type") or ()))
+    assert got == (set(category), set(kind))
+
+
 @pytest.mark.parametrize("rec", list(RECORDS), ids=[f"raw-{r}" for r in RECORDS])
 def test_the_event_data_is_kept_as_it_was(rec):
     sent = RECORDS[rec]["Event"]["EventData"]
@@ -388,6 +407,9 @@ def test_table_covered():
     expected = set()
     sources = [(ALL[rec], field, want) for _, rec, field, want in ROWS]
     sources += [(rec, field, want) for _, rec, field, want in PARITY_ROWS if want is not None]
+    sources += [(ALL[rec], field, want) for rec, category, kind in CATEGORISED
+                for field, want in (("event.category", category), ("event.type", kind))
+                ]  # fmt: skip
     for rec, field, want in sources:
         system = rec["Event"]["System"]
         if want is not ABSENT:
