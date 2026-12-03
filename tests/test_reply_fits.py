@@ -262,6 +262,37 @@ def test_a_first_field_name_over_the_limit_is_cut_and_every_field_returned(os_):
     assert [p["_cut_names"] for p in pages if "_cut_names" in p] == [{shown: 40_000}]
 
 
+def _named(field):  # the value of each name field reaches, from every page of idx_get_event
+    pages = _walk(lambda at: srv.idx_get_event(event_id="d1", index=INDEX, field=field, offset=at))
+    return json.loads("".join(p["value"] for p in pages))
+
+
+KEY, NEAR = "k" * 40_000, "k" * 39_999 + "j"  # two names that read the same, cut
+
+
+def test_field_set_to_a_name_as_cut_returns_each_whole_name_and_its_value(os_):
+    c, _ = os_
+    _doc(c, {KEY: "v", NEAR: "w", "ordinary": 42})
+    page = srv.idx_get_event(event_id="d1", index=INDEX)
+    assert len(page["_cut_names"]) == 2 and "idx_get_event" in page["_note"], page.get("_note")
+    for shown in page["_cut_names"]:
+        assert _named(shown) == [{"keys": [KEY], "value": "v"}, {"keys": [NEAR], "value": "w"}]
+
+
+def test_a_name_cut_in_a_search_hit_is_returned_whole_by_its_path_in_the_hit(os_):
+    c, _ = os_
+    src = {"event.code": "1", "winlog": {"event_data": {KEY: "v", NEAR: "w", "ordinary": 42}}}
+    c.get.return_value = hit = {"_id": "d1", "_index": INDEX, "_source": src}
+    c.search.return_value = {"hits": {"total": {"value": 1}, "hits": [hit]}}
+    resp = srv.idx_search(query="*", index=INDEX, compact=False)
+    assert len(resp["_cut_names"]) == 2 and "idx_get_event" in resp["_note"], resp.get("_note")
+    at = ["winlog", "event_data"]
+    for path in resp["_cut_names"]:
+        assert path.startswith("results[0].winlog.event_data."), path
+        got = _named(path.removeprefix("results[0]."))
+        assert got == [{"keys": [*at, KEY], "value": "v"}, {"keys": [*at, NEAR], "value": "w"}]
+
+
 def test_a_name_cut_to_fit_says_so_and_keeps_names_that_cut_alike_apart():
     a, b = "a" * 40_000, "a" * 39_000 + "b"  # both read the same, cut
     out, kept = srv._fit_pages(lambda n: {"e": [{a: 1, b: 2}][:n]}, 1, 0)
