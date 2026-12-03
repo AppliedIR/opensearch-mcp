@@ -530,12 +530,46 @@ ROWS = [
     # holds on the code before this change: the rows above are not vacuous
     ("process-name", _sec(4688, {"NewProcessName": "C:\\x.exe"}), "process.name", "x.exe"),
 ]  # fmt: skip
+
+# every source a Sysmon id without rows of its own reads (its channel's `*` rows
+# and the generic rows), once
+_BASE_DATA = {"QueryStatus": "0", "Details": "DWORD (0x00000001)", "User": "EXAMPLE\\alice",
+              "SubjectUserName": "bob", "IpAddress": "192.0.2.7", "LogonType": "3",
+              "Image": "C:\\Windows\\System32\\cmd.exe", "CommandLine": "cmd.exe /c whoami",
+              "ParentImage": "C:\\Windows\\explorer.exe", "TargetFilename": "C:\\Temp\\a.txt",
+              "ScriptBlockText": "Get-Date"}  # fmt: skip
+# the fields those rows write from it, and the fields derived from those, as
+# written before any Sysmon id had rows of its own
+_BASE_ROWS = {"sysmon.dns.status": "ERROR_SUCCESS", "registry.data.type": "REG_DWORD",
+              "registry.data.strings": ["1"], "user.name": "alice", "user.domain": "EXAMPLE",
+              "user.effective.name": "bob", "source.ip": "192.0.2.7", "winlog.logon.type": "3",
+              "process.executable": "C:\\Windows\\System32\\cmd.exe",
+              "process.command_line": "cmd.exe /c whoami",
+              "process.parent.executable": "C:\\Windows\\explorer.exe",
+              "file.path": "C:\\Temp\\a.txt", "script_block_text": "Get-Date"}  # fmt: skip
+_BASE_DERIVED = {"process.name": "cmd.exe", "process.parent.name": "explorer.exe",
+                 "process.args": ["cmd.exe", "/c", "whoami"], "process.args_count": 3,
+                 "file.name": "a.txt", "file.directory": "C:\\Temp", "file.extension": "txt",
+                 "related.user": ["alice", "bob"], "related.ip": ["192.0.2.7"]}  # fmt: skip
+# a Sysmon id given rows of its own repeats each row it took before (a keyed id
+# takes no wider row): each still writes its field from the same source
+ROWS += [(f"sysmon-kept-{field}", _sysmon(1, _BASE_DATA), field, want)
+         for field, want in _BASE_ROWS.items()]  # fmt: skip
 IDS = [r[0] for r in ROWS]
 
 
 @pytest.mark.parametrize("rec, field, want", [r[1:] for r in ROWS], ids=IDS)
 def test_the_ecs_field(rec, field, want):
     assert normalize_event(rec).get(field) == want
+
+
+# the Sysmon ids with rows of their own write every field they wrote before,
+# with the same value, and no other from a record their new rows don't read
+@pytest.mark.parametrize("eid", [1, 3])
+def test_a_sysmon_id_given_rows_writes_what_it_wrote_before(eid):
+    doc = normalize_event(_sysmon(eid, _BASE_DATA))
+    got = {f: v for f, v in doc.items() if f not in HEADER | CONSTANT | RAW}
+    assert got == {**_BASE_ROWS, **_BASE_DERIVED}
 
 
 # holds on the code before this change: an element child's scalar, non-empty values
