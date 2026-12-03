@@ -168,11 +168,14 @@ ROWS = [
     ("logon-id-zero-kept", _sec(4688, {"SubjectLogonId": "0x0"}), "winlog.logon.id", "0x0"),
     # holds on the code before this change: a placeholder is no logon id
     ("logon-id-placeholder", _sec(4624, {"TargetLogonId": "-"}), "winlog.logon.id", None),
-    # no Microsoft Learn event page names the field for these ids, so no row reads it
+    # no event page of their own, but Microsoft's Audit Security Group Management
+    # page (MSL-ASGM) makes 4728 and 4756 the same as 4732 in every field, and 4732's
+    # page names SubjectLogonId
     ("logon-id-unpaged-4728", _sec(4728, {"SubjectLogonId": "0x3031e"}), "winlog.logon.id",
-     None),
+     "0x3031e"),
     ("logon-id-unpaged-4756", _sec(4756, {"SubjectLogonId": "0x3031e"}), "winlog.logon.id",
-     None),
+     "0x3031e"),
+    # no Microsoft Learn event page names the field for this id, so no row reads it
     ("logon-id-unpaged-5379", _sec(5379, {"SubjectLogonId": "0x3031e"}), "winlog.logon.id",
      None),
     ("service-name-tgt", _sec(4768, {"ServiceName": "krbtgt"}), "service.name", "krbtgt"),
