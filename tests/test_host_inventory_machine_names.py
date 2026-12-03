@@ -26,19 +26,20 @@ pytestmark = pytest.mark.host_gate
 NAMES = 250  # 250 short names, each with a few evidence references
 
 
-def big_machine(case, names=NAMES, evidence=3) -> tuple[str, list[str]]:  # noqa: F811
-    """One machine holding `names` short names, each read from `evidence`
-    files; returns its id and its names in the inventory's order."""
-    u = hi.unit_key("evidence/big")
-    raws = [f"N{i:03d}" for i in range(names)]
-    hi.append_observations(case, [{"kind": "unit", "unit": u, "locator": "evidence/big"}] + [
-        {"kind": "name", "unit": u, "raw": r, "evidence": f"{r}-{e}.evtx", "origin": "artifact"}
-        for r in raws for e in range(evidence)])  # fmt: skip
+def big_machine(case, names=NAMES, evidence=3, host="BIG01", raws=None):  # noqa: F811
+    """One machine, `host`, holding `names` short names (or `raws`), each read
+    from `evidence` files; returns its id and its names in the inventory's
+    order."""
+    u = hi.unit_key(f"evidence/{host}")
+    raws = raws or [f"N{i:03d}" for i in range(names)]
+    hi.append_observations(case, [{"kind": "unit", "unit": u, "locator": f"evidence/{host}"}] + [
+        {"kind": "name", "unit": u, "raw": r, "evidence": f"{r[:8]}-{e}.evtx",
+         "origin": "artifact"} for r in raws for e in range(evidence)])  # fmt: skip
     key = hi.new_machine_key()
     hi.append_decision(case, {"action": "confirm", "examiner": "ex1", "args": {"machines": [
-        {"key": key, "canonical": "BIG01", "pairs": [[u, r] for r in raws]}]}},
+        {"key": key, "canonical": host, "pairs": [[u, r] for r in raws]}]}},
         hi.load(case).obs_offset)  # fmt: skip
-    (m,) = hi.load(case).machines.values()
+    m = hi.load(case).machine_of_key(key)
     return m.id, [raw for _, raw in m.pairs]
 
 
@@ -107,3 +108,41 @@ def test_the_reply_measured_for_250_names(case, monkeypatch):  # noqa: F811
     whole = srv._reply_bytes(inv)
     print(f"{NAMES} names, 3 evidence items each: the reply is {whole:,} bytes")
     assert whole > 32_000, whole
+
+
+def test_several_machines_over_the_cap_share_a_listing_page(case):  # noqa: F811
+    """Each row is cut to its quarter, so one page lists more than one of them
+    within the reply limit, and the listing's pages reach every machine."""
+    made = dict(big_machine(case, host=f"BIG{i:02d}") for i in range(1, 6))
+    seen, offset = [], 0
+    while offset < len(made):
+        inv = srv.idx_host_inventory(offset=offset)
+        assert srv._reply_bytes(inv) <= srv.REPLY_BYTES
+        rows = inv["machines"]
+        assert len(rows) > 1 or offset == len(made) - 1, inv.get("page_note")
+        for row in rows:
+            shown = [n["raw"] for n in row["names"]]
+            assert row["names_total"] == NAMES and "names_note" in row
+            assert 0 < len(shown) < NAMES and shown == made[row["id"]][: len(shown)]
+        seen += [row["id"] for row in rows]
+        offset, last = inv.get("next_offset", offset + 50), offset
+        assert offset > last
+    assert sorted(seen) == sorted(made) and len(seen) == len(made)
+
+
+@pytest.mark.parametrize("n", [9_000, 40_000])  # over the cap; 40,000: over the reply too
+def test_a_first_name_over_the_cap_is_listed_alone_and_cut_only_past_the_reply(case, n):  # noqa: F811
+    """At least one name: a raw name longer than REPLY_BYTES // 4 is the row's one
+    name, whole while the reply holds it, else cut as any long value is."""
+    long = "a" * n
+    mid, raws = big_machine(case, raws=[long, *(f"N{i:03d}" for i in range(10))])
+    inv = srv.idx_host_inventory()
+    assert srv._reply_bytes(inv) <= srv.REPLY_BYTES
+    (row,) = inv["machines"]
+    (name,) = row["names"]
+    assert row["names_total"] == 11 and row["names_note"].startswith("10 more names not shown")
+    if n < srv.REPLY_BYTES:
+        assert name["raw"] == long and "_cut" not in inv
+    else:
+        assert long.startswith(name["raw"][:-3]) and name["raw"].endswith("...")
+        assert inv["_cut"]["machines[0].names[0].raw"] == n
