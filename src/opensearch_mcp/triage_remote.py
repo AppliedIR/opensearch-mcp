@@ -154,19 +154,26 @@ _GATEWAY_STEPS = (
 )  # fmt: skip
 
 
-def _ended(results: dict, run, case_id: str) -> bool:
-    """Whether the cluster left a request of this run unanswered (`run`, a RunWatch).
-    Then the run ends there: each step it hasn't run is named not started, and the
-    run is failed, never complete. The watch sends nothing more to the cluster."""
+def _ended(results: dict, run, case_id: str, step: str) -> bool:
+    """Whether the cluster left a request of this run unanswered (`run`, a RunWatch)
+    in `step`, the step just run. Then the run ends there: each step it hasn't run is
+    named not started, and the run is failed, never complete. The watch sends
+    nothing more to the cluster."""
     if run.unanswered is None:
         return False
+    e, limit = run.unanswered, getattr(run.unanswered, "limit", None)
+    what = (
+        f"OpenSearch did not answer within {float(limit):.0f} s"
+        if isinstance(e, ConnectionTimeout) and limit
+        else f"the connection to OpenSearch failed ({e})"
+    )
     results["_not_answering"] = {
         "status": "failed",
         "reason": (
-            f"OpenSearch did not answer a request ({run.unanswered}), so the run ended "
-            "there and sent nothing more: the steps after it were not started, and this "
-            "run's verdicts are incomplete, not clean. Tell the examiner; a run after the "
-            "cluster answers again checks the rest"
+            f"stopped at {step}: {what}, so the run ended there and sent nothing more. "
+            "The steps after it were not started, and this run's verdicts are incomplete, "
+            "not clean. Tell the examiner; re-run the enrichment once the cluster answers, "
+            "and it checks the rest"
         ),
     }
     results.setdefault("_mapped", [{"index": _index(case_id), "error": _NOT_ANSWERING}])
@@ -237,7 +244,8 @@ def _enrich(client, case_id, on_progress, audit, deadline, write_deadline, run) 
         client.indices.refresh(index=_index(case_ix), request_timeout=10)  # best effort
     except Exception:
         pass
-    if _ended(results, run, case_id):  # best effort, but an unanswered one ends the run
+    # best effort, but one the cluster didn't answer ends the run
+    if _ended(results, run, case_id, "the index refresh before the checks"):
         return results
 
     every = _index(case_ix)  # the case's indices, mapped below
@@ -246,7 +254,7 @@ def _enrich(client, case_id, on_progress, audit, deadline, write_deadline, run) 
     # creation and 7045, and values of a service key other than ImagePath);
     # everything else is re-stamped below.
     results["_cleared"] = _clear_stamps(client, case_ix, deadline)
-    if _ended(results, run, case_id):
+    if _ended(results, run, case_id, "clearing retired stamps"):
         return results
     if deadline is not None and time.monotonic() >= deadline:  # nothing after it can start
         done = results["_cleared"]["status"] == "complete"  # it may finish at the limit
@@ -271,14 +279,14 @@ def _enrich(client, case_id, on_progress, audit, deadline, write_deadline, run) 
     value = {"triage.value": {"type": "keyword", "ignore_above": 8191}}
     mapped = put_stamp_fields(client, None, every, value, limit=lambda: _write_limit(deadline))
     results["_mapped"] = mapped["failed"]
-    if _ended(results, run, case_id):
+    if _ended(results, run, case_id, "mapping the checked-value field"):
         return results
 
     # --- Gateway-independent: registry persistence R1-R14, R16 ---
     results["registry_persistence"] = _enrich_registry_persistence(
         client, case_ix, on_progress, deadline
     )
-    if _ended(results, run, case_id):
+    if _ended(results, run, case_id, "registry persistence"):
         return results
 
     # --- Gateway-dependent: file + service enrichment ---
@@ -324,7 +332,7 @@ def _enrich(client, case_id, on_progress, audit, deadline, write_deadline, run) 
             deadline=deadline,
             write_deadline=write_deadline,
         )
-        if _ended(results, run, case_id):
+        if _ended(results, run, case_id, f"the {name} checks"):
             return results
 
     # Service enrichment (check_service): name plus executable, each doc's own pair.
@@ -356,14 +364,14 @@ def _enrich(client, case_id, on_progress, audit, deadline, write_deadline, run) 
             }
             continue
         results[name] = _enrich_services(client, index, query, extract, name, on_progress)
-        if _ended(results, run, case_id):
+        if _ended(results, run, case_id, f"the {name} checks"):
             return results
 
     # Registry Run keys (check_file on ValueData)
     results["registry_run"] = _enrich_registry_run_keys(
         client, case_ix, on_progress, deadline, write_deadline
     )
-    if _ended(results, run, case_id):
+    if _ended(results, run, case_id, "the registry_run checks"):
         return results
 
     # R15: Active Setup StubPath (check_file)
@@ -384,7 +392,7 @@ def _enrich(client, case_id, on_progress, audit, deadline, write_deadline, run) 
         deadline=deadline,
         write_deadline=write_deadline,
     )
-    if _ended(results, run, case_id):
+    if _ended(results, run, case_id, "the registry_activestub checks"):
         return results
 
     # R17: NetSh Helper DLLs (check_file)
@@ -414,7 +422,7 @@ def _enrich(client, case_id, on_progress, audit, deadline, write_deadline, run) 
                 "no registry values to check: the key is absent, or the ingested registry "
                 "data doesn't include it"
             )
-    _ended(results, run, case_id)  # the last step's unanswered request is named too
+    _ended(results, run, case_id, "the registry_netsh checks")  # the last step, named too
     return results
 
 
