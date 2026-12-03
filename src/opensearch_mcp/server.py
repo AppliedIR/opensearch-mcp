@@ -1923,7 +1923,7 @@ def _cut_to(reply: dict, n: int, docs=(), tool="") -> dict:
     names = {p: m for c in named.values() for p, m in c.items()}
     if not cuts and not names:
         return reply
-    tops = [k for k, c in each.items() if c and k in docs and not named[k]]  # values cut, held
+    tops = [k for k, c in each.items() if (c or named[k]) and k in docs]  # held whole elsewhere
     others = any(c or named[k] for k, c in each.items() if k not in tops)  # any other cut
     note = ". ".join(
         ["Values in _cut (path: length) are cut to fit the reply, to their first characters "
@@ -1932,6 +1932,8 @@ def _cut_to(reply: dict, n: int, docs=(), tool="") -> dict:
            "the '...' when two would read the same"] * bool(names)
     )  # fmt: skip
     doc = "idx_get_event returns a document's value whole when its field parameter names it"
+    if any(named[k] for k in tops):  # a cut name: field set to it as shown
+        doc += ", and each whole name a cut name stands for when it is set to that name as shown"
     if tops and not others:
         note += f". {doc}"
     elif tops:
@@ -2624,8 +2626,10 @@ def idx_get_event(
     """Retrieve a single document by its _id.
 
     A document too long for one reply has its longest values cut, named in
-    _cut; field returns one value whole, a part at a time. One with too many
-    fields for one reply comes a part at a time, with next_offset.
+    _cut; field returns one value whole, a part at a time. A name cut so is in
+    _cut_names; field set to it as shown returns each whole name it stands for,
+    with its value. One with too many fields for one reply comes a part at a
+    time, with next_offset.
 
     Args:
         event_id: Document _id from search results.
@@ -2660,6 +2664,20 @@ def idx_get_event(
                 got += at(node[k], name, end + 1, (*keys, k))
         return got
 
+    def cut_from(name: str) -> list:  # each (keys, value) whose name, cut (_cut_names), is name
+        head, mark, num = name.rpartition("...")
+        if not (head and mark) or num and not num.isdigit():
+            return []
+        got, todo = [], [((), src)]
+        while todo:  # each level, in the document's order
+            keys, node = todo.pop(0)
+            for k, v in node.items() if isinstance(node, dict) else ():
+                above, whole = ".".join(map(str, keys)), ".".join(map(str, (*keys, k)))
+                if len(above) < len(head) < len(whole) and whole.startswith(head):  # cut inside k
+                    got.append(((*keys, k), v))
+                todo.append(((*keys, k), v))
+        return got
+
     def part(ks: list) -> dict:  # those fields: an object or list given as text is named
         made = [k for k in ks if src[k] is not raw[k]]
         return {**doc, **{k: src[k] for k in ks}, **({"_as_json_text": made} if made else {})}
@@ -2668,16 +2686,22 @@ def idx_get_event(
     if field:
         echo = _cut_to({"field": field}, _MAX_FIELD_CHARS)  # a long name cut, as _cut says
         found = at(src, field)
+        stands = [] if found else cut_from(field)
+        found = found or stands
         if not found:
             holder = next((k for k in src if field.startswith(f"{k}.")), "")
             held = _cut_to({"k": holder}, _MAX_FIELD_CHARS)["k"]  # a long name cut, as above
             near = f"; {held!r} holds what is under it" if holder else ""
             return {"error": f"Document {event_id} has no field {echo['field']!r}{near}"}
         each = [{"keys": list(k), "value": v} for k, v in found]
-        value = text(each if found[1:] else found[0][1])
+        value = text(each if found[1:] or stands else found[0][1])
         two = {"_note": f"field names {len(found)} values in this document, by keys with dots in "
                "their names or keys inside others: value is the JSON text of each, with the keys "
                "that reach it, in order"} if found[1:] else {}  # fmt: skip
+        if stands:  # a name as a reply cut it: each whole name it stands for
+            two = {"_note": "field is a name cut to fit a reply, its first characters and '...': "
+                   f"value is the JSON text of each of the {len(found)} values whose names it is "
+                   "cut from, with the whole keys that reach it, in order"}  # fmt: skip
         pages: tuple = (lambda n: {**doc, **echo, "length": len(value), "offset": offset,
                                    "value": value[offset : offset + n], **two},
                         max(0, len(value) - offset), "characters")  # fmt: skip
