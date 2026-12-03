@@ -196,20 +196,28 @@ def _governing_file(index: str) -> Path | None:
     return _MAPPINGS_DIR / file if file else None
 
 
-def _stale(got: dict, index: str) -> list[str]:
+def _stale(got: dict, index: str, why: list | None = None) -> list[str] | None:
     """The date fields that `index`'s governing template declares with a
     format and that its properties `got` map as dates without that format.
     An index mapped as its own template gives has none, whatever another
-    template declares for a field of the same name."""
+    template declares for a field of the same name. None when that template's
+    file can't be read or doesn't parse, and why in `why` when given: it
+    refuses its own indices and no others."""
     file = _governing_file(index)
     if file is None:
         return []
-    props = _load_json(file)["template"]["mappings"]["properties"]
     want = {}
-    for f in _declared_fields(props):
-        p = _prop(props, f)
-        if p.get("type") == "date" and p.get("format"):
-            want[f] = p["format"]
+    try:
+        props = _load_json(file)["template"]["mappings"]["properties"]
+        for f in _declared_fields(props):
+            p = _prop(props, f)
+            if p.get("type") == "date" and p.get("format"):
+                want[f] = p["format"]
+    except Exception as e:
+        if why is not None:
+            text = str(e) or type(e).__name__
+            why.append(f"its template file {file.name} can't be read: {text}")
+        return None
     at = {f: _prop(got, f) for f in want}
     return sorted(
         f for f, fmt in want.items() if at[f].get("type") == "date" and at[f].get("format") != fmt
@@ -240,15 +248,17 @@ def stale_date_fields(
     an EZ-tool index, the csv template's: the EZ tools' date columns) that
     `index` maps as dates without it: an index made before the template
     declared that format, whose dates go unparsed until it is rebuilt from the
-    template. None when the mapping can't be read, and why in `why` when given.
-    `rejecting` gets True when one is _rejecting."""
+    template. None when the mapping or that template's file can't be read, and
+    why in `why` when given. `rejecting` gets True when one is _rejecting."""
     try:
         got = client.indices.get_mapping(index=index)[index]["mappings"].get("properties", {})
     except Exception as e:
         if why is not None:
             why.append(str(e) or type(e).__name__)
         return None
-    stale = _stale(got, index)
+    stale = _stale(got, index, why)
+    if stale is None:
+        return None
     if rejecting is not None and _rejecting(got, stale):
         rejecting.append(True)
     return stale
@@ -259,14 +269,17 @@ def stale_date_indices(
 ) -> dict[str, list[str]]:
     """The indices of `scope` (a name or pattern) that map any of `fields` as
     stale_date_fields says, each with those fields; {} when none, or when the
-    mappings can't be read (a query's hint never fails the query). `rejecting`
+    mappings can't be read (a query's hint never fails the query). An index
+    whose template's file can't be read is left out, and no other. `rejecting`
     gets each index whose fields are _rejecting."""
     try:
         mappings = client.indices.get_mapping(index=scope)
         got = {i: m["mappings"].get("properties", {}) for i, m in mappings.items()}
     except Exception:
         return {}
-    stale = {i: [f for f in _stale(props, i) if f in fields] for i, props in sorted(got.items())}
+    stale = {
+        i: [f for f in _stale(props, i) or () if f in fields] for i, props in sorted(got.items())
+    }
     stale = {i: fs for i, fs in stale.items() if fs}
     if rejecting is not None:
         rejecting.update(i for i, fs in stale.items() if _rejecting(got[i], fs))

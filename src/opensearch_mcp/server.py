@@ -1574,10 +1574,15 @@ def _stale_dates_hint(client, scope: str, query: str, time_field: str = "") -> s
     (or `time_field`) names without its own template's format: a date range on it
     matches none of that index's records, or, mapped without ignore_malformed,
     the index rejected each record with a value in the EZ tools' format. ""
-    for any other query."""
+    for any other query, and when the csv template's file can't be read: the
+    hint never fails the query."""
     from opensearch_mcp.mappings import REJECTED, csv_date_fields, stale_date_indices
 
-    named = {f for f in csv_date_fields() if f == time_field
+    try:
+        ez = csv_date_fields()
+    except Exception:
+        return ""
+    named = {f for f in ez if f == time_field
              or re.search(rf"(?<![\w.]){re.escape(f)}\s*:", query or "")}  # fmt: skip
     if not named:
         return ""
