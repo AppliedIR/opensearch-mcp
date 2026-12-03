@@ -574,10 +574,11 @@ def _count(
     client: OpenSearch, index: str, query: dict, deadline: float | None
 ) -> tuple[int, str | None]:
     """The docs `query` matches, from a search of its own, as (n, None); or
-    (0, why) when that count failed, why in short: "timed out", "N shard(s)
-    failed", "no time left", or the error's first line. Under `deadline` it
-    waits only for what is left, as a Distinct page does, and with none left
-    it isn't made."""
+    (0, why) when that count failed, why in short and never empty: "timed
+    out", "N shard(s) failed", "no time left", or the error's first line with
+    text (else its type name, else "failed"). Under `deadline` it waits only
+    for what is left, as a Distinct page does, and with none left it isn't
+    made."""
     found, kw, why = None, {}, "no time left"
     if deadline is not None:
         left = deadline - time.monotonic()
@@ -592,7 +593,8 @@ def _count(
             )
         except Exception as e:
             timed_out = isinstance(e, (TimeoutError, ConnectionTimeout))
-            why = "timed out" if timed_out else (str(e).splitlines() or [type(e).__name__])[0]
+            lines = [line.strip() for line in str(e).splitlines() if line.strip()]
+            why = "timed out" if timed_out else [*lines, type(e).__name__][0] or "failed"
     if found is None:
         return 0, why
     # a count only some shards made (timed out, or shards failed) is no count: as one that failed
