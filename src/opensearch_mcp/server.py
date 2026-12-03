@@ -5686,7 +5686,9 @@ def idx_list_detections(
 
 
 @server.tool()
-def idx_host_inventory(case_id: str = "", offset: int = 0, limit: int = 50) -> dict:
+def idx_host_inventory(
+    case_id: str = "", offset: int = 0, limit: int = 50, machine: str = ""
+) -> dict:
     """The case's machines as the examiner and the evidence have named them,
     for reading only: each machine (host.id) with its state, the raw names
     its records carry (host.name) with their evidence and flags, the units
@@ -5699,14 +5701,20 @@ def idx_host_inventory(case_id: str = "", offset: int = 0, limit: int = 50) -> d
     These lists are paged by offset and limit and carry their total: the
     machines, the names without a machine, the suggestions, and each waiting
     run's units, its count per unit and its held names (each run also counts
-    its held names by reason). Each machine's own names list is returned
-    whole. A name shows its first 5 evidence items and their total.
+    its held names by reason). A machine's row lists its names from the
+    first, as many as fit a quarter of the reply limit, and names_total;
+    when names are left out, its names_note gives the call that lists them:
+    `machine` set to the machine's id pages its names by offset and limit. A
+    name shows its first 5 evidence items and their total.
 
     Args:
         case_id: The case (default: the active case).
         offset: The first item of each list to return, in its order (default
-            0).
-        limit: Items of each list per page (default 50, max 200).
+            0); with machine, the first of its names.
+        limit: Items of each list per page (default 50, max 200); with
+            machine, names per page.
+        machine: A machine's id, as its row gives it: that machine alone, its
+            names paged by offset and limit (default: every machine).
     """
     from sift_common import host_gate
     from sift_common import host_identity as hi
@@ -5721,8 +5729,11 @@ def idx_host_inventory(case_id: str = "", offset: int = 0, limit: int = 50) -> d
     except hi.HostLogError as e:
         return {"error": f"host logs unreadable: {e}"}
     offset, limit = max(0, int(offset)), max(1, min(int(limit), 200))
+    if machine and machine not in state.machines:
+        return {"error": f'No machine "{machine}" in the case: give a machine\'s id as '
+                         "idx_host_inventory lists it."}  # fmt: skip
     machines = sorted(state.machines.values(), key=lambda m: (hi.spelling(m.canonical), m.id))
-    page = machines[offset : offset + limit]
+    page = [state.machines[machine]] if machine else machines[offset : offset + limit]
 
     def name(p) -> dict:
         info = state.names.get(p) or {}
@@ -5741,6 +5752,51 @@ def idx_host_inventory(case_id: str = "", offset: int = 0, limit: int = 50) -> d
         docs, docs_note = None, f"document counts unavailable: the case's identity: {e}"
     else:
         docs, docs_note = _docs_per_key(c12, [k for m in page for k in m.keys], ingested)
+    cid = _case_id_of(case_dir)
+    host = {"host_note": f"host operation {op.get('id', '?')} is {op.get('state')}"} if op else {}
+    counted = {"docs_note": docs_note} if docs_note else {}
+
+    def row(m, said: dict) -> dict:  # a machine's row, `said` its names' fields
+        return {"host.id": m.canonical, "id": m.id, "state": m.state, "flags": list(m.flags),
+                "former_names": list(m.former), **said,
+                "units": sorted({p[0] for p in m.pairs}),
+                "docs": None if docs is None else sum(docs.get(k, 0) for k in m.keys)}  # fmt: skip
+
+    if machine:  # that machine alone, its names paged
+        (m,) = page
+        named = [name(p) for p in m.pairs[offset : offset + limit]]
+
+        def names(n: int) -> dict:  # its page of names n long
+            units = sorted({x["unit"] for x in named[:n]})
+            return {"case_id": cid, "machine": row(m, {}), "names_total": len(m.pairs),
+                    "offset": offset, "limit": limit, "names": named[:n],
+                    "units": {u: state.units.get(u) or {} for u in units},
+                    **host, **counted}  # fmt: skip
+
+        return _logged_query(
+            {},
+            res,
+            tool="idx_host_inventory",
+            params={"case_id": cid, "machine": m.id, "offset": offset, "limit": limit,
+                    **_ingest_params(ingested)},
+            result_summary=f"machine {m.id}: {len(m.pairs)} names, {len(named)} listed",
+            offset=offset,
+            pages=(names, len(named), lambda n: f"{min(n, len(named)) or 'none'} of "
+                   f"{len(m.pairs)} names of machine {m.id}"
+                   f"{f' from offset {offset}' if offset else ''}"),
+        )  # fmt: skip
+
+    again = f', case_id="{case_id}"' if case_id else ""
+
+    def listed(m) -> dict:  # its names that fit a quarter of the reply limit; the call for more
+        every = [name(p) for p in m.pairs]
+        k = _names_fit(every)
+        call = f'idx_host_inventory(machine="{m.id}"{again}, offset={k})'
+        more = {"names_note": f"{len(every) - k} more names not shown: {call}"}
+        return row(m, {"names": every[:k], "names_total": len(every),
+                       **(more if k < len(every) else {})})  # fmt: skip
+
+    rows = [listed(m) for m in page]
     unbound = [p for p in state.names if p not in state.bindings]
     waits = []
     for run, run_units in sorted(state.waits.items()):
@@ -5752,8 +5808,6 @@ def idx_host_inventory(case_id: str = "", offset: int = 0, limit: int = 50) -> d
     states: dict[str, int] = {}
     for m in machines:
         states[m.state] = states.get(m.state, 0) + 1
-    cid = _case_id_of(case_dir)
-    host = {"host_note": f"host operation {op.get('id', '?')} is {op.get('state')}"} if op else {}
 
     def inventory(n: int) -> dict:  # each list's page n items long
         shown = page[:n]
@@ -5764,19 +5818,7 @@ def idx_host_inventory(case_id: str = "", offset: int = 0, limit: int = 50) -> d
             "machines_by_state": states,
             "offset": offset,
             "limit": limit,
-            "machines": [
-                {
-                    "host.id": m.canonical,
-                    "id": m.id,
-                    "state": m.state,
-                    "flags": list(m.flags),
-                    "former_names": list(m.former),
-                    "names": [name(p) for p in m.pairs],
-                    "units": sorted({p[0] for p in m.pairs}),
-                    "docs": None if docs is None else sum(docs.get(k, 0) for k in m.keys),
-                }
-                for m in shown
-            ],  # fmt: skip
+            "machines": rows[:n],
             "units": {u: state.units.get(u) or {} for u in units},
             "names_without_machine_total": len(unbound),
             "names_without_machine": [name(p) for p in unbound[offset : offset + n]],
@@ -5784,7 +5826,7 @@ def idx_host_inventory(case_id: str = "", offset: int = 0, limit: int = 50) -> d
             "suggestions": list(state.suggestions)[offset : offset + n],
             "awaiting_host_confirmation": [_held_page(*w, offset, n) for w in waits],
             **host,
-            **({"docs_note": docs_note} if docs_note else {}),
+            **counted,
         }
 
     return _logged_query(
@@ -5802,6 +5844,20 @@ def idx_host_inventory(case_id: str = "", offset: int = 0, limit: int = 50) -> d
 
 
 _INVENTORY_EVIDENCE = 5  # evidence items shown per name; the total is given
+
+
+def _names_fit(names: list[dict]) -> int:
+    """How many of a machine row's names, from the first, fit a quarter of the
+    reply limit, read at the call: at least one, so a long name is cut as any
+    long value is; the rest are paged by idx_host_inventory's machine."""
+    room = REPLY_BYTES // 4
+    if _reply_bytes({"names": names}) <= room:
+        return len(names)
+    low, high = 1, len(names) - 1  # the most that fit is in [low, high], or low
+    while low < high:
+        mid = (low + high + 1) // 2
+        low, high = (mid, high) if _reply_bytes({"names": names[:mid]}) <= room else (low, mid - 1)
+    return low
 
 
 def _held_page(run: str, units: list, held: list[dict], offset: int, limit: int) -> dict:

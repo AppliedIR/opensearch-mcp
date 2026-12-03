@@ -4,8 +4,9 @@ Before, each run awaiting host confirmation returned every held name, and each
 name its whole evidence list, whatever `limit` said: limit=5 on a 29-host
 Kansa case was 153,593 characters, and the client refused it. Now the
 machines, the names without a machine, the suggestions and each waiting run's
-lists are paged by offset and limit and carry their total; each machine's own
-names list is returned whole; each waiting run counts its held names by reason
+lists are paged by offset and limit and carry their total; each machine's row
+lists the names that fit a quarter of the reply limit, the rest paged by its id
+(test_host_inventory_machine_names); each waiting run counts its held names by reason
 and gives a row per unit; a name shows its first 5 evidence items and their
 total. A page over the reply limit is cut to fewer entries of each list, with
 returned and next_offset (test_reply_fits). The host logs are real; the cluster
