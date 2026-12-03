@@ -132,6 +132,18 @@ def _sys(rec, **system):
     return rec
 
 
+def _guided(rec, guid):
+    """The record with its provider's GUID in the header, as pyevtx-rs gives it."""
+    rec["Event"]["System"]["Provider"]["#attributes"]["Guid"] = guid
+    return rec
+
+
+# synthetic GUIDs, unbraced and in lower case as pyevtx-rs gives the System block's
+_PROV = "0f1e2d3c-4b5a-6978-8796-a5b4c3d2e1f0"
+_ACT = "1c2d3e4f-5a6b-4c7d-8e9f-0a1b2c3d4e5f"
+_CORR = {"#attributes": {"ActivityID": _ACT}}
+
+
 _GROUP_SID = "S-1-5-21-1004336348-1177238915-682003330-1105"
 _GROUP = {"TargetUserName": "Sales", "TargetDomainName": "EXAMPLE", "TargetSid": _GROUP_SID}
 _MEMBER = {"MemberName": "CN=bob,CN=Users,DC=example,DC=test",
@@ -465,6 +477,49 @@ ROWS = [
     # holds on the code before this change: a SACL with no ACE gives no line
     ("sacl-no-ace", _sec(4907, {"OldSd": "S:AI", "NewSd": _SACL}),
      "winlog.event_data.OldSdSacl0Description", None),
+    # the record header's fields on each channel: a GUID braced and in upper case,
+    # a standard opcode or keyword bit by its name, a Security-Auditing task by
+    # its name (as task and action), the record number as text
+    ("provider-guid-security", _guided(_sec(4624, {}), _PROV), "winlog.provider_guid",
+     "{" + _PROV.upper() + "}"),
+    ("provider-guid-sysmon", _guided(_sysmon(1, {}), _PROV), "winlog.provider_guid",
+     "{" + _PROV.upper() + "}"),
+    ("provider-guid-powershell", _guided(_rec(4104, PS_CH, PS, _SB), _PROV),
+     "winlog.provider_guid", "{" + _PROV.upper() + "}"),
+    ("activity-id-security", _sys(_sec(4624, {}), Correlation=_CORR), "winlog.activity_id",
+     "{" + _ACT.upper() + "}"),
+    ("activity-id-powershell", _sys(_rec(4104, PS_CH, PS, _SB), Correlation=_CORR),
+     "winlog.activity_id", "{" + _ACT.upper() + "}"),
+    ("opcode-powershell", _sys(_rec(4104, PS_CH, PS, _SB), Opcode="1"), "winlog.opcode",
+     "Start"),
+    ("keyword-powershell", _sys(_rec(4104, PS_CH, PS, _SB), Keywords="0x40000000000000"),
+     "winlog.keywords", ["Correlation Hint"]),
+    ("task-security", _sys(_sec(4624, {}), Task="12544"), "winlog.task", "Logon"),
+    ("action-security", _sys(_sec(4624, {}), Task="12544"), "event.action", "Logon"),
+    ("record-id-security", _sec(4624, {}), "winlog.record_id", "4242"),
+    # the Security fields each id's Microsoft page names, as the table copies them
+    ("user-id-subject", _sec(4688, {"SubjectUserSid": "S-1-5-18"}), "user.id", "S-1-5-18"),
+    ("event-type-logon", _sec(4624, {}), "event.type", ["start"]),
+    ("pid-logon-hex", _sec(4624, {"ProcessId": "0x2bc"}), "process.pid", 700),
+    ("executable-logon", _sec(4624, {"ProcessName": "C:\\Windows\\System32\\lsass.exe"}),
+     "process.executable", "C:\\Windows\\System32\\lsass.exe"),
+    ("effective-id-4688", _sec(4688, {"TargetUserSid": _MEMBER["MemberSid"]}),
+     "user.effective.id", _MEMBER["MemberSid"]),
+    # the NULL SID is no account
+    ("effective-id-null-sid", _sec(4688, {"TargetUserSid": "S-1-0-0"}), "user.effective.id",
+     None),
+    ("target-name-created", _sec(4720, {"TargetUserName": "bob"}), "user.target.name", "bob"),
+    ("target-domain-created", _sec(4720, {"TargetDomainName": "EXAMPLE"}),
+     "user.target.domain", "EXAMPLE"),
+    # a renamed account: the old name is the account acted on, the new one its change
+    ("renamed-target", _sec(4781, {"OldTargetUserName": "bob", "NewTargetUserName": "robert"}),
+     "user.target.name", "bob"),
+    ("renamed-changes", _sec(4781, {"OldTargetUserName": "bob", "NewTargetUserName": "robert"}),
+     "user.changes.name", "robert"),
+    ("related-user-renamed",
+     _sec(4781, {"SubjectUserName": "alice", "OldTargetUserName": "bob",
+                 "NewTargetUserName": "robert"}),
+     "related.user", ["alice", "bob", "robert"]),
     # holds on the code before this change: the rows above are not vacuous
     ("process-name", _sec(4688, {"NewProcessName": "C:\\x.exe"}), "process.name", "x.exe"),
 ]  # fmt: skip
