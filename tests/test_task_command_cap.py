@@ -152,6 +152,7 @@ def _count_answers(monkeypatch, answer):
 
 
 ZERO = {"hits": {"total": {"value": 0}, "hits": []}}  # a count of 0
+ONE = {"hits": {"total": {"value": 1}, "hits": []}}  # a count of 1
 
 
 @pytest.mark.parametrize(
@@ -160,8 +161,10 @@ ZERO = {"hits": {"total": {"value": 0}, "hits": []}}  # a count of 0
         ConnectionError("refused"),
         {**ZERO, "timed_out": True, "_shards": {"total": 1, "failed": 0}},
         {**ZERO, "timed_out": False, "_shards": {"total": 2, "failed": 1}},
+        {**ONE, "timed_out": True, "_shards": {"total": 1, "failed": 0}},
+        {**ONE, "timed_out": False, "_shards": {"total": 2, "failed": 1}},
     ],
-    ids=["refused", "timed out", "a shard failed"],
+    ids=["refused", "timed out", "a shard failed", "timed out at 1", "a shard failed at 1"],
 )
 def test_when_the_count_fails_every_task_with_no_term_is_counted_and_fails_the_step(
     request, capped, tmp_path, monkeypatch, answer
@@ -207,8 +210,11 @@ def test_a_whole_count_of_0_leaves_the_step_as_it_was(request, capped, tmp_path,
     """Every shard answered in time and none has a Command with no term: the
     tasks with no term have no Command (a COM handler), and nothing fails."""
     _count_answers(monkeypatch, {**ZERO, "timed_out": False, "_shards": {"total": 1, "failed": 0}})
-    docs = _docs(tmp_path, True)
+    short = _parsed(tmp_path, "short", "C:\\Users\\Public\\short.exe")
+    docs = [{"_id": "com", "task.name": "Com"}, short]  # no long Command: the real count is 0
+    assert [d["_id"] for d in docs if tcl._match(STATED, d)] == []
     results, _, _ = request.getfixturevalue("triage")({"case-cmdline-tasks-h1": docs}, {})
     task = results["tasks"]
     assert task["status"] != "failed" and task.get("too_long", 0) == 0, task
+    assert task["checked"] == 1, task
     assert "task.command term" not in task.get("reason", ""), task
