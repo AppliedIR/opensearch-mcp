@@ -854,7 +854,7 @@ def _raised_rule(entry: dict, rule: int) -> dict:
 
 
 def patch_evtx_indices(client, audit=None) -> dict[str, Any]:
-    """Raise the event-data limits on every open evtx index to the template's.
+    """Raise every open evtx index's limits, rules and fields to the template's.
 
     A template applies only when an index is made, and a dynamic rule maps
     only fields not mapped yet: so each index's full mapping is read, and one
@@ -872,11 +872,13 @@ def patch_evtx_indices(client, audit=None) -> dict[str, Any]:
     user-data rule to an index whose rules lack it, last, and the SACL
     companions' rules it lacks, first: a companion an index already maps keeps
     its mapping. A refused SID put is named with its field, a refused field or
-    cap put with its fields. A limit is never lowered, and an index already at
+    cap put with its fields, and the audit's summary names only what the puts
+    that succeeded gave. A limit is never lowered, and an index already at
     the template's limits with every rule and field is sent nothing.
     Records already stored keep the limit they were indexed with and the
     fields they were indexed with."""
     results: dict[str, Any] = {"patched": {}, "unchanged": [], "failed": []}
+    given: set[str] = set()  # what the puts that succeeded gave, for the audit's summary
     explicit, rule = _evtx_limits()
     template = _load_json(_EVTX_TEMPLATE_FILE)["template"]["mappings"]
     fields = template["properties"]
@@ -937,6 +939,8 @@ def patch_evtx_indices(client, audit=None) -> dict[str, Any]:
                 patched += sorted(low) + ([_EVTX_RULE] if rule_low else [])
                 patched += [next(iter(e)) for e in sacl_missing]
                 patched += [_UD_RULE] if ud_missing else []
+                given |= {"event-data limits"} if props or rule_low else set()
+                given |= {"rules"} if sacl_missing or ud_missing else set()
             except Exception as e:  # one index's refusal doesn't stop the others
                 logger.warning("patch_evtx_indices: %s failed: %s", index, e)
                 results["failed"].append({"index": index, "error": str(e)})
@@ -945,6 +949,7 @@ def patch_evtx_indices(client, audit=None) -> dict[str, Any]:
             try:
                 client.indices.put_mapping(index=index, body={"properties": sid})
                 patched.append("winlog.user.identifier")
+                given.add("fields")
             except Exception as e:
                 logger.warning("patch_evtx_indices: %s's SID failed: %s", index, e)
                 results["failed"].append(
@@ -956,6 +961,7 @@ def patch_evtx_indices(client, audit=None) -> dict[str, Any]:
                     index=index, body={"properties": _template_props(missing, fields)}
                 )
                 patched += missing
+                given.add("fields")
             except Exception as e:
                 logger.warning("patch_evtx_indices: %s's template fields failed: %s", index, e)
                 results["failed"].append({"index": index, "error": str(e), "fields": missing})
@@ -965,6 +971,7 @@ def patch_evtx_indices(client, audit=None) -> dict[str, Any]:
                     index=index, body={"properties": _template_props(list(capped), capped)}
                 )
                 patched += list(capped)
+                given.add("keyword limits")
                 for change in changes:
                     logger.info("updated %s %s", index, change)
             except Exception as e:
@@ -975,12 +982,13 @@ def patch_evtx_indices(client, audit=None) -> dict[str, Any]:
     if audit is not None and (results["patched"] or results["failed"]):
         from opensearch_mcp import ops
 
+        kinds = ("event-data limits", "keyword limits", "rules", "fields")
+        what = ", ".join(k for k in kinds if k in given) or "mapping"
         ops.write(
             audit,
             "patch_evtx_indices",
             params={"indices": results["patched"]},
-            summary=f"{len(results['patched'])} evtx index(es) given the template's "
-            "event-data limits"
+            summary=f"{len(results['patched'])} evtx index(es) given the template's {what}"
             + (f", {len(results['failed'])} failed" if results["failed"] else ""),
             extra={"failed": results["failed"]} if results["failed"] else None,
         )

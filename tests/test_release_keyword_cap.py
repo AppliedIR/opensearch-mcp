@@ -11,7 +11,8 @@ stand-in cluster that applies that rule with the template the install puts:
 the record is stored, its registry.data.strings kept and not indexed. Each
 field has the cap in its template, and an index made before the cap gets it:
 an evtx index from the evtx catch-up, any other from the install's case-index
-catch-up. Values are synthetic.
+catch-up. A refused evtx cap put is failed with its fields and never logged as
+made, and the catch-up's audit names what it gave. Values are synthetic.
 """
 
 from __future__ import annotations
@@ -143,6 +144,44 @@ def test_an_evtx_index_made_before_the_cap_gets_it(field, have, was, caplog):
     assert sent == [(EVTX, {"properties": want})]
     assert (result["patched"], result["failed"]) == ({EVTX: [field]}, [])
     assert f"updated {EVTX} {field} ignore_above {was}→{CAP}" in caplog.messages
+
+
+STRINGS = "registry.data.strings"
+
+
+def _evtx_lacking_one_cap() -> MagicMock:
+    c = MagicMock()
+    c.indices.get_mapping.return_value = {EVTX: _evtx_made_before(STRINGS, {"type": "keyword"})}
+    return c
+
+
+def test_a_refused_cap_put_is_failed_with_its_fields_and_never_logged_as_made(caplog):
+    c = _evtx_lacking_one_cap()
+    c.indices.put_mapping.side_effect = RuntimeError("refused")
+    with caplog.at_level(logging.INFO, logger=LOGGER):
+        result = mappings.patch_evtx_indices(c)
+    assert result["patched"] == {}
+    assert result["failed"] == [{"index": EVTX, "error": "refused", "fields": [STRINGS]}]
+    assert not [m for m in caplog.messages if m.startswith(f"updated {EVTX} ")]
+
+
+@pytest.mark.parametrize(
+    ("refused", "summary"),
+    [
+        (False, "1 evtx index(es) given the template's keyword limits"),
+        (True, "0 evtx index(es) given the template's mapping, 1 failed"),
+    ],
+    ids=["given", "refused"],
+)
+def test_the_audit_of_an_evtx_index_given_only_caps_names_keyword_limits(refused, summary):
+    c = _evtx_lacking_one_cap()
+    if refused:
+        c.indices.put_mapping.side_effect = RuntimeError("refused")
+    with patch("opensearch_mcp.ops.write") as write:
+        mappings.patch_evtx_indices(c, audit=object())
+    (call,) = write.call_args_list
+    assert call.args[1] == "patch_evtx_indices"
+    assert call.kwargs["summary"] == summary
 
 
 @pytest.mark.parametrize(("have", "was"), BEFORE, ids=IDS)

@@ -19,16 +19,20 @@
     "mappings": {
       "properties": {
         "file.path": {
-          "type": "keyword"
+          "type": "keyword",
+          "ignore_above": 8191
         },
         "file.name": {
-          "type": "keyword"
+          "type": "keyword",
+          "ignore_above": 8191
         },
         "file.extension": {
-          "type": "keyword"
+          "type": "keyword",
+          "ignore_above": 8191
         },
         "file.hash.sha1": {
-          "type": "keyword"
+          "type": "keyword",
+          "ignore_above": 8191
         },
         "file.size": {
           "type": "long"
@@ -54,10 +58,12 @@
           "ignore_malformed": true
         },
         "registry.key": {
-          "type": "keyword"
+          "type": "keyword",
+          "ignore_above": 8191
         },
         "registry.value": {
-          "type": "keyword"
+          "type": "keyword",
+          "ignore_above": 8191
         },
         "event.start": {
           "type": "date",

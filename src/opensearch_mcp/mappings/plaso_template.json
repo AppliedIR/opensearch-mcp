@@ -8,8 +8,8 @@
       "properties": {
         "timestamp": { "type": "long" },
         "@timestamp": { "type": "date" },
-        "process.name": { "type": "keyword" },
-        "user.id": { "type": "keyword" },
+        "process.name": { "type": "keyword", "ignore_above": 8191 },
+        "user.id": { "type": "keyword", "ignore_above": 8191 },
         "host.name": { "type": "keyword" },
         "host.id": { "type": "keyword" },
         "vhir.source_file": { "type": "keyword" },

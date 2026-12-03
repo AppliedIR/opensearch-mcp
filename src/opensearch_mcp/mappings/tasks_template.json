@@ -62,13 +62,16 @@
           }
         },
         "user.id": {
-          "type": "keyword"
+          "type": "keyword",
+          "ignore_above": 8191
         },
         "user.name": {
-          "type": "keyword"
+          "type": "keyword",
+          "ignore_above": 8191
         },
         "user.domain": {
-          "type": "keyword"
+          "type": "keyword",
+          "ignore_above": 8191
         },
         "host.name": {
           "type": "keyword"

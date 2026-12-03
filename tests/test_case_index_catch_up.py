@@ -224,7 +224,8 @@ def test_a_lacking_field_is_added_and_a_term_on_its_bare_name_finds_it():
     result = _install(cluster)
     path = "C:\\Users\\jdoe\\plan.docx"
     cluster.index_doc(LNK, {"file": {"path": path}})
-    assert cluster.at(LNK, "file.path") == _governing(LNK)["file.path"] == {"type": "keyword"}
+    capped = {"type": "keyword", "ignore_above": 8191}
+    assert cluster.at(LNK, "file.path") == _governing(LNK)["file.path"] == capped
     assert cluster.term(LNK, "file.path", path) == 1
     assert "file.path" in result["case_indices"]["patched"][LNK]
 
