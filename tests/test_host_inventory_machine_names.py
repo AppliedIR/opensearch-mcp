@@ -89,6 +89,26 @@ def test_the_notes_call_walked_to_the_end_lists_the_rest_each_once(case):  # noq
     assert seen == raws and len(set(seen)) == NAMES
 
 
+NAMED_CASE = r'idx_host_inventory\(machine="(\w+)", case_id="([^"]+)", offset=(\d+)\)$'
+
+
+def test_a_note_asked_for_a_case_carries_it_and_its_call_walks_every_name(case):  # noqa: F811
+    """Asked with case_id, the note's call names that case too: parsed (machine,
+    case and offset) and walked to the end, it lists the rest, each once."""
+    mid, raws = big_machine(case)
+    cid = srv._get_active_case()
+    row = srv.idx_host_inventory(case_id=cid, limit=1)["machines"][0]
+    call = re.search(NAMED_CASE, row["names_note"])
+    assert call and (call[1], call[2]) == (mid, cid), row["names_note"]
+    seen, offset = [n["raw"] for n in row["names"]], int(call[3])
+    while offset < len(raws):
+        page = srv.idx_host_inventory(machine=call[1], case_id=call[2], offset=offset, limit=200)
+        seen += [n["raw"] for n in page["names"]]
+        offset, last = page.get("next_offset", offset + 200), offset
+        assert offset > last
+    assert seen == raws and len(set(seen)) == NAMES
+
+
 def test_a_machine_not_in_the_case_is_named_in_the_error(case):  # noqa: F811
     big_machine(case, names=2)
     got = srv.idx_host_inventory(machine="0000000000000000")
