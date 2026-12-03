@@ -1848,7 +1848,8 @@ def _reply_bytes(resp: dict) -> int:
 
 _HITS_REACHED = 10_000  # OpenSearch's max_result_window: the hits a search reaches by offset
 _CUT_FLOOR = 100  # no string is cut shorter: a status or a name reads whole
-_WHOLE_KEYS = frozenset({"_id", "_index", "run_id", "audit_id"})  # what a fetch or page keys on
+# what a fetch or page keys on: never cut, whatever their length
+_WHOLE_KEYS = frozenset({"_id", "_index", "run_id", "audit_id", "next_offset"})
 _AGAIN = "this tool returns them from its offset parameter set to this reply's next_offset"
 _NARROW = ("ask this tool for fewer, by the parameters its description gives for how much "
            "it returns")  # fmt: skip
@@ -1887,8 +1888,7 @@ def _cut_strings(v, n: int, cuts: dict, at: str = "", names: dict | None = None)
         path = f"{at}.{shown}" if at else str(shown)
         if shown != k and names is not None:
             names[path] = len(k)
-        whole = k in _WHOLE_KEYS and len(str(x)) <= 512
-        out[shown] = x if whole else _cut_strings(x, n, cuts, path, names)
+        out[shown] = x if k in _WHOLE_KEYS else _cut_strings(x, n, cuts, path, names)
     return out
 
 
@@ -1913,9 +1913,9 @@ _CUT_TIPS = {  # each route's next step for a value no place holds whole: its ow
 }  # fmt: skip
 
 
-def _cut_to(reply: dict, n: int, docs=(), tool="") -> dict:
-    """Strings and names over n cut, in _cut and _cut_names; whole from idx_get_event under
-    `docs`, else `tool`'s."""
+def _cut_to(reply: dict, n: int, docs=(), tool="", deep=None) -> dict:
+    """Strings and names over n cut (under a key of `deep`, over its own number), in _cut and
+    _cut_names; whole from idx_get_event under `docs`, else `tool`'s."""
     tip = _CUT_TIPS.get(tool, "")
     own = {k: reply[k] for k in ("page_note", "too_large") if k in reply}  # the tool's: whole
     each: dict = {k: {} for k in reply if k not in own}  # each key's cut paths and lengths
@@ -1927,8 +1927,8 @@ def _cut_to(reply: dict, n: int, docs=(), tool="") -> dict:
             continue
         shown = _cut_name(k, n, reply, out, tries)
         named[k].update({shown: len(k)} if shown != k else {})
-        whole = k in _WHOLE_KEYS and len(str(x)) <= 512
-        out[shown] = x if whole else _cut_strings(x, n, each[k], str(shown), named[k])
+        at = (deep or {}).get(k, n)
+        out[shown] = x if k in _WHOLE_KEYS else _cut_strings(x, at, each[k], str(shown), named[k])
     cuts = {p: m for c in each.values() for p, m in c.items()}
     names = {p: m for c in named.values() for p, m in c.items()}
     if not cuts and not names:
@@ -2022,7 +2022,10 @@ def _fit_pages(
     if size(out) <= REPLY_BYTES and kept != 0:
         return out, kept
     if one and most:  # one entry cut deeper, the rest from its next_offset, before none
-        got, _ = fit_reply(lambda k: cut(page(1), _CUT_FLOOR + k), top - _CUT_FLOOR, size)
+        first, none = page(1), page(0)  # the reply's own fields stay as cut to top
+        held = [k for k, x in first.items() if isinstance(x, list) and x != none.get(k)]
+        got, _ = fit_reply(lambda k: cut(first, top, deep=dict.fromkeys(held, _CUT_FLOOR + k)),
+                           top - _CUT_FLOOR, size)  # fmt: skip
         if size(got) <= REPLY_BYTES:
             return got, 1
     if size(out) <= REPLY_BYTES:
@@ -2081,8 +2084,8 @@ def _logged_query(
     build, most, *how = pages or (lambda n: resp, 0, None)  # (build, most), then how, then bare
     bare = how.pop() if len(how) == 2 else None  # its page with every host list left out
 
-    def cut(r, n):
-        return _cut_to(r, n, docs, entry.get("tool", ""))
+    def cut(r, n, deep=None):
+        return _cut_to(r, n, docs, entry.get("tool", ""), deep)
 
     def fit(say, build=build) -> tuple[dict, int | None]:  # cut with say's words, then those whole
         out, kept = _fit_pages(build, most, offset, *how, size=lambda r: _reply_bytes(say({**r})),
@@ -4528,8 +4531,12 @@ def idx_ingest_status(case_id: str = "", offset: int = 0, run_id: str = "") -> d
     whole = runs > 1 and max(_reply_bytes({"ingests": [s]}) for s in summaries) <= REPLY_BYTES
     one = "this tool returns one run whole from its run_id parameter set to a run_id in this reply"
     tool = "idx_ingest_status" if whole else ""  # run_id gives more room only among runs
+
+    def cut(r: dict, n: int, deep=None) -> dict:
+        return _cut_to(r, n, tool=tool, deep=deep)
+
     return _fit_pages(rows, most, offset, counted, narrow=one if whole else "", listed="ingests",
-                      cut=lambda r, n: _cut_to(r, n, tool=tool))[0]  # fmt: skip
+                      cut=cut)[0]  # fmt: skip
 
 
 @server.tool()
