@@ -9,7 +9,9 @@ task.command keeps it as written, so task.command needs the cap too. These
 rows send such a task through the real parser and the real flush into the
 stand-in cluster that applies that rule with the template the install puts:
 the record is stored, its Command kept in task.command and not indexed. An
-index made before the cap gets it from the install. Values are synthetic.
+index made before the cap gets it from the install. Triage reads task.command
+by its terms, so a task whose Command has none is counted as not checked, and
+the reason says how to find it. Values are synthetic.
 """
 
 from __future__ import annotations
@@ -18,8 +20,10 @@ import logging
 from unittest.mock import MagicMock, patch
 
 import pytest
+import test_triage_command_lines as tcl
 from test_case_index_catch_up import LOGGER, _Cluster, _install, _made_before
 from test_process_args_cap import CAP, IMMENSE, LONG, TASKS, _cluster, _deployed
+from test_triage_command_lines import triage  # noqa: F401 (a fixture)
 from test_windows_parser_ecs import _task
 
 from opensearch_mcp import bulk
@@ -71,3 +75,78 @@ def test_a_tasks_index_made_before_the_cap_gets_it_on_install(have, was, caplog)
     assert cluster.at(TASKS, "task.command") == CAPPED
     assert f"updated {TASKS} task.command ignore_above {was}→{CAP}" in caplog.messages
     assert "task.command" not in result["case_indices"]["mismatched"].get(TASKS, {})
+
+
+# --- triage: a Command with no task.command term -------------------------------
+
+NINE = "C:\\Users\\Public\\" + "a" * 8_980 + ".exe"  # over the cap, never an immense term
+UNREAD = (
+    "1 tasks have a Command over 8191 characters, so no task.command term, and were not "
+    "checked; find them with exists process.command_line and not exists task.command"
+)
+UNTOLD = (
+    "2 tasks have no task.command term (no Command, or one over 8191 characters) and were "
+    "not checked; find those with a Command with exists process.command_line and not exists "
+    "task.command"
+)
+STATED = {"bool": {"filter": [{"exists": {"field": "process.command_line"}}],
+                   "must_not": [{"exists": {"field": "task.command"}}]}}  # fmt: skip
+
+
+@pytest.fixture
+def capped(monkeypatch):
+    """The triage stand-in with task.command's ignore_above: a longer value has no term."""
+    field = tcl._field
+
+    def _capped(doc, name):
+        v = field(doc, name)
+        return None if name == "task.command" and isinstance(v, str) and len(v) > CAP else v
+
+    monkeypatch.setattr(tcl, "_field", _capped)
+
+
+def _parsed(tmp_path, name, command):
+    """The record the parser makes of a task whose Command is `command`."""
+    from opensearch_mcp import parse_tasks
+
+    f = tmp_path / name
+    f.write_text(_task("S-1-5-18", command), encoding="utf-16")
+    return {"_id": name, **parse_tasks.parse_task_xml(f)}
+
+
+def _docs(tmp_path, short):  # the long one, a task with no Command, and a short one
+    docs = [_parsed(tmp_path, "long", NINE), {"_id": "com", "task.name": "Com"}]
+    return docs + [_parsed(tmp_path, "short", "C:\\Users\\Public\\short.exe")] * short
+
+
+@pytest.mark.parametrize("short", [False, True], ids=["alone", "beside a short one"])
+def test_a_task_whose_command_has_no_term_is_counted_not_checked(
+    request, capped, tmp_path, short
+):
+    assert CAP < len(NINE) and len(NINE.encode()) < IMMENSE
+    docs = _docs(tmp_path, short)
+    results, sent, _ = request.getfixturevalue("triage")({"case-cmdline-tasks-h1": docs}, {})
+    task = results["tasks"]
+    assert (task["status"], task["checked"], task["not_checked"]) == ("complete", short, 1)
+    assert task["not_checked_reason"] == UNREAD and NINE not in sent
+    assert [d["_id"] for d in docs if tcl._match(STATED, d)] == ["long"]  # the query it states
+
+
+def test_when_the_count_fails_every_task_with_no_term_is_counted(
+    request, capped, tmp_path, monkeypatch
+):
+    search = tcl.Cluster.search
+
+    def failing(self, index=None, body=None, **kw):  # the count of those with a Command
+        if {"exists": {"field": "task.command"}} in body["query"].get("bool", {}).get(
+            "must_not", []
+        ):
+            raise ConnectionError("refused")
+        return search(self, index=index, body=body, **kw)
+
+    monkeypatch.setattr(tcl.Cluster, "search", failing)
+    docs = _docs(tmp_path, True)
+    results, _, _ = request.getfixturevalue("triage")({"case-cmdline-tasks-h1": docs}, {})
+    task = results["tasks"]
+    assert (task["status"], task["checked"], task["not_checked"]) == ("complete", 1, 2)
+    assert task["not_checked_reason"] == UNTOLD
