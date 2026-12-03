@@ -479,7 +479,7 @@ def _enrich_file_artifact(
     no_term = None
     if command_line and read_all and pages.error is None and not pages.stopped:
         no_term = _no_term_tasks(
-            client, index_pattern, query, path_field, max(0, pages.total - docs)
+            client, index_pattern, query, path_field, max(0, pages.total - docs), deadline
         )
     if last is None and not pages.stopped:
         from opensearchpy.exceptions import NotFoundError
@@ -530,7 +530,12 @@ def _enrich_file_artifact(
 
 
 def _no_term_tasks(
-    client: OpenSearch, index_pattern: str, query: str, field: str, gap: int
+    client: OpenSearch,
+    index_pattern: str,
+    query: str,
+    field: str,
+    gap: int,
+    deadline: float | None = None,
 ) -> tuple[int, str] | None:
     """The `gap` tasks with no `field` term (task.command, ignore_above 8191),
     so in no bucket, as (count, reason); None when there are none. Those with
@@ -538,30 +543,38 @@ def _no_term_tasks(
     the parser fills whenever there is a Command; a task with no Command (a
     COM handler) has neither. When that count fails, every task with no term
     is counted, and the reason says it may include tasks with no Command; so
-    too when it timed out or a shard failed, whatever total it gave."""
+    too when it timed out or a shard failed, whatever total it gave. Under
+    `deadline` it waits only for what is left, as a Distinct page does, and
+    with none left it isn't made: a count that failed."""
     if not gap:
         return None
     where = f"exists process.command_line and not exists {field}"
-    try:
-        found = client.search(
-            index=index_pattern,
-            allow_no_indices=False,
-            body={
-                "query": {
-                    "bool": {
-                        "filter": [
-                            {"query_string": {"query": query}},
-                            {"exists": {"field": "process.command_line"}},
-                        ],
-                        "must_not": [{"exists": {"field": field}}],
-                    }
+    found, kw = None, {}
+    if deadline is not None:
+        left = deadline - time.monotonic()
+        kw = {"request_timeout": TimeLeft(max(1.0, min(REQUEST_TIMEOUT, left)))}
+    if deadline is None or left > 0:
+        try:
+            found = client.search(
+                index=index_pattern,
+                allow_no_indices=False,
+                body={
+                    "query": {
+                        "bool": {
+                            "filter": [
+                                {"query_string": {"query": query}},
+                                {"exists": {"field": "process.command_line"}},
+                            ],
+                            "must_not": [{"exists": {"field": field}}],
+                        }
+                    },
+                    "size": 0,
+                    "track_total_hits": True,
                 },
-                "size": 0,
-                "track_total_hits": True,
-            },
-        )
-    except Exception:
-        found = None
+                **kw,
+            )
+        except Exception:
+            found = None
     # a count only some shards made (timed out, or shards failed) is no count: as one that failed
     if found is None or found.get("timed_out") or (found.get("_shards") or {}).get("failed"):
         return gap, (
