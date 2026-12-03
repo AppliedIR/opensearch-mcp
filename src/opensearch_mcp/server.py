@@ -2635,7 +2635,8 @@ def idx_get_event(
         event_id: Document _id from search results.
         index: Exact index name (not a pattern).
         field: Return only this field's value, from offset, a page at a time. A
-            dotted path (winlog.event_data.ScriptBlockText) reaches inside an object.
+            dotted path (winlog.event_data.ScriptBlockText) reaches inside an object,
+            and [i] a list's item (x[0].y).
         offset: The first character of field's value to return or, without
             field, the first field, in the document's order (default 0).
     """
@@ -2653,29 +2654,37 @@ def idx_get_event(
     def text(v) -> str:  # an object or list as its JSON text
         return v if isinstance(v, str) else json.dumps(v, ensure_ascii=False, default=str)
 
+    def past(v, name: str, end: int, keys: tuple) -> list:  # v, or what the name reaches in it
+        if end == len(name):
+            return [(keys, v)]
+        if name[end] == ".":
+            return at(v, name, end + 1, keys)
+        item = re.match(r"\[(\d+)\]", name[end:]) if isinstance(v, list) else None
+        if item and int(item[1]) < len(v):  # [i]: a list's item, as _cut names write it
+            return past(v[int(item[1])], name, end + item.end(), (*keys, int(item[1])))
+        return []
+
     def at(node, name: str, i=0, keys=()) -> list:  # each (keys, value) it reaches, as _cut names
         got: list = []  # one walk down: each level's keys against the name from i, longest first
         heads = [k for k in node if name.startswith(k, i)] if isinstance(node, dict) else []
         for k in sorted(heads, key=len, reverse=True):
-            end = i + len(k)
-            if end == len(name):
-                got.append(((*keys, k), node[k]))
-            elif name[end] == ".":
-                got += at(node[k], name, end + 1, (*keys, k))
+            got += past(node[k], name, i + len(k), (*keys, k))
         return got
 
     def cut_from(name: str) -> list:  # each (keys, value) whose name, cut (_cut_names), is name
         head, mark, num = name.rpartition("...")
         if not (head and mark) or num and not num.isdigit():
             return []
-        got, todo = [], [((), src)]
-        while todo:  # each level, in the document's order
-            keys, node = todo.pop(0)
-            for k, v in node.items() if isinstance(node, dict) else ():
-                above, whole = ".".join(map(str, keys)), ".".join(map(str, (*keys, k)))
-                if len(above) < len(head) < len(whole) and whole.startswith(head):  # cut inside k
-                    got.append(((*keys, k), v))
-                todo.append(((*keys, k), v))
+        got, todo = [], [((), "", src)]
+        while todo:  # each level, in the document's order; a list's items by [i]
+            keys, above, node = todo.pop(0)
+            inner = isinstance(node, dict)
+            items = node.items() if inner else enumerate(node) if isinstance(node, list) else ()
+            for k, v in items:
+                whole = f"{above}.{k}" if inner and above else str(k) if inner else f"{above}[{k}]"
+                if inner and len(above) < len(head) < len(whole) and whole.startswith(head):
+                    got.append(((*keys, k), v))  # cut inside k
+                todo.append(((*keys, k), whole, v))
         return got
 
     def part(ks: list) -> dict:  # those fields: an object or list given as text is named
@@ -2689,7 +2698,7 @@ def idx_get_event(
         stands = [] if found else cut_from(field)
         found = found or stands
         if not found:
-            holder = next((k for k in src if field.startswith(f"{k}.")), "")
+            holder = next((k for k in src if field.startswith((f"{k}.", f"{k}["))), "")
             held = _cut_to({"k": holder}, _MAX_FIELD_CHARS)["k"]  # a long name cut, as above
             near = f"; {held!r} holds what is under it" if holder else ""
             return {"error": f"Document {event_id} has no field {echo['field']!r}{near}"}
@@ -2702,6 +2711,8 @@ def idx_get_event(
             two = {"_note": "field is a name cut to fit a reply, its first characters and '...': "
                    f"value is the JSON text of each of the {len(found)} values whose names it is "
                    "cut from, with the whole keys that reach it, in order"}  # fmt: skip
+        if "_note" in echo and two:  # field itself cut in the echo: both notes, together
+            two = {"_note": f"{echo['_note']}. {two['_note']}"}
         pages: tuple = (lambda n: {**doc, **echo, "length": len(value), "offset": offset,
                                    "value": value[offset : offset + n], **two},
                         max(0, len(value) - offset), "characters")  # fmt: skip
