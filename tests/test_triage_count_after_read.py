@@ -34,10 +34,7 @@ def _run_untold(why, estimate):
     """The reason when the count of the long Run values failed (`why`)."""
     return (
         f"the count of Run-key values over 256 characters failed ({why}), so some may not "
-        "have been checked"
-        + (ESTIMATE.format(n=estimate) if estimate else "")
-        + "; "
-        + RUN_FIND
+        "have been checked" + (ESTIMATE.format(n=estimate) if estimate else "") + "; " + RUN_FIND
     )
 
 
@@ -69,25 +66,27 @@ def _more_tasks(tmp_path):
     return [_parsed(tmp_path, "zz", "C:\\Users\\Public\\zz.exe")] * 2
 
 
+@pytest.mark.usefixtures("capped")
 def test_tasks_indexed_during_the_read_leave_the_long_command_counted(
-    triage, capped, tmp_path, monkeypatch
+    request, tmp_path, monkeypatch
 ):
     grown = _grows(monkeypatch, "task.command", TASKS, _more_tasks(tmp_path))
     docs = _docs(tmp_path, True)  # the long one, a COM handler, a short one
-    results, _, _ = triage({TASKS: docs}, {})
+    results, _, _ = request.getfixturevalue("triage")({TASKS: docs}, {})
     task = results["tasks"]
     assert grown, "the read never grew"
     assert (task["status"], task.get("too_long"), task.get("reason")) == ("failed", 1, UNREAD)
     assert task["checked"] == 2, task
 
 
+@pytest.mark.usefixtures("capped")
 def test_a_task_count_that_fails_after_a_read_whose_gap_is_0_fails_the_step(
-    triage, capped, tmp_path, monkeypatch
+    request, tmp_path, monkeypatch
 ):
     more = _more_tasks(tmp_path)
     grown = _grows(monkeypatch, "task.command", TASKS, more, count_fails="task.command")
     docs = _docs(tmp_path, True)
-    results, _, _ = triage({TASKS: docs}, {})
+    results, _, _ = request.getfixturevalue("triage")({TASKS: docs}, {})
     task = results["tasks"]
     untold = _untold("refused", 0)  # no estimate at 0, and never "0 … were not checked"
     assert grown, "the read never grew"
@@ -103,10 +102,10 @@ def _more_run():  # page 2: the gap is 2 - 2 = 0
     return [_reg("zz", RUN, "C:\\Users\\Public\\zz.exe")]
 
 
-def test_run_values_indexed_during_the_read_leave_the_long_value_counted(monkeypatch, triage):
+def test_run_values_indexed_during_the_read_leave_the_long_value_counted(monkeypatch, request):
     assert len(LONG_RUN) > 256
     grown = _grows(monkeypatch, "ValueData.keyword", REGISTRY, _more_run())
-    results, sent, _ = triage({REGISTRY: _run_docs()}, {})
+    results, sent, _ = request.getfixturevalue("triage")({REGISTRY: _run_docs()}, {})
     run = results["registry_run"]
     assert grown, "the read never grew"
     want = ("failed", 1, RUN_UNREAD.format(n=1))
@@ -118,11 +117,11 @@ def test_run_values_indexed_during_the_read_leave_the_long_value_counted(monkeyp
     "grows, gap", [(True, 0), (False, 1)], ids=["the read grew: gap 0", "gap 1"]
 )
 def test_a_run_value_count_that_fails_gives_the_read_s_gap_and_fails_the_step(
-    monkeypatch, triage, grows, gap
+    monkeypatch, request, grows, gap
 ):
     more = _more_run() if grows else []
     grown = _grows(monkeypatch, "ValueData.keyword", REGISTRY, more, "ValueData.keyword")
-    results, _, _ = triage({REGISTRY: _run_docs()}, {})
+    results, _, _ = request.getfixturevalue("triage")({REGISTRY: _run_docs()}, {})
     run = results["registry_run"]
     assert grown, "the read was never answered"
     want = ("failed", gap, _run_untold("refused", gap))
@@ -141,7 +140,7 @@ ANSWERED = {"hits": {"total": {"value": 1}, "hits": []}}  # a count of 1, the lo
     ],
     ids=["timed out", "a shard failed", "no time left"],
 )
-def test_a_run_value_count_that_did_not_finish_fails_the_step(monkeypatch, triage, answer, why):
+def test_a_run_value_count_that_did_not_finish_fails_the_step(monkeypatch, request, answer, why):
     """Beside a count that raised: one that timed out or lost a shard, whatever
     total it gave, or one with no time left to start, says so and fails the step."""
     search, real, count, by = tcl.Cluster.search, tr.enrich_remote, tr._count, None
@@ -169,7 +168,7 @@ def test_a_run_value_count_that_did_not_finish_fails_the_step(monkeypatch, triag
         by = time.monotonic() + 600
         monkeypatch.setattr(tr, "enrich_remote", limited)
         monkeypatch.setattr(tr, "_count", late)
-    results, _, _ = triage({REGISTRY: _run_docs()}, {})
+    results, _, _ = request.getfixturevalue("triage")({REGISTRY: _run_docs()}, {})
     run = results["registry_run"]
     want = ("failed", 1, _run_untold(why, 1))  # the read's gap: 2 docs, 1 in a bucket
     assert (run["status"], run.get("too_long"), run.get("reason")) == want, run

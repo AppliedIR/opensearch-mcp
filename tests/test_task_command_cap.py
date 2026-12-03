@@ -105,6 +105,8 @@ def _untold(why, estimate=2):
         + "; find those with a Command with exists process.command_line and not exists "
         "task.command"
     )
+
+
 STATED = {"bool": {"filter": [{"exists": {"field": "process.command_line"}}],
                    "must_not": [{"exists": {"field": "task.command"}}]}}  # fmt: skip
 
