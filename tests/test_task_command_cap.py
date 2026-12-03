@@ -90,11 +90,21 @@ UNREAD = (
     "1 tasks have a Command over 8191 characters, so no task.command term, and were not "
     "checked; find them with exists process.command_line and not exists task.command"
 )
-UNTOLD = (
-    "2 tasks have no task.command term (no Command, or one over 8191 characters) and were "
-    "not checked; find those with a Command with exists process.command_line and not exists "
-    "task.command"
+ESTIMATE = (
+    ": the read's estimate is {n}, which can be low when evidence was ingested during the read"
 )
+
+
+def _untold(why, estimate=2):
+    """The reason when the count of the tasks with no term failed (`why`):
+    it says so, and gives the read's number as an estimate, never as a count."""
+    return (
+        "the count of tasks with no task.command term (no Command, or one over 8191 "
+        f"characters) failed ({why}), so some may not have been checked"
+        + (ESTIMATE.format(n=estimate) if estimate else "")
+        + "; find those with a Command with exists process.command_line and not exists "
+        "task.command"
+    )
 STATED = {"bool": {"filter": [{"exists": {"field": "process.command_line"}}],
                    "must_not": [{"exists": {"field": "task.command"}}]}}  # fmt: skip
 
@@ -161,18 +171,18 @@ ONE = {"hits": {"total": {"value": 1}, "hits": []}}  # a count of 1
 
 
 @pytest.mark.parametrize(
-    "answer",
+    "answer, why",
     [
-        ConnectionError("refused"),
-        {**ZERO, "timed_out": True, "_shards": {"total": 1, "failed": 0}},
-        {**ZERO, "timed_out": False, "_shards": {"total": 2, "failed": 1}},
-        {**ONE, "timed_out": True, "_shards": {"total": 1, "failed": 0}},
-        {**ONE, "timed_out": False, "_shards": {"total": 2, "failed": 1}},
+        (ConnectionError("refused"), "refused"),
+        ({**ZERO, "timed_out": True, "_shards": {"total": 1, "failed": 0}}, "timed out"),
+        ({**ZERO, "timed_out": False, "_shards": {"total": 2, "failed": 1}}, "1 shard(s) failed"),
+        ({**ONE, "timed_out": True, "_shards": {"total": 1, "failed": 0}}, "timed out"),
+        ({**ONE, "timed_out": False, "_shards": {"total": 2, "failed": 1}}, "1 shard(s) failed"),
     ],
     ids=["refused", "timed out", "a shard failed", "timed out at 1", "a shard failed at 1"],
 )
 def test_when_the_count_fails_every_task_with_no_term_is_counted_and_fails_the_step(
-    request, capped, tmp_path, monkeypatch, answer
+    request, capped, tmp_path, monkeypatch, answer, why
 ):
     """A count that raised, timed out or lost a shard is no count, whatever
     its total: every task with no term is counted, never none."""
@@ -181,7 +191,7 @@ def test_when_the_count_fails_every_task_with_no_term_is_counted_and_fails_the_s
     results, _, _ = request.getfixturevalue("triage")({"case-cmdline-tasks-h1": docs}, {})
     task = results["tasks"]
     assert (task["status"], task["checked"], task.get("too_long")) == ("failed", 1, 2)
-    assert task["not_checked"] == 0 and task["reason"] == UNTOLD
+    assert task["not_checked"] == 0 and task["reason"] == _untold(why)
 
 
 @pytest.mark.parametrize(
@@ -269,7 +279,7 @@ def test_a_count_the_time_limit_stops_counts_every_task_with_no_term(
     results, _, _ = request.getfixturevalue("triage")({"case-cmdline-tasks-h1": docs}, {})
     task = results["tasks"]
     assert (task["status"], task["checked"], task.get("too_long")) == ("failed", 1, 2)
-    assert task["reason"] == UNTOLD
+    assert task["reason"] == _untold("timed out")
 
 
 def test_a_count_with_no_time_left_is_not_made_and_counts_every_task_with_no_term(
@@ -305,7 +315,7 @@ def test_a_count_with_no_time_left_is_not_made_and_counts_every_task_with_no_ter
     task = results["tasks"]
     assert not sent, sent  # no count was asked for
     assert (task["status"], task["checked"], task.get("too_long")) == ("failed", 1, 2)
-    assert task["reason"] == UNTOLD
+    assert task["reason"] == _untold("no time left")
 
 
 def _tasks_read(monkeypatch, page):

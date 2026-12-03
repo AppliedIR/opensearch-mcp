@@ -6,25 +6,39 @@ Its pages have no point in time, and its total is page 1's: docs indexed
 during the read land on later pages, so the total less what the pages held
 can be 0 while such a value is there. Each is counted after a whole read
 by its own search, so the step never says complete while one may be
-unchecked. A count that fails gives the read's gap as its number and fails
-the step, even when that gap is 0.
+unchecked. A count that fails says so and why, and fails the step, even
+when the read's gap is 0; that gap is given only as an estimate.
 
 The cluster is test_triage_command_lines' stand-in; the records are synthetic.
 """
 
 from __future__ import annotations
 
+import time
+from types import SimpleNamespace
+
 import pytest
 import test_triage_command_lines as tcl
-from test_task_command_cap import UNREAD, UNTOLD, _docs, _parsed, capped  # noqa: F401
+from test_task_command_cap import ESTIMATE, UNREAD, _docs, _parsed, _untold, capped  # noqa: F401
 from test_triage_command_lines import RUN, _reg, triage  # noqa: F401 (fixtures)
+
+from opensearch_mcp import triage_remote as tr
 
 TASKS, REGISTRY = "case-cmdline-tasks-h1", "case-cmdline-registry-h1"
 LONG_RUN = "C:\\Users\\Public\\" + "x" * 295 + ".exe"
-RUN_UNREAD = (
-    "{n} Run-key values are over 256 characters and were not checked; "
-    "find them with exists ValueData and not exists ValueData.keyword under the Run keys"
-)
+RUN_FIND = "find them with exists ValueData and not exists ValueData.keyword under the Run keys"
+RUN_UNREAD = "{n} Run-key values are over 256 characters and were not checked; " + RUN_FIND
+
+
+def _run_untold(why, estimate):
+    """The reason when the count of the long Run values failed (`why`)."""
+    return (
+        f"the count of Run-key values over 256 characters failed ({why}), so some may not "
+        "have been checked"
+        + (ESTIMATE.format(n=estimate) if estimate else "")
+        + "; "
+        + RUN_FIND
+    )
 
 
 def _grows(monkeypatch, field, name, more, count_fails=None):
@@ -75,7 +89,7 @@ def test_a_task_count_that_fails_after_a_read_whose_gap_is_0_fails_the_step(
     docs = _docs(tmp_path, True)
     results, _, _ = triage({TASKS: docs}, {})
     task = results["tasks"]
-    untold = UNTOLD.replace("2 tasks", "0 tasks", 1)  # the read's gap, its number
+    untold = _untold("refused", 0)  # no estimate at 0, and never "0 … were not checked"
     assert grown, "the read never grew"
     assert (task["status"], task.get("too_long"), task.get("reason")) == ("failed", 0, untold)
 
@@ -111,5 +125,51 @@ def test_a_run_value_count_that_fails_gives_the_read_s_gap_and_fails_the_step(
     results, _, _ = triage({REGISTRY: _run_docs()}, {})
     run = results["registry_run"]
     assert grown, "the read was never answered"
-    want = ("failed", gap, RUN_UNREAD.format(n=gap))
+    want = ("failed", gap, _run_untold("refused", gap))
+    assert (run["status"], run.get("too_long"), run.get("reason")) == want, run
+
+
+ANSWERED = {"hits": {"total": {"value": 1}, "hits": []}}  # a count of 1, the long value
+
+
+@pytest.mark.parametrize(
+    "answer, why",
+    [
+        ({**ANSWERED, "timed_out": True, "_shards": {"total": 1, "failed": 0}}, "timed out"),
+        ({**ANSWERED, "_shards": {"total": 2, "failed": 1}}, "1 shard(s) failed"),
+        (None, "no time left"),
+    ],
+    ids=["timed out", "a shard failed", "no time left"],
+)
+def test_a_run_value_count_that_did_not_finish_fails_the_step(monkeypatch, triage, answer, why):
+    """Beside a count that raised: one that timed out or lost a shard, whatever
+    total it gave, or one with no time left to start, says so and fails the step."""
+    search, real, count, by = tcl.Cluster.search, tr.enrich_remote, tr._count, None
+
+    def wrapped(self, index=None, body=None, **kw):
+        unread = body.get("query", {}).get("bool", {}).get("must_not", [])
+        if answer and {"exists": {"field": "ValueData.keyword"}} in unread:
+            return answer
+        return search(self, index=index, body=body, **kw)
+
+    def limited(client, case_id, **kw):
+        return real(client, case_id, deadline=by, **kw)
+
+    def late(client, index, query, deadline):  # the Run-value count meets the deadline
+        if "ValueData.keyword" not in str(query):
+            return count(client, index, query, deadline)
+        monkeypatch.setattr(tr, "time", SimpleNamespace(monotonic=lambda: by))
+        try:
+            return count(client, index, query, deadline)
+        finally:
+            monkeypatch.setattr(tr, "time", time)
+
+    monkeypatch.setattr(tcl.Cluster, "search", wrapped)
+    if answer is None:
+        by = time.monotonic() + 600
+        monkeypatch.setattr(tr, "enrich_remote", limited)
+        monkeypatch.setattr(tr, "_count", late)
+    results, _, _ = triage({REGISTRY: _run_docs()}, {})
+    run = results["registry_run"]
+    want = ("failed", 1, _run_untold(why, 1))  # the read's gap: 2 docs, 1 in a bucket
     assert (run["status"], run.get("too_long"), run.get("reason")) == want, run
