@@ -333,7 +333,8 @@ def test_a_key_written_x0_beside_a_list_x_returns_both_values(os_):
     c, _ = os_
     _doc(c, {"x": [{"y": 1}], "x[0]": "literal"})
     page = srv.idx_get_event(event_id="d1", index=INDEX, field="x[0]")
-    assert page["_note"].startswith("field names 2 values in this document"), page["_note"]
+    note = "field names 2 values in this document, by keys whose names hold dots or brackets"
+    assert page["_note"].startswith(note), page["_note"]
     assert _named("x[0]") == [
         {"keys": ["x[0]"], "value": "literal"},
         {"keys": ["x", 0], "value": {"y": 1}},

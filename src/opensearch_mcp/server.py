@@ -2704,9 +2704,9 @@ def idx_get_event(
             return {"error": f"Document {event_id} has no field {echo['field']!r}{near}"}
         each = [{"keys": list(k), "value": v} for k, v in found]
         value = text(each if found[1:] or stands else found[0][1])
-        two = {"_note": f"field names {len(found)} values in this document, by keys with dots in "
-               "their names or keys inside others: value is the JSON text of each, with the keys "
-               "that reach it, in order"} if found[1:] else {}  # fmt: skip
+        two = {"_note": f"field names {len(found)} values in this document, by keys whose names "
+               "hold dots or brackets, or keys inside others: value is the JSON text of each, "
+               "with the keys that reach it, in order"} if found[1:] else {}  # fmt: skip
         if stands:  # a name as a reply cut it: each whole name it stands for
             two = {"_note": "field is a name cut to fit a reply, its first characters and '...': "
                    f"value is the JSON text of each of the {len(found)} values whose names it is "
