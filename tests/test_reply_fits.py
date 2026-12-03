@@ -529,6 +529,21 @@ def test_a_hit_whose_id_alone_is_over_the_limit_is_not_named_and_the_note_says_n
     assert srv._NARROW in resp.get("page_note", resp.get("too_large", ""))
 
 
+def test_a_hit_that_fits_only_beside_index_names_cut_is_named_and_they_stay_whole(os_):
+    """The reply's own fields are never cut to make room for an entry: a hit that would fit
+    only beside its failed index names cut below 500 characters is named in not_returned."""
+    c, _ = os_
+    failed = [f"{INDEX}-{i:03d}-" + "q" * 190 for i in range(100)]  # about 23 KB of names
+    shards = {"total": 100, "successful": 0, "failed": 100,
+              "failures": [e for i in failed for e in psa.failures(i, "boom")]}  # fmt: skip
+    hit = _hit(0, "x" * 400, fields=70)  # about 13 KB with each value cut to 100 characters
+    c.search.return_value = {"_shards": shards, "hits": {"total": {"value": 1}, "hits": [hit]}}
+    resp = srv.idx_search(query="*", index=INDEX, compact=False)
+    assert len(_sent(resp)) <= LIMIT and resp["results"] == [] and resp["returned"] == 0
+    assert resp["not_returned"] == [{"_index": INDEX, "_id": "d0"}]
+    assert resp["failed_indices"] == failed  # every name whole
+
+
 def test_a_list_that_fits_only_cut_below_500_characters_keeps_every_entry():
     lines = [f"{i:03d}" + "w" * 600 for i in range(100)]  # over at 500 each, under at 100
     resp, kept = srv._fit_pages(lambda n: {"audit_id": "aid-9", "warnings": lines}, 0, 0)
