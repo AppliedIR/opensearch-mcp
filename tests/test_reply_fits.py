@@ -993,11 +993,11 @@ def test_a_documents_fields_named_as_ids_are_cut_in_idx_get_event(os_):
 
 
 def test_a_runs_own_run_id_stays_whole_beside_a_cut_error(monkeypatch):
-    run = "run" + "i" * 997  # over any cut: the run's own id, which run_id= takes
+    own_run = "run" + "i" * 997  # over any cut: the run's own id, which run_id= takes
     failed = {"name": "evtx", "status": "failed", "error": "e" * 70_000}
-    _ingests(monkeypatch, [_ingest(run, [failed])])
+    _ingests(monkeypatch, [_ingest(own_run, [failed])])
     resp = srv.idx_ingest_status()
-    assert len(_sent(resp)) <= LIMIT and resp["ingests"][0]["run_id"] == run
+    assert len(_sent(resp)) <= LIMIT and resp["ingests"][0]["run_id"] == own_run
     assert 70_000 in resp["_cut"].values() and not any("run_id" in p for p in resp["_cut"])
 
 
