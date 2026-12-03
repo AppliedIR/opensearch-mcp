@@ -114,6 +114,7 @@ _KSTAT = "winlog.event_data.StatusDescription"
 # the SACL Microsoft's 4907 page shows as an example NewSd
 _SACL = "S:ARAI(AU;CISA;KA;;;S-1-5-21-3457937927-2839227994-823803824-1104)"
 
+
 def _gen(data):
     """A record no row is keyed to: it takes the generic rows."""
     return _rec(1, "Application", "Example", data)
