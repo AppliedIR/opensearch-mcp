@@ -172,3 +172,46 @@ def test_a_run_value_count_that_did_not_finish_fails_the_step(monkeypatch, reque
     run = results["registry_run"]
     want = ("failed", 1, _run_untold(why, 1))  # the read's gap: 2 docs, 1 in a bucket
     assert (run["status"], run.get("too_long"), run.get("reason")) == want, run
+
+
+def _count_raises(monkeypatch, field, error):
+    """The count after the read (must_not exists `field`) raises `error`."""
+    search = tcl.Cluster.search
+
+    def wrapped(self, index=None, body=None, **kw):
+        unread = body.get("query", {}).get("bool", {}).get("must_not", [])
+        if {"exists": {"field": field}} in unread:
+            raise error
+        return search(self, index=index, body=body, **kw)
+
+    monkeypatch.setattr(tcl.Cluster, "search", wrapped)
+
+
+# an error whose text starts with a line break, or has only blanks: its why is
+# its first line with text, else its type name, never empty
+BLANK_FIRST = [(RuntimeError("\nboom"), "boom"), (RuntimeError("  \n "), "RuntimeError")]
+BLANK_IDS = ["text after a line break", "only blanks"]
+
+
+@pytest.mark.usefixtures("capped")
+@pytest.mark.parametrize("error, why", BLANK_FIRST, ids=BLANK_IDS)
+def test_a_task_count_whose_error_text_starts_blank_still_fails_the_step(
+    request, tmp_path, monkeypatch, error, why
+):
+    _count_raises(monkeypatch, "task.command", error)
+    docs = _docs(tmp_path, True)  # the long one, a COM handler, a short one: gap 2
+    results, _, _ = request.getfixturevalue("triage")({TASKS: docs}, {})
+    task = results["tasks"]
+    want = ("failed", 2, _untold(why))
+    assert (task["status"], task.get("too_long"), task.get("reason")) == want, task
+
+
+@pytest.mark.parametrize("error, why", BLANK_FIRST, ids=BLANK_IDS)
+def test_a_run_value_count_whose_error_text_starts_blank_still_fails_the_step(
+    monkeypatch, request, error, why
+):
+    _count_raises(monkeypatch, "ValueData.keyword", error)
+    results, _, _ = request.getfixturevalue("triage")({REGISTRY: _run_docs()}, {})
+    run = results["registry_run"]
+    want = ("failed", 1, _run_untold(why, 1))  # the read's gap: 2 docs, 1 in a bucket
+    assert (run["status"], run.get("too_long"), run.get("reason")) == want, run
