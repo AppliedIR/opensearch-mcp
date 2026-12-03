@@ -121,6 +121,46 @@ def test_a_persistence_rule_the_cluster_answers_503_names_the_status():
     assert res["reason"] == "1 persistence rules could not be applied (OpenSearch answered 503)"
 
 
+REJECTED = [{"status": 429, "cause": {"type": "es_rejected_execution_exception"}}]
+
+
+class Rejected(StubOS):
+    """Every verdict write is answered 200 with its documents failed 429."""
+
+    def update_by_query(self, index, body, **kw):
+        resp = super().update_by_query(index, body, **kw)
+        params = body["script"].get("params", {})
+        if "params" in body["script"] and "prefix" not in params and "known" not in params:
+            return {**resp, "failures": REJECTED}
+        return resp
+
+
+@pytest.mark.parametrize("name", GW)
+def test_a_write_answered_with_failed_documents_is_not_applied(name):
+    res = _enrich(Rejected())
+    assert res[name]["status"] != "complete", res[name]
+    assert res[name]["write_failures"] >= 1 and res[name].get("enriched", 0) == 0, res[name]
+    assert "OpenSearch answered 429" in res[name]["reason"], res[name]
+
+
+class ShellRejected(StubOS):
+    """The Winlogon Shell rule is answered 200 with its documents failed 429."""
+
+    def update_by_query(self, index, body, **kw):
+        resp = super().update_by_query(index, body, **kw)
+        if body["script"].get("params", {}).get("prefix") == "Winlogon Shell: ":
+            return {**resp, "failures": REJECTED}
+        return resp
+
+
+def test_a_persistence_rule_answered_with_failed_documents_is_not_applied():
+    applied = tr._enrich_registry_persistence(StubOS(), "c1")["enriched"]
+    res = tr._enrich_registry_persistence(ShellRejected(), "c1")
+    assert (res["status"], res["rules_failed"]) == ("failed", 1), res
+    assert res["enriched"] == applied - 1, res  # the rule's update isn't counted
+    assert res["reason"] == "1 persistence rules could not be applied (OpenSearch answered 429)"
+
+
 def test_idx_enrich_triage_is_incomplete_when_persistence_writes_fail():
     with (
         patch.object(tr, "gateway_available", return_value=False),
@@ -285,6 +325,27 @@ def test_a_task_that_fails_names_the_verdict_its_count_and_the_rerun(end):
         "500 verdicts could not be written to the index (SUSPICIOUS 500); "
         "re-run idx_enrich_triage to write them"
     ) in res["reason"], res
+
+
+class Answered(TaskStub):
+    """A task that ends "failures" has its documents failed 503; one that ends "error"
+    has an error with its type."""
+
+    def _task(self, task_id, **kw):
+        done = super()._task(task_id, **kw)
+        if done.get("error"):
+            done["error"] = {"type": "cluster_block_exception", "reason": "index blocked"}
+        elif done.get("response", {}).get("failures"):
+            done["response"]["failures"] = [{"status": 503, "cause": {"type": "x"}}]
+        return done
+
+
+@pytest.mark.parametrize("end, said", [("failures", "503"), ("error", "cluster_block_exception")])
+def test_a_task_that_fails_names_what_opensearch_answered(end, said):
+    clock = FakeClock()
+    res = _amcache_slow(Answered(clock, ends={2: end}), clock)
+    assert res["status"] == "failed" and res["write_failures"] == 500, res
+    assert f"(SUSPICIOUS 500; OpenSearch answered {said})" in res["reason"], res
 
 
 def test_failed_writes_are_named_by_each_verdict():
