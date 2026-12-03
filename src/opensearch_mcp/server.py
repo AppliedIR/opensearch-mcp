@@ -4853,6 +4853,15 @@ def idx_enrich_triage(
 
     Requires gateway with windows-triage-mcp backend running.
 
+    Returns status "complete" when every step wrote all it had to, else
+    "incomplete". details has each step's status and reason:
+    - failed_artifacts: steps with status "failed" (a read or write failed, the
+      time limit passed, or none of their documents could be written);
+    - incomplete_artifacts: steps with status "incomplete" (they wrote some
+      documents and left others, e.g. documents that changed while they were
+      written, counted in the step's version_conflicts).
+    Each list appears only when it has a step. Re-run to write the rest.
+
     Args:
         case_id: Case to enrich (default: active case).
     """
