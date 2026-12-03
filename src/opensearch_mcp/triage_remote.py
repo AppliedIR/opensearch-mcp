@@ -52,6 +52,29 @@ class _WriteFailed(Exception):
     """A verdict write failed after a successful triage lookup."""
 
 
+class _Unapplied(_WriteFailed):
+    """A by-query OpenSearch answered with documents failed, or a task it ended with an
+    error: none of it counts as applied. codes: the failed documents' statuses, or the
+    task error's type, each named."""
+
+    def __init__(self, what: str, codes: list):
+        super().__init__(what + (f" ({_said(codes)})" if codes else ""))
+        self.codes = codes
+
+
+def _applied(resp: dict) -> dict:
+    """A by-query's reply, or its task's response, when none of its documents failed."""
+    failures = resp.get("failures") if isinstance(resp, dict) else None
+    if isinstance(failures, list) and failures:
+        codes: list = []
+        for f in failures:
+            code = f.get("status") if isinstance(f, dict) else None
+            if isinstance(code, int) and code not in codes:
+                codes.append(code)
+        raise _Unapplied(f"{len(failures)} documents failed", codes)
+    return resp
+
+
 class _TimeLimit(TimeoutError):
     """A stamp write the tool call's time limit kept from starting, or cut off."""
 
@@ -82,12 +105,20 @@ def _cut(by, e: Exception) -> str | None:
 
 
 def _answered(statuses: list | None, e: Exception) -> None:
-    """Keep the 5xx status OpenSearch answered a failed write with, once each: a run
-    retries none (client.watch_run), so the step's reason names it."""
-    e = e.__cause__ if isinstance(e, _WriteFailed) else e
+    """Keep what OpenSearch answered a failed write with, once each, so the step's reason
+    names it: a 5xx status (a run retries none, client.watch_run), and every status of a
+    failed document, or a task error's type (_Unapplied)."""
+    if statuses is None:
+        return
+    if isinstance(e, _WriteFailed) and e.__cause__ is not None:  # _ubq's: the client's
+        e = e.__cause__
+    codes = list(getattr(e, "codes", []))
     code = getattr(e, "status_code", None)  # a TransportError's; "N/A" for a lost connection
-    if statuses is not None and isinstance(code, int) and code >= 500 and code not in statuses:
-        statuses.append(code)
+    if isinstance(code, int) and code >= 500:
+        codes.append(code)
+    for code in codes:
+        if code not in statuses:
+            statuses.append(code)
 
 
 def _said(statuses: list) -> str:
@@ -96,10 +127,11 @@ def _said(statuses: list) -> str:
 
 def _ubq(client, **kw):
     try:
-        return client.update_by_query(**kw)
+        resp = client.update_by_query(**kw)
     except Exception as e:
         print(f"  WARNING: update_by_query failed: {e}", file=sys.stderr)
         raise _WriteFailed from e
+    return _applied(resp)  # documents it failed: _Unapplied, a _WriteFailed
 
 
 def _loop_result(
@@ -975,17 +1007,16 @@ def _ubq_to_completion(
     )
     task = resp.get("task")
     if not task:  # nothing matched an index: no task was started
-        return resp.get("updated", 0)
+        return _applied(resp).get("updated", 0)
     end = time.monotonic() + wait if deadline is None else min(time.monotonic() + wait, deadline)
     while True:
         status = client.tasks.get(task_id=task, **limit())
         if status.get("completed"):
-            if status.get("error"):
-                raise RuntimeError(status["error"].get("reason", status["error"]))
-            response = status.get("response", {})
-            if response.get("failures"):
-                raise RuntimeError(f"{len(response['failures'])} documents failed")
-            return response.get("updated", 0)
+            if error := status.get("error"):
+                kind = error.get("type") if isinstance(error, dict) else None
+                what = error.get("reason", error) if isinstance(error, dict) else error
+                raise _Unapplied(str(what), [kind] if kind else [])
+            return _applied(status.get("response", {})).get("updated", 0)
         if by is not None and time.monotonic() + poll + 1 > end:  # no poll that would end past it
             raise _TimeLimit(_CUT_OFF)
         if time.monotonic() > end:
@@ -1410,7 +1441,7 @@ def _enrich_registry_run_keys(
                     requests_per_second=1000,
                     **_write_limit(write_deadline),
                 )
-                enriched += resp.get("updated", 0)
+                enriched += _applied(resp).get("updated", 0)
             except Exception as e:
                 write_failures += 1
                 _answered(answered, e)
@@ -1626,7 +1657,7 @@ def _enrich_registry_persistence(client, case_ix, on_progress=None, deadline=Non
                 raise TimeoutError
             kw["request_timeout"] = TimeLeft(min(left, REQUEST_TIMEOUT), deadline)
         try:
-            return client.update_by_query(**kw)
+            return _applied(client.update_by_query(**kw))  # documents it failed: not applied
         except Exception as e:
             _answered(answered, e)
             raise
