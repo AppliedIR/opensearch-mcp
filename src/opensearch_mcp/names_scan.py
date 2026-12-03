@@ -525,7 +525,14 @@ def filename_host(path: Path, known=()) -> str:
     labels, the last all letters) or an IPv4 address. A dotted tool or case
     part (hayabusa-2.16, EvtxECmd.v1, INC2023.001) is neither.
     ingest_cli's split of a folder by host and server's detector read file
-    names with this rule too."""
+    names with this rule too.
+
+    A host whose own name has a `-`, written after the tool as in Tool-HOST,
+    is never given whole, even when it is known: the split gives its last
+    part (EvtxECmd-SRV-WEB.csv gives WEB), or the tool with the host's first
+    part when that last part is all digits (EvtxECmd-WKSTN-05.csv gives
+    EvtxECmd-WKSTN). Written first, as in Kansa's <host>-<Module>, it stays
+    whole in `<left>`."""
     path = Path(path)
     parts = file_name_stem(path).rsplit("-", 1)
     if len(parts) != 2 or len(parts[1]) < 2:
