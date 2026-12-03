@@ -12,10 +12,17 @@ import pytest
 from opensearch_mcp import parse_evtx
 
 N, DEEP = 5, 3
+# the deep value's leaf, a lone surrogate last: as json.loads makes it, and as the walk
+# writes it, the surrogate as visible text (a backslash, then udcff)
+LEAF_RAW = "Jos" + chr(0xE9) + chr(0xDCFF)
+LEAF_SHOWN = "Jos" + chr(0xE9) + chr(0x5C) + "udcff"
+# a System record's computer name, with the same lone surrogate
+HOST_SHOWN = "RIG01" + chr(0x5C) + "udcff"
 
 
 def _nested(depth, escape=True):
-    text = '"Jos\\u00e9"' if escape else '"rig"'  # a \u escape: the record takes the walk
+    # \u escapes: the record takes the walk, and its leaf ends in a lone surrogate
+    text = '"Jos\\u00e9\\udcff"' if escape else '"rig"'
     return '{"k": ' * depth + text + "}" * depth
 
 
@@ -47,7 +54,7 @@ def _parsed(where, depth):
     """The record json.loads makes, its deep value built without json, so normalize_event
     can be probed past the depth json.loads stops at."""
     data = json.loads(_record(DEEP, where, 0)["data"])
-    value = "José"
+    value = LEAF_RAW
     for _ in range(depth):
         value = {"k": value}
     if where == "System":
@@ -81,7 +88,7 @@ def _depth(where):
     """The deep record's nesting, and whether the surrogate walk can recurse through it.
     Probed, not assumed: both limits differ by Python version, and the walk's by
     sift-common too (one frame a level, or two in a py3.11 comprehension), under one
-    version number. Where json.loads still parses SLACK levels past the shallowest
+    version number. Where json.loads still parses 2 * SLACK levels past the shallowest
     depth the walk stops at, that depth plus SLACK: parsed, and too deep to walk.
     Otherwise (json.loads stops first, as on py3.11 with a walk of one frame a level,
     or the two stop within 2 * SLACK levels of each other) WHOLE_MARGIN levels short of
@@ -99,8 +106,10 @@ def _depth(where):
 
 
 def _record(i, where=None, depth=None, escape=True):
+    # a deep System value is not kept: the computer name, which is, holds a lone surrogate
+    computer = "RIG01\\udcff" if where == "System" and escape else "RIG01"
     system = (
-        '{"EventID": 4688, "Channel": "Security", "Computer": "RIG01", '
+        '{"EventID": 4688, "Channel": "Security", "Computer": "' + computer + '", '
         f'"EventRecordID": {i}, '
         '"TimeCreated": {"#attributes": {"SystemTime": "2024-01-15T10:00:00Z"}}, '
         '"Provider": {"#attributes": {"Name": "Microsoft-Windows-Security-Auditing"}}'
@@ -137,12 +146,17 @@ def _send(monkeypatch, records, sources=None):
 
 
 @pytest.mark.parametrize("where", ["System", "EventData"])
-def test_a_record_too_deep_for_the_walk_is_skipped_and_the_rest_are_sent(monkeypatch, where):
+def test_a_record_too_deep_for_the_walk_is_skipped_and_the_rest_are_sent(
+    monkeypatch, record_property, where
+):
     """Where json.loads parses a record the walk can't recurse through, that record is
-    skipped and counted. Where none exists, a deep record json.loads, the walk and
-    normalize_event all get through is walked and sent whole. Either way every other
-    record is sent."""
+    skipped and counted (branch A). Where none exists, a deep record json.loads, the
+    walk and normalize_event all get through is walked and sent whole, its lone
+    surrogate written as the walk writes it (branch B). Either way every other record
+    is sent."""
     depth, walkable = _depth(where)
+    record_property("branch", "B" if walkable else "A")
+    record_property("depth", depth)
     records = [_record(i, where, depth) if i == DEEP else _record(i) for i in range(1, N + 1)]
     assert "\\u" in records[DEEP - 1]["data"]
     sources = []
@@ -159,12 +173,17 @@ def test_a_record_too_deep_for_the_walk_is_skipped_and_the_rest_are_sent(monkeyp
             for _ in range(depth):  # level by level: == on it would recurse as deep
                 assert list(value) == ["k"]
                 value = value["k"]
-            assert value == "José"
+            assert value == LEAF_SHOWN  # walked: unwalked, it would be LEAF_RAW
         else:
+            # walked: the computer name's lone surrogate is written as visible text
+            assert sent["host.name"] == HOST_SHOWN
             # normalize_event keeps the System fields it names: the record is sent
-            # as it would be without the deep value
+            # as the same record without the deep value is
+            deep = ', "Extra": ' + _nested(depth)
+            twin = dict(records[DEEP - 1], data=records[DEEP - 1]["data"].replace(deep, ""))
+            assert deep in records[DEEP - 1]["data"] and "\\u" in twin["data"]
             shallow = []
-            _send(monkeypatch, [_record(DEEP)], shallow)
+            _send(monkeypatch, [twin], shallow)
             assert sent == shallow[0]
 
 
