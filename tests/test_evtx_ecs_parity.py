@@ -236,6 +236,12 @@ ROWS = [
     # holds on the code before this change: bit 52 is Audit Failure alone
     ("keyword-audit-failure-alone", _sys(_sec(4625, {}), Keywords="0x10000000000000"),
      "winlog.keywords", ["Audit Failure"]),
+    # holds on the code before this change: bit 54 alone is Correlation Hint alone,
+    # and a provider's own bit (0-47) alone names nothing
+    ("keyword-correlation-hint-alone", _sys(_sec(4624, {}), Keywords="0x40000000000000"),
+     "winlog.keywords", ["Correlation Hint"]),
+    ("keyword-provider-bit-alone", _sys(_sec(4624, {}), Keywords="0x1"), "winlog.keywords",
+     None),
     ("opcode-receive", _sys(_sec(4624, {}), Opcode="240"), "winlog.opcode", "Receive"),
     ("entity-id", _sysmon(1, {"ProcessGuid": _PGUID}), "process.entity_id", _PGUID),
     ("pid", _sysmon(1, {"ProcessId": "12732"}), "process.pid", 12732),
@@ -465,6 +471,20 @@ IDS = [r[0] for r in ROWS]
 @pytest.mark.parametrize("rec, field, want", [r[1:] for r in ROWS], ids=IDS)
 def test_the_ecs_field(rec, field, want):
     assert normalize_event(rec).get(field) == want
+
+
+# holds on the code before this change: an element child's scalar, non-empty values
+# are in winlog.user_data and winlog.event_data; any other UserData only in the latter
+@pytest.mark.parametrize(
+    "rec, user_data, event_data",
+    [(_ud({"Name": "x"}), {"Name": "x", "xml_name": "Op"}, {"Name": "x"}),
+     (_ud("s"), None, {"Op": "s"}),
+     (_ud({"Name": ""}), None, {"Name": ""})],
+    ids=["element-child", "not-an-element", "empty-value"],
+)  # fmt: skip
+def test_where_a_user_data_payload_is_stored(rec, user_data, event_data):
+    doc = normalize_event(rec)
+    assert (doc.get("winlog.user_data"), doc.get("winlog.event_data")) == (user_data, event_data)
 
 
 def _row_targets(system) -> set[str]:
