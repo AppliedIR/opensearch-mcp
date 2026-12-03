@@ -208,6 +208,21 @@ def test_a_host_folder_of_tool_host_files_keeps_the_host(tmp_path, name, known, 
     assert names_scan.filename_host(f, known) == want
 
 
+@pytest.mark.parametrize("name, known, want", [
+    ("EvtxECmd-SRV-WEB.csv", (), "WEB"),                     # its last part
+    ("EvtxECmd-SRV-WEB.csv", ("SRV-WEB",), "WEB"),           # known, still its last part
+    ("EvtxECmd-WKSTN-05.csv", (), "EvtxECmd-WKSTN"),         # all digits: what comes before
+    ("EvtxECmd-WKSTN-05.csv", ("WKSTN-05",), "EvtxECmd-WKSTN"),
+    ("EvtxECmd-A-B-05.csv", (), "EvtxECmd-A-B"),
+    ("EvtxECmd-WKSTN-5.csv", (), ""),                        # one character: none
+])  # fmt: skip
+def test_a_dashed_host_after_the_tool_is_never_given_whole(tmp_path, name, known, want):
+    """What filename_host's docstring says a host with a `-`, written after the
+    tool, gives: the behaviour as it is, so the docstring can't drift from it."""
+    (f,) = files(tmp_path / "evidence", [name])
+    assert names_scan.filename_host(f, known) == want
+
+
 def test_a_host_folder_of_dotted_tool_files_gives_the_host_to_the_split_and_the_detector(tmp_path):
     names = ["hayabusa-2.16-rd01.csv", "EvtxECmd.v1-rd01.csv", "hayabusa-INC2023.001-rd01.csv"]
     fs = files(tmp_path / "rd01", names)

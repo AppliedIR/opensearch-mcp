@@ -529,10 +529,11 @@ def filename_host(path: Path, known=()) -> str:
 
     A host whose own name has a `-`, written after the tool as in Tool-HOST,
     is never given whole, even when it is known: the split gives its last
-    part (EvtxECmd-SRV-WEB.csv gives WEB), or the tool with the host's first
-    part when that last part is all digits (EvtxECmd-WKSTN-05.csv gives
-    EvtxECmd-WKSTN). Written first, as in Kansa's <host>-<Module>, it stays
-    whole in `<left>`."""
+    part (EvtxECmd-SRV-WEB.csv gives WEB); everything before that part when
+    it is all digits (EvtxECmd-WKSTN-05.csv gives EvtxECmd-WKSTN,
+    EvtxECmd-A-B-05.csv gives EvtxECmd-A-B); and "" when it is one character
+    (EvtxECmd-WKSTN-5.csv). Written first, as in Kansa's <host>-<Module>, it
+    stays whole in `<left>`."""
     path = Path(path)
     parts = file_name_stem(path).rsplit("-", 1)
     if len(parts) != 2 or len(parts[1]) < 2:
