@@ -24,7 +24,7 @@ pytestmark = pytest.mark.host_gate
 NAMES = 250  # 250 short names, each with a few evidence references
 
 
-def big_machine(case, names=NAMES, evidence=3) -> tuple[str, list[str]]:
+def big_machine(case, names=NAMES, evidence=3) -> tuple[str, list[str]]:  # noqa: F811
     """One machine holding `names` short names, each read from `evidence`
     files; returns its id and its names in the inventory's order."""
     u = hi.unit_key("evidence/big")
@@ -51,8 +51,7 @@ def test_the_machine_row_is_listed_with_the_names_that_fit(case):  # noqa: F811
     more = len(raws) - len(shown)
     assert row["names_total"] == len(raws)
     assert row["names_note"] == (
-        f'{more} more names not shown: idx_host_inventory(machine="{mid}", '
-        f"offset={len(shown)})"
+        f'{more} more names not shown: idx_host_inventory(machine="{mid}", offset={len(shown)})'
     )
 
 
