@@ -10,6 +10,8 @@ from __future__ import annotations
 
 from unittest.mock import MagicMock, patch
 
+from opensearchpy import RequestError
+
 from opensearch_mcp import server as srv
 from opensearch_mcp import triage_remote as tr
 
@@ -37,6 +39,8 @@ class StubOS:
     def __init__(self, n=N):
         self.n = n
         self.indices = MagicMock()
+        self.cat = MagicMock()  # the case's index listing, for the field mapping
+        self.cat.indices.return_value = [{"index": "case-c1-registry-h1"}]
 
     def search(self, index, body, **kw):
         aggs = body.get("aggs", {})
@@ -125,6 +129,41 @@ def test_a_working_backend_is_complete_with_the_same_counts():
     assert got == {k: (N, 2) for k in GW[:6]} | {k: (N, 2 * N) for k in GW[6:]}
     resp = _tool(_ok)
     assert resp["status"] == "complete" and "failed_artifacts" not in resp
+
+
+REFUSED = "mapper [triage.value] cannot be changed from type [text] to [keyword]"
+
+
+def test_a_refused_field_mapping_leaves_the_run_incomplete():
+    """Every step writes all it has to, but the cluster refuses the checked-value
+    field's mapping on one index: a refused write, so the run is not complete."""
+    stub = StubOS()
+    stub.indices.put_mapping.side_effect = RequestError(400, "illegal_argument_exception", REFUSED)
+    with (
+        patch.object(tr, "gateway_available", return_value=True),
+        patch.object(tr, "call_tool", side_effect=_ok),
+        patch.object(srv, "_get_os", return_value=stub),
+        patch.object(srv.audit, "log", return_value=None),
+    ):
+        resp = srv.idx_enrich_triage(case_id="c1")
+    assert resp["status"] == "incomplete" and resp["failed_artifacts"] == ["_mapped"], resp
+    (refused,) = resp["details"]["_mapped"]
+    assert refused["index"] == "case-c1-registry-h1", refused
+    assert "illegal_argument_exception" in refused["error"], refused
+    assert {resp["details"][k]["status"] for k in GW} == {"complete"}, resp
+
+
+def test_a_refused_field_mapping_is_named_with_each_index_and_its_error():
+    """What the scan summary prints for a run's unfinished steps."""
+    results = {
+        "_mapped": [{"index": "case-c1-a", "error": "e1"}, {"index": "case-c1-b", "error": "e2"}],
+        "tasks": {"status": "failed", "reason": "r"},
+        "amcache": {"status": "incomplete", "reason": "c"},
+        "shimcache": {"status": "complete"},
+    }
+    mapped = "the checked-value field was not mapped on case-c1-a (e1); case-c1-b (e2)"
+    assert tr.unfinished(results) == ({"tasks": "r", "_mapped": mapped}, {"amcache": "c"})
+    assert tr.unfinished({"_mapped": [], "shimcache": {"status": "complete"}}) == ({}, {})
 
 
 def test_one_transient_failure_among_successes_stays_complete():
