@@ -9,3 +9,4 @@ code	text	cite
 7	Resume	WES-OPCODE
 8	Suspend	WES-OPCODE
 9	Send	WES-OPCODE
+240	Receive	WES-OPCODE
