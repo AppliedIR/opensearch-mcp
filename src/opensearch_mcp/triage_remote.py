@@ -154,11 +154,12 @@ _GATEWAY_STEPS = (
 )  # fmt: skip
 
 
-def _ended(results: dict, run, case_id: str, step: str) -> bool:
+def _ended(results: dict, run, case_id: str, step: str, key: str | None = None) -> bool:
     """Whether the cluster left a request of this run unanswered (`run`, a RunWatch)
-    in `step`, the step just run. Then the run ends there: each step it hasn't run is
-    named not started, and the run is failed, never complete. The watch sends
-    nothing more to the cluster."""
+    in `step`, the step just run. Then the run ends there: that step's result may be
+    partial, each step it hasn't run is named not started, and the run is failed,
+    never complete. The watch sends nothing more to the cluster. `key`: the results
+    entry of a step that records none of its own (the refresh), named failed."""
     if run.unanswered is None:
         return False
     e, limit = run.unanswered, getattr(run.unanswered, "limit", None)
@@ -171,11 +172,15 @@ def _ended(results: dict, run, case_id: str, step: str) -> bool:
         "status": "failed",
         "reason": (
             f"stopped at {step}: {what}, so the run ended there and sent nothing more. "
-            "The steps after it were not started, and this run's verdicts are incomplete, "
-            "not clean. Tell the examiner; re-run the enrichment once the cluster answers, "
-            "and it checks the rest"
+            "That step's result may be partial, the steps after it were not started, and "
+            "this run's verdicts are incomplete, not clean. Tell the examiner; re-run the "
+            "enrichment once the cluster answers, and it checks the rest"
         ),
     }
+    if key:
+        results.setdefault(
+            key, {"status": "failed", "reason": f"{what}; the run ended at this step"}
+        )
     results.setdefault("_mapped", [{"index": _index(case_id), "error": _NOT_ANSWERING}])
     names = ["_cleared", "registry_persistence"]
     if gateway_available():
@@ -245,7 +250,7 @@ def _enrich(client, case_id, on_progress, audit, deadline, write_deadline, run) 
     except Exception:
         pass
     # best effort, but one the cluster didn't answer ends the run
-    if _ended(results, run, case_id, "the index refresh before the checks"):
+    if _ended(results, run, case_id, "the index refresh before the checks", "_refresh"):
         return results
 
     every = _index(case_ix)  # the case's indices, mapped below
