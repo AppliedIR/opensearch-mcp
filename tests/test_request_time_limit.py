@@ -193,8 +193,13 @@ def test_a_silent_cluster_ends_the_run_at_the_refresh(silent_cluster, sent, monk
     assert [m["error"] for m in res["_mapped"]] == ["not started: cluster not answering"]
     reason = res["_not_answering"]["reason"]
     assert res["_not_answering"]["status"] == "failed"
-    assert "OpenSearch did not answer a request" in reason and "sent nothing more" in reason
-    assert "incomplete, not clean" in reason and "Tell the examiner" in reason
+    assert reason.startswith(
+        "stopped at the index refresh before the checks: OpenSearch did not answer within 10 s"
+    ), reason  # the step, and the limit it waited
+    assert "sent nothing more" in reason and "incomplete, not clean" in reason
+    assert "Tell the examiner" in reason
+    assert "re-run the enrichment once the cluster answers" in reason
+    assert "idx_" not in reason and "--" not in reason  # no tool names, no syntax
 
 
 @pytest.mark.timeout(PROBE_LIMIT + STEP + 10)
@@ -213,6 +218,11 @@ def test_a_step_the_cluster_does_not_answer_ends_the_run_there(silent_cluster, s
     assert res["_mapped"] and res["_mapped"][0]["error"] != "not started: cluster not answering"
     _not_started(res, "registry_persistence")
     assert res["_not_answering"]["status"] == "failed"
+    reason = res["_not_answering"]["reason"]
+    assert reason.startswith(
+        "stopped at mapping the checked-value field: OpenSearch did not answer within 10 s"
+    ), reason
+    assert "re-run the enrichment once the cluster answers" in reason
 
 
 @pytest.mark.timeout(PROBE_LIMIT + STEP + 10)
@@ -230,6 +240,9 @@ def test_a_tool_call_the_cluster_stopped_answering_is_incomplete(silent_cluster,
     failed = set(resp["failed_artifacts"])
     assert {"_not_answering", "_cleared", "registry_persistence"} <= failed, resp
     _not_started(resp["details"], "_cleared", "registry_persistence")
+    reason = resp["details"]["_not_answering"]["reason"]
+    assert "stopped at the index refresh before the checks" in reason, reason
+    assert "did not answer within 10 s" in reason and "once the cluster answers" in reason
 
 
 @pytest.mark.timeout(PROBE_LIMIT + STEP + 10)
