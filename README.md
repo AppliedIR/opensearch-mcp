@@ -225,7 +225,7 @@ api_keys:
 
 | Env var | Default | Purpose |
 |---|---|---|
-| `HAYABUSA_RULES_DIR` | *(autodetect)* | Path to hayabusa-rules directory (must contain a `config/` subdirectory). Set when hayabusa rules are installed outside the default locations (`/usr/local/share/hayabusa-rules`, `/usr/share/hayabusa-rules`, `/opt/hayabusa*/rules`). Example: `Environment=HAYABUSA_RULES_DIR=/srv/forensics/hayabusa-rules` in the gateway systemd unit file. |
+| `HAYABUSA_RULES_DIR` | *(autodetect)* | Path to hayabusa-rules directory (must contain a `config/` subdirectory). Checked first. Without it, the rules are looked for in `rules/` beside the `hayabusa` binary on `PATH` (links resolved), then `/usr/local/share/hayabusa-rules`, `/usr/share/hayabusa-rules`, `/opt/hayabusa/rules`, `/opt/hayabusa-rules`, `/opt/hayabusa*/rules` and `/opt/hayabusa*`. Set it when the rules are somewhere else. Example: `Environment=HAYABUSA_RULES_DIR=/srv/forensics/hayabusa-rules` in the gateway systemd unit file. |
 | `VHIR_SHARD_BREAKER_THRESHOLD` | `3` | Consecutive shard-limit batch failures before the bulk-write circuit breaker halts ingest. |
 | `VHIR_INTEL_BREAKER_THRESHOLD` | `10` | Consecutive lookup errors, or consecutive UNAVAILABLE answers from every provider, before enrichment halts. Rate limits don't count. |
 | `VHIR_INTEL_RATE_LIMIT_RETRIES` | `5` | Per-IOC retry cap when a lookup is rate-limited. |
