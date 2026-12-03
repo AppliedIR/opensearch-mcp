@@ -1842,21 +1842,44 @@ _WHOLE_KEYS = frozenset({"_id", "_index", "run_id", "audit_id"})  # what a fetch
 _AGAIN = "this tool returns them from its offset parameter set to this reply's next_offset"
 _NARROW = ("ask this tool for fewer, by the parameters its description gives for how much "
            "it returns")  # fmt: skip
-_OWN_KEYS = "next_offset returned page_note too_large audit_id _cut _note _as_json_text".split()
+_OWN_KEYS = ("next_offset returned page_note too_large audit_id _cut _cut_names _note "
+             "_as_json_text").split()  # fmt: skip
 
 
-def _cut_strings(v, n: int, cuts: dict, at: str = ""):
-    """v with each string over n cut to n and "...", its path and length in cuts."""
+def _cut_name(k, n: int, v: dict, out: dict, tries: dict):
+    """k as shown in out, v's keys cut to n: over n, cut to n and "...", and a number after it
+    when another key of v or out reads the same."""
+    if not isinstance(k, str) or len(k) <= n:
+        return k
+    base = shown = k[:n] + "..."
+    i = tries.get(base, 1)
+    while shown in v or shown in out:
+        i += 1
+        shown = f"{base}{i}"
+    tries[base] = i
+    return shown
+
+
+def _cut_strings(v, n: int, cuts: dict, at: str = "", names: dict | None = None):
+    """v with each string over n cut to n and "...", its path and length in cuts; each name over
+    n cut so too (_cut_name), its path as shown and its length in names."""
     if isinstance(v, str) and len(v) > n:
         cuts[at] = len(v)
         return v[:n] + "..."
-    if isinstance(v, dict):
-        return {k: x if k in _WHOLE_KEYS and len(str(x)) <= 512
-                else _cut_strings(x, n, cuts, f"{at}.{k}" if at else str(k))
-                for k, x in v.items()}  # fmt: skip
     if isinstance(v, list):
-        return [_cut_strings(x, n, cuts, f"{at}[{i}]") for i, x in enumerate(v)]
-    return v
+        return [_cut_strings(x, n, cuts, f"{at}[{i}]", names) for i, x in enumerate(v)]
+    if not isinstance(v, dict):
+        return v
+    out: dict = {}
+    tries: dict = {}
+    for k, x in v.items():
+        shown = _cut_name(k, n, v, out, tries)
+        path = f"{at}.{shown}" if at else str(shown)
+        if shown != k and names is not None:
+            names[path] = len(k)
+        whole = k in _WHOLE_KEYS and len(str(x)) <= 512
+        out[shown] = x if whole else _cut_strings(x, n, cuts, path, names)
+    return out
 
 
 _ROOM = ", with more room for each value"
@@ -1881,17 +1904,33 @@ _CUT_TIPS = {  # each route's next step for a value no place holds whole: its ow
 
 
 def _cut_to(reply: dict, n: int, docs=(), tool="") -> dict:
-    """Strings over n cut, named in _cut; whole from idx_get_event under `docs`, else `tool`'s."""
+    """Strings and names over n cut, in _cut and _cut_names; whole from idx_get_event under
+    `docs`, else `tool`'s."""
     tip = _CUT_TIPS.get(tool, "")
     own = {k: reply[k] for k in ("page_note", "too_large") if k in reply}  # the tool's: whole
     each: dict = {k: {} for k in reply if k not in own}  # each key's cut paths and lengths
-    out = {k: _cut_strings({k: reply[k]}, n, each[k])[k] for k in each}
-    if not (cuts := {p: m for c in each.values() for p, m in c.items()}):
+    named: dict = {k: {} for k in each}  # each key's cut names, by path as shown: their lengths
+    out: dict = {}
+    tries: dict = {}
+    for k, x in reply.items():  # its own names cut too
+        if k in own:
+            continue
+        shown = _cut_name(k, n, reply, out, tries)
+        named[k].update({shown: len(k)} if shown != k else {})
+        whole = k in _WHOLE_KEYS and len(str(x)) <= 512
+        out[shown] = x if whole else _cut_strings(x, n, each[k], str(shown), named[k])
+    cuts = {p: m for c in each.values() for p, m in c.items()}
+    names = {p: m for c in named.values() for p, m in c.items()}
+    if not cuts and not names:
         return reply
-    tops = [k for k, c in each.items() if c and k in docs]  # the docs keys with a value cut
-    others = any(c for k, c in each.items() if k not in docs)  # any other value cut
-    note = ("Values in _cut (path: length) are cut to fit the reply, to their first characters "
-            "and '...', the rest of each left out: none to filter or count by")  # fmt: skip
+    tops = [k for k, c in each.items() if c and k in docs and not named[k]]  # values cut, held
+    others = any(c or named[k] for k, c in each.items() if k not in tops)  # any other cut
+    note = ". ".join(
+        ["Values in _cut (path: length) are cut to fit the reply, to their first characters "
+         "and '...', the rest of each left out: none to filter or count by"] * bool(cuts)
+        + ["Names in _cut_names (path as shown: length) are cut the same way, a number after "
+           "the '...' when two would read the same"] * bool(names)
+    )  # fmt: skip
     doc = "idx_get_event returns a document's value whole when its field parameter names it"
     if tops and not others:
         note += f". {doc}"
@@ -1900,7 +1939,8 @@ def _cut_to(reply: dict, n: int, docs=(), tool="") -> dict:
         note += f"the others whole{tip}"
     else:
         note += f", and this reply names no place that holds them whole{tip}"
-    return {**out, **own, "_cut": cuts, "_note": note}
+    said = {"_cut": cuts} if cuts else {}
+    return {**out, **own, **said, **({"_cut_names": names} if names else {}), "_note": note}
 
 
 def _scalars(v, gone: set):
@@ -1927,11 +1967,20 @@ def _stated(r: dict, size=_reply_bytes) -> dict:
 
 
 def _fit_pages(
-    build, most: int, offset, how="", size=_reply_bytes, narrow="", cut=_cut_to, listed=""
+    build,
+    most: int,
+    offset,
+    how="",
+    size=_reply_bytes,
+    narrow="",
+    cut=_cut_to,
+    listed="",
+    one=True,
 ) -> tuple[dict, int | None]:
     """build(n), n of its most entries, cut to REPLY_BYTES by the steps below while over, by size;
     with the entries kept (None: not cut). `how` names or counts them; `narrow`: ask for less;
-    `listed`: the key of the list a page's returned counts, when not its n entries."""
+    `listed`: the key of the list a page's returned counts, when not its n entries; `one`: no page
+    is empty while one entry, cut, fits."""
 
     def page(n: int) -> dict:
         if n == most or how is None:  # None: build(n) says itself what it cut
@@ -1950,13 +1999,20 @@ def _fit_pages(
         return whole, None
     if how == "characters":  # its entries are one value's characters: none is cut
         return fit_reply(page, most, size)
-    _cut_strings(whole, 0, cuts)
-    longest = max(cuts.values(), default=0)
-    if longest > top:  # every entry, its longest strings cut
+    names: dict = {}
+    _cut_strings(whole, 0, cuts, names=names)
+    longest = max([*cuts.values(), *names.values()], default=0)
+    if longest > top:  # every entry, its longest strings and names cut
         out, _ = fit_reply(lambda k: cut(whole, top + k), longest - top, size)
         if size(out) <= REPLY_BYTES:
             return out, most
     out, kept = fit_reply(lambda n: cut(page(n), top), most, size)
+    if size(out) <= REPLY_BYTES and kept != 0:
+        return out, kept
+    if one and most:  # one entry cut deeper, the rest from its next_offset, before none
+        got, _ = fit_reply(lambda k: cut(page(1), _CUT_FLOOR + k), top - _CUT_FLOOR, size)
+        if size(got) <= REPLY_BYTES:
+            return got, 1
     if size(out) <= REPLY_BYTES:
         return out, kept
     out, _ = fit_reply(lambda k: cut(page(0), _CUT_FLOOR + k), top - _CUT_FLOOR, size)
@@ -2018,7 +2074,7 @@ def _logged_query(
 
     def fit(say, build=build) -> tuple[dict, int | None]:  # cut with say's words, then those whole
         out, kept = _fit_pages(build, most, offset, *how, size=lambda r: _reply_bytes(say({**r})),
-                               cut=cut, narrow=narrow)  # fmt: skip
+                               cut=cut, narrow=narrow, one=bare in (None, build))  # fmt: skip
         if kept == 0 and most and bare not in (None, build):  # no entry fits with the hosts
             return fit(say, bare)
         if kept == 0 and hits:  # each hit not returned, by what idx_get_event takes
@@ -2035,7 +2091,7 @@ def _logged_query(
                     tell += f", or {_AGAIN}" * bool(more)
                 return _stated(say({**r, said: tell, "not_returned": ids[:k], **more}))
 
-            got, _ = _fit_pages(build, most, offset, *how, cut=cut, narrow=narrow,
+            got, _ = _fit_pages(build, most, offset, *how, cut=cut, narrow=narrow, one=False,
                                 size=lambda r: _reply_bytes(told(r)))  # fmt: skip
             if _reply_bytes(told(got)) <= REPLY_BYTES:  # else as it was: its note says narrow
                 return fit_reply(lambda k: told(got, k), len(ids), _reply_bytes)[0], kept

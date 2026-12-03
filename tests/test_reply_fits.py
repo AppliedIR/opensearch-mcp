@@ -255,11 +255,11 @@ def test_a_first_field_name_over_the_limit_is_cut_and_every_field_returned(os_):
     key = "k" * 40_000  # the name alone over the limit
     _doc(c, {key: "v", "ordinary": 42})
     pages = _walk(lambda at: srv.idx_get_event(event_id="d1", index=INDEX, offset=at))
-    shown = "k" * 500 + "..."
-    assert [p[shown] for p in pages if shown in p] == ["v"]  # the name cut, its value whole
+    (shown,) = [k for p in pages for k in p if k.startswith("kkk")]  # the name cut, to fit
+    assert shown.endswith("...") and key.startswith(shown[:-3]) and 500 <= len(shown) - 3
+    assert [p[shown] for p in pages if shown in p] == ["v"]  # its value whole
     assert [p["ordinary"] for p in pages if "ordinary" in p] == [42]
-    assert all(p.get("_cut_names", {}) in ({}, {shown: 40_000}) for p in pages)
-    assert any(p.get("_cut_names") == {shown: 40_000} for p in pages)
+    assert [p["_cut_names"] for p in pages if "_cut_names" in p] == [{shown: 40_000}]
 
 
 def test_a_name_cut_to_fit_says_so_and_keeps_names_that_cut_alike_apart():
