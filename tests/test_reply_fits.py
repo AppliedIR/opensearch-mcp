@@ -907,6 +907,18 @@ def test_ids_up_to_512_characters_stay_whole_beside_cut_values(os_):
     assert resp["_cut"] == {f"results[{n}].f0": 70_000 for n in range(len(got))}
 
 
+def test_ids_over_512_characters_stay_whole_beside_cut_values(os_):
+    c, _ = os_
+    ids = [f"{n:03d}" + "i" * 1997 for n in range(10)]  # past OpenSearch's 512: never cut either
+    hits = [{"_id": i, "_index": INDEX, "_source": {"f0": "x" * 70_000}} for i in ids]
+    c.search.return_value = {"hits": {"total": {"value": 10}, "hits": hits}}
+    resp = srv.idx_search(query="*", index=INDEX, compact=False)
+    got = json.loads(_sent(resp))["results"]  # the ids whole, each value cut
+    assert got and len(_sent(resp)) <= LIMIT
+    assert [(r["_id"], r["_index"]) for r in got] == [(i, INDEX) for i in ids[: len(got)]]
+    assert resp["_cut"] == {f"results[{n}].f0": 70_000 for n in range(len(got))}
+
+
 BUCKETS = {"idx_aggregate": ("agg", _aggregate, "buckets", "key"),
            "idx_field_values": ("values", _values, "values", "value")}  # fmt: skip
 
