@@ -18,7 +18,7 @@ from pathlib import Path
 
 import pytest
 
-from opensearch_mcp import ingest_status, server
+from opensearch_mcp import case_scope, ingest_status, server
 
 FIXTURES = Path(__file__).parent / "fixtures" / "failed_artifact"
 CID = "case-a"
@@ -38,8 +38,14 @@ class _Cat:
         return [{"index": n, "docs.count": str(d)} for n, d in INDICES.items()]
 
 
+class _Indices:
+    def get(self, index, expand_wildcards="open", **kw):
+        return dict.fromkeys(INDICES, {})
+
+
 class _Client:
     cat = _Cat()
+    indices = _Indices()
 
     def search(self, index, body):
         if "hosts" in body.get("aggs", {}):
@@ -327,6 +333,9 @@ def test_a_case_folder_that_cant_be_read_is_skipped_alone(tmp_path, monkeypatch)
     monkeypatch.setenv("VHIR_CASES_DIR", str(cases))
     monkeypatch.setenv("VHIR_CASE_DIR", str(cases / "INC-A"))  # the active case
     monkeypatch.setattr(server, "_get_os", lambda: _Client())
+    # this row is the failed-ingest scan's: the summary's older scan for indices
+    # no case claims doesn't skip an unreadable folder, and isn't run here
+    monkeypatch.setattr(case_scope, "unattributed_indices", lambda client, scope: [])
     (cases / "LOCKED").chmod(0)
     try:
         shown = incomplete("INC-A")
