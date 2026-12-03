@@ -537,7 +537,8 @@ def _no_term_tasks(
     a Command over the cap are counted by process.command_line, a text field
     the parser fills whenever there is a Command; a task with no Command (a
     COM handler) has neither. When that count fails, every task with no term
-    is counted, and the reason says it may include tasks with no Command."""
+    is counted, and the reason says it may include tasks with no Command; so
+    too when it timed out or a shard failed, whatever total it gave."""
     if not gap:
         return None
     where = f"exists process.command_line and not exists {field}"
@@ -560,6 +561,9 @@ def _no_term_tasks(
             },
         )
     except Exception:
+        found = None
+    # a count only some shards made (timed out, or shards failed) is no count: as one that failed
+    if found is None or found.get("timed_out") or (found.get("_shards") or {}).get("failed"):
         return gap, (
             f"{gap} tasks have no {field} term (no Command, or one over 8191 characters) and "
             f"were not checked; find those with a Command with {where}"
