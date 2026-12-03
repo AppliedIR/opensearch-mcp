@@ -316,7 +316,9 @@ _MAPPINGS = Path(__file__).resolve().parent / "mappings"
 _FIELDS = load_fields_table(_MAPPINGS / "evtx_fields.tsv")
 # The standard keyword bits, levels and opcodes every provider shares, the
 # Security-Auditing task numbers (the audit subcategory each Microsoft event
-# page names, without its leading "Audit ") and each channel's module
+# page names, without its leading "Audit ") and each channel's module. A keyword
+# row's cite lists its bit's value and enum name; its text is the display string
+# Windows shows (Event Viewer), measured, not that page's name
 _KEYWORD_NAMES = load_constant_table(_MAPPINGS / "evtx_const_keywords.tsv", _code)
 _LEVEL_NAMES = load_constant_table(_MAPPINGS / "evtx_const_levels.tsv", _code)
 _OPCODE_NAMES = load_constant_table(_MAPPINGS / "evtx_const_opcodes.tsv", _code)
