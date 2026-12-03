@@ -1511,7 +1511,7 @@ def _refused(why: str, tool: str, params: dict, res, queried: str = "", summary:
     err = {"error": why}
     entry = {"params": params}
     _entry_case(res, queried, entry)
-    if aid := audit.log(tool, result_summary=summary or why, case_dir=res, **entry):
+    if aid := audit.log(tool=tool, result_summary=summary or why, case_dir=res, **entry):
         err["audit_id"] = aid
     return err
 
