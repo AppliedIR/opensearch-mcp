@@ -319,6 +319,27 @@ def test_field_set_to_a_path_through_a_list_returns_the_value_there(os_):
     assert "".join(p["value"] for p in pages) == "z" * 40_000
 
 
+@pytest.mark.parametrize("field", ["x[2].y", "x[-1].y", "x[a].y", "x[].y"])
+def test_an_index_the_list_lacks_is_no_field_and_names_the_list_holding_it(os_, field):
+    c, _ = os_
+    _doc(c, {"x": [{"y": 1}, {"y": 2}]})
+    resp = srv.idx_get_event(event_id="d1", index=INDEX, field=field)
+    assert resp["error"] == f"Document d1 has no field {field!r}; 'x' holds what is under it"
+
+
+def test_a_key_written_x0_beside_a_list_x_returns_both_values(os_):
+    """field "x[0]" names the key "x[0]" and list x's first item: both, in order,
+    under the note for a field that names several values."""
+    c, _ = os_
+    _doc(c, {"x": [{"y": 1}], "x[0]": "literal"})
+    page = srv.idx_get_event(event_id="d1", index=INDEX, field="x[0]")
+    assert page["_note"].startswith("field names 2 values in this document"), page["_note"]
+    assert _named("x[0]") == [
+        {"keys": ["x[0]"], "value": "literal"},
+        {"keys": ["x", 0], "value": {"y": 1}},
+    ]
+
+
 def test_field_set_to_a_name_as_cut_keeps_the_note_for_its_own_cut_echo(os_):
     """The name as cut is over 500 characters, so the reply's echo of field is cut
     too: its _note says what _cut holds and what value holds, both."""
