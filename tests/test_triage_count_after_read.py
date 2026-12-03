@@ -215,3 +215,36 @@ def test_a_run_value_count_whose_error_text_starts_blank_still_fails_the_step(
     run = results["registry_run"]
     want = ("failed", 1, _run_untold(why, 1))  # the read's gap: 2 docs, 1 in a bucket
     assert (run["status"], run.get("too_long"), run.get("reason")) == want, run
+
+
+# the same at a read gap of 0 (the read grew), the case that read as complete: a
+# blank error text gives the type name, and with no type name "failed"
+BLANK_AT_0 = [(RuntimeError("  \n "), "RuntimeError"), (type("", (Exception,), {})(), "failed")]
+BLANK_AT_0_IDS = ["only blanks", "no text and no type name"]
+
+
+@pytest.mark.usefixtures("capped")
+@pytest.mark.parametrize("error, why", BLANK_AT_0, ids=BLANK_AT_0_IDS)
+def test_a_task_count_with_a_blank_error_at_a_gap_of_0_still_fails_the_step(
+    request, tmp_path, monkeypatch, error, why
+):
+    grown = _grows(monkeypatch, "task.command", TASKS, _more_tasks(tmp_path))
+    _count_raises(monkeypatch, "task.command", error)
+    results, _, _ = request.getfixturevalue("triage")({TASKS: _docs(tmp_path, True)}, {})
+    task = results["tasks"]
+    assert grown, "the read never grew"
+    want = ("failed", 0, _untold(why, 0))
+    assert (task["status"], task.get("too_long"), task.get("reason")) == want, task
+
+
+@pytest.mark.parametrize("error, why", BLANK_AT_0, ids=BLANK_AT_0_IDS)
+def test_a_run_value_count_with_a_blank_error_at_a_gap_of_0_still_fails_the_step(
+    monkeypatch, request, error, why
+):
+    grown = _grows(monkeypatch, "ValueData.keyword", REGISTRY, _more_run())
+    _count_raises(monkeypatch, "ValueData.keyword", error)
+    results, _, _ = request.getfixturevalue("triage")({REGISTRY: _run_docs()}, {})
+    run = results["registry_run"]
+    assert grown, "the read never grew"
+    want = ("failed", 0, _run_untold(why, 0))
+    assert (run["status"], run.get("too_long"), run.get("reason")) == want, run
