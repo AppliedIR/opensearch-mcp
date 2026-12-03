@@ -250,6 +250,69 @@ def test_a_step_the_cluster_does_not_answer_ends_the_run_there(silent_cluster, s
 
 
 @pytest.mark.timeout(PROBE_LIMIT + STEP + 10)
+def test_an_unanswered_index_listing_is_named_as_that_step(silent_cluster, sent, monkeypatch):
+    """Reading the case's index names (case_scope's indices.get, its errors swallowed there)
+    comes between the refresh and the clear: when the cluster leaves it unanswered, the
+    reason names that step, not the clear, and the clear is not started."""
+    client = srv.get_client()
+    client.indices.refresh = lambda **kw: {}  # answered
+    calls = []
+
+    def index(ix, at=""):
+        calls.append(ix)
+        if len(calls) == 2 and not isinstance(ix, str):  # the case's names, after the refresh
+            case_scope._any_index(ix.client, "case-c1-*")  # its indices.get, as case_read_scope
+        return f"case-c1-{at}*"
+
+    monkeypatch.setattr(triage_remote, "gateway_available", lambda: False)
+    monkeypatch.setattr(triage_remote, "_index", index)
+    start = time.monotonic()
+    res = triage_remote.enrich_remote(client, "c1")
+    assert PROBE_LIMIT - STEP <= time.monotonic() - start <= PROBE_LIMIT + STEP
+    assert len(sent) == 1 and "/case-c1-" in sent[0] and "_refresh" not in sent[0], sent
+    reason = res["_not_answering"]["reason"]
+    assert reason.startswith(
+        "stopped at reading the case's index names: OpenSearch did not answer within 10 s"
+    ), reason
+    _not_started(res, "_cleared", "registry_persistence")
+    assert "_refresh" not in res  # the refresh was answered
+
+
+@pytest.fixture
+def refused_cluster(tmp_path, monkeypatch):
+    """The configured host refuses the connection: nothing listens on its port."""
+    s = socket.socket()
+    s.bind(("127.0.0.1", 0))
+    port = s.getsockname()[1]
+    s.close()  # bound and closed, never listening: a connect to it is refused
+    cfg = tmp_path / "opensearch.yaml"
+    cfg.write_text(f"host: http://127.0.0.1:{port}\nuser: u\npassword: p\n")
+    monkeypatch.setattr(srv, "get_client", lambda: client_mod.get_client(cfg))
+
+
+def test_a_refused_connection_ends_the_run_and_says_so(refused_cluster, sent, monkeypatch):
+    """A lost or refused connection has no seconds to name: the reason and the refresh's
+    entry say the connection failed, with the error, and the run ends there."""
+    monkeypatch.setattr(triage_remote, "gateway_available", lambda: False)
+    monkeypatch.setattr(triage_remote, "_index", lambda ix, at="": f"case-c1-{at}*")
+    start = time.monotonic()
+    res = triage_remote.enrich_remote(srv.get_client(), "c1")
+    assert time.monotonic() - start < PROBE_LIMIT - STEP  # refused at once: no limit waited
+    assert len(sent) == 1 and sent[0].endswith("/_refresh"), sent  # the refresh, no more
+    reason = res["_not_answering"]["reason"]
+    assert reason.startswith(
+        "stopped at the index refresh before the checks: the connection to OpenSearch failed ("
+    ), reason
+    assert "did not answer within" not in reason and "may be partial" in reason
+    assert "re-run the enrichment once the cluster answers" in reason
+    refresh = res["_refresh"]
+    assert refresh["status"] == "failed", refresh
+    assert refresh["reason"].startswith("the connection to OpenSearch failed ("), refresh
+    assert refresh["reason"].endswith("); the run ended at this step"), refresh
+    _not_started(res, "_cleared", "registry_persistence")
+
+
+@pytest.mark.timeout(PROBE_LIMIT + STEP + 10)
 def test_a_tool_call_the_cluster_stopped_answering_is_incomplete(silent_cluster, monkeypatch):
     """On the tool route too: the refresh's 10 s is not the tool call's time limit, so
     the run ends there, and the reply says incomplete, never complete."""
