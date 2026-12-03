@@ -214,7 +214,7 @@ def test_a_70000_character_value_is_cut_and_the_replys_own_fields_stay(os_, tool
 
 def test_a_first_entry_over_the_limit_with_no_long_value_returns_none_and_names_it(os_):
     c, _ = os_
-    _hits(c, 1, "x" * 400, fields=100)
+    _hits(c, 1, "x" * 120, fields=400)  # over even with each value cut to 100 characters
     resp = srv.idx_search(query="*", index=INDEX, compact=False)
     assert resp["results"] == [] and resp["returned"] == 0 and "next_offset" not in resp
     assert resp["page_note"].startswith("none of the entries fit")
@@ -229,6 +229,46 @@ def test_a_first_entry_with_a_50000_character_value_comes_back_cut_and_named(os_
     resp = srv.idx_search(query="*", index=INDEX, compact=False)
     assert len(_sent(resp)) <= LIMIT and [r["_id"] for r in resp["results"]] == ["d0"]
     assert resp["_cut"] == {"results[0].f0": 50_000} and resp["results"][0]["f0"].endswith("...")
+
+
+def test_a_first_entry_over_the_limit_whose_values_cut_fit_comes_back_cut(os_):
+    c, _ = os_
+    _hits(c, 1, "x" * 400, fields=100)  # over at 500 characters a value, under at 100
+    resp = srv.idx_search(query="*", index=INDEX, compact=False)
+    (hit,) = resp["results"]
+    assert hit["_id"] == "d0" and len(_sent(resp)) <= LIMIT and "not_returned" not in resp
+    assert {f"f{i}" for i in range(100)} <= set(hit) and "next_offset" not in resp
+    assert {f"results[0].f{i}" for i in range(100)} == set(resp["_cut"])
+    assert all(100 <= len(hit[f"f{i}"]) - 3 < 400 for i in range(100))
+
+
+def test_no_page_is_empty_while_one_entry_cut_fits_and_next_offset_moves_past_it():
+    one = {f"f{i}": "x" * 400 for i in range(100)}  # one entry over the limit, its values cut
+    out, kept = srv._fit_pages(lambda n: {"total": 5, "e": [one] * n}, 5, 7)
+    assert kept == 1 and len(out["e"]) == 1 and out["next_offset"] == 8 and out["returned"] == 1
+    assert out["page_note"].startswith("1 of 5 entries fit") and len(_sent(out)) <= LIMIT
+    assert set(out["e"][0]) == set(one) and out["_cut"]["e[0].f0"] == 400
+
+
+def test_a_first_field_name_over_the_limit_is_cut_and_every_field_returned(os_):
+    c, _ = os_
+    key = "k" * 40_000  # the name alone over the limit
+    _doc(c, {key: "v", "ordinary": 42})
+    pages = _walk(lambda at: srv.idx_get_event(event_id="d1", index=INDEX, offset=at))
+    shown = "k" * 500 + "..."
+    assert [p[shown] for p in pages if shown in p] == ["v"]  # the name cut, its value whole
+    assert [p["ordinary"] for p in pages if "ordinary" in p] == [42]
+    assert all(p.get("_cut_names", {}) in ({}, {shown: 40_000}) for p in pages)
+    assert any(p.get("_cut_names") == {shown: 40_000} for p in pages)
+
+
+def test_a_name_cut_to_fit_says_so_and_keeps_names_that_cut_alike_apart():
+    a, b = "a" * 40_000, "a" * 39_000 + "b"  # both read the same, cut
+    out, kept = srv._fit_pages(lambda n: {"e": [{a: 1, b: 2}][:n]}, 1, 0)
+    (row,) = out["e"]
+    assert sorted(row.values()) == [1, 2] and len(row) == 2 and len(_sent(out)) <= LIMIT
+    assert sorted(out["_cut_names"].values()) == [39_001, 40_000]
+    assert all(f"e[0].{k}" in out["_cut_names"] for k in row) and "_cut_names" in out["_note"]
 
 
 def test_a_negative_search_offset_is_read_as_0_and_next_offset_follows_the_hits_given(os_):
@@ -258,8 +298,8 @@ def test_a_search_stays_in_the_first_10000_hits_and_past_them_says_to_narrow(os_
 
 def test_a_not_returned_list_cut_to_fit_says_how_many_it_leaves_out_and_where_they_are(os_):
     c, _ = os_
-    hits = [{**_hit(i, fields=100), "_id": f"{i:03d}" + "i" * 509} for i in range(200)]
-    c.search.return_value = {"hits": {"total": {"value": 900}, "hits": hits}}
+    hits = [{**_hit(i, "x" * 120, 400), "_id": f"{i:03d}" + "i" * 509} for i in range(200)]
+    c.search.return_value = {"hits": {"total": {"value": 900}, "hits": hits}}  # none fits, cut
     resp = srv.idx_search(query="*", index=INDEX, compact=False, limit=200)
     listed = resp.get("not_returned", [])
     assert resp["returned"] == 0 and 0 < len(listed) < 200 and len(_sent(resp)) <= LIMIT
@@ -271,7 +311,7 @@ def test_a_not_returned_list_cut_to_fit_says_how_many_it_leaves_out_and_where_th
 
 def test_not_returned_lists_walked_by_next_offset_name_every_hit_once(os_):
     c, _ = os_
-    hits = [{**_hit(i, fields=100), "_id": f"{i:03d}" + "i" * 509} for i in range(200)]
+    hits = [{**_hit(i, "x" * 120, 400), "_id": f"{i:03d}" + "i" * 509} for i in range(200)]
 
     def asked(body, **kw):  # the hits from the body's from, as many as its size
         at = body.get("from", 0)
@@ -355,7 +395,7 @@ def test_detections_none_of_which_fits_record_no_finding(os_, monkeypatch):
         return _docs(c, related)
 
     monkeypatch.setattr(srv, "_related_doc_params", docs)
-    rules = [{"name": f"r{j}" + "n" * 600, "tags": ["high", "t" * 600]} for j in range(60)]
+    rules = [{"name": f"r{j}" + "n" * 600, "tags": ["high", "t" * 600]} for j in range(200)]
     found = [{"id": f"f{i}", "timestamp": 1, "index": INDEX, "related_doc_ids": [f"d{i}"],
               "queries": rules} for i in range(5)]  # fmt: skip
     c.transport.perform_request.return_value = {"total_findings": 5, "findings": found}
@@ -384,6 +424,8 @@ def test_a_hit_none_of_which_fits_is_named_within_the_limit_or_the_note_says_nar
             got = resp.get("not_returned")
             assert got == [{"_index": INDEX, "_id": "d0"}] or got is None and srv._NARROW in note
             named += bool(got)
+        else:  # returned, cut or whole
+            named += [r["_id"] for r in resp.get("results", [])] == ["d0"]
     assert named
 
 
