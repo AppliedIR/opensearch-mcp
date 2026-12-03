@@ -229,8 +229,23 @@ NOTES = {
     "response not saved": _not_saved,
 }
 
+NOTE_IDS = {  # each path's test id, with no spaces, so a run can name one
+    "a list paged by offset": "a_list_paged_by_offset",
+    "a list with no offset": "a_list_with_no_offset",
+    "no hit fits": "no_hit_fits",
+    "one hit cut deeper": "one_hit_cut_deeper",
+    "one finding cut deeper": "one_finding_cut_deeper",
+    "a value cut": "a_value_cut",
+    "a document's own keys": "a_documents_own_keys",
+    "hosts left out": "hosts_left_out",
+    "over the limit, entries listed": "over_the_limit_entries_listed",
+    "over the limit, totals only": "over_the_limit_totals_only",
+    "ingest runs": "ingest_runs",
+    "response not saved": "response_not_saved",
+}
 
-@pytest.mark.parametrize("path", list(NOTES))
+
+@pytest.mark.parametrize("path", list(NOTES), ids=[NOTE_IDS[k] for k in NOTES])
 def test_each_note_says_what_was_left_out_and_where_with_no_written_call(request, path):
     note, rest = NOTES[path](request)
     assert not WRITTEN.findall(note), (WRITTEN.findall(note), note)
