@@ -740,7 +740,7 @@ def test_a_service_stamp_write_ends_by_the_write_limit_and_is_named(gateway):
     assert cluster.limits[:1] == [5], cluster.limits  # the first service's write: 5 s left
     assert isinstance(cluster.limits[0], client_mod.TimeLeft)  # its retries share those 5 s
     svc = res["evtx_svc"]
-    assert svc.get("unwritten_at_time_limit") == [f"the service 's', {tr._CUT_OFF}"], svc
+    assert svc.get("unwritten_at_time_limit") == [f"the service 's0', {tr._CUT_OFF}"], svc
     assert svc["write_failures"] == 1 and svc["enriched"] == 0 and svc["status"] == "failed"
     assert clock.t <= start + 5 + 1e-6  # nothing waited past the write limit
 
