@@ -286,18 +286,20 @@ def stale_date_indices(
     return stale
 
 
-def install_component_templates(client) -> dict[str, Any]:
+def install_component_templates(client, limit=dict, mark_cut=False) -> dict[str, Any]:
     """Idempotent install of shared component templates.
 
     Component templates (vhir-json-type-stability today) are composed
     into composable index templates via `composed_of`. They must exist
     on the cluster BEFORE any composable template PUT that references
     them — OpenSearch rejects the composable otherwise. This function
-    runs first from install_all_templates().
+    runs first from install_all_templates(). `limit()` and `mark_cut` as
+    put_stamp_fields'.
 
     Returns same shape as install_all_templates.
     """
     results: dict[str, Any] = {"installed": [], "failed": [], "skipped": []}
+    limited = _Limited(limit)
     for comp_name, filename in _COMPONENT_TEMPLATES_REGISTRY:
         path = _MAPPINGS_DIR / filename
         if not path.exists():
@@ -305,16 +307,32 @@ def install_component_templates(client) -> dict[str, Any]:
             continue
         try:
             body = _load_json(path)
-            client.cluster.put_component_template(name=comp_name, body=body)
+            client.cluster.put_component_template(name=comp_name, body=body, **limited())
             results["installed"].append(comp_name)
         except Exception as e:
             logger.warning("install_component_templates: %s failed: %s", comp_name, e)
-            results["failed"].append({"template": comp_name, "error": str(e)})
+            results["failed"].append(limited.failed(comp_name, e, mark_cut, key="template"))
     return results
 
 
 # The stamp's own fields: what an index made before they were mapped lacks
 STAMP_FIELDS = ("vhir.original.path", "vhir.original.sha256", "vhir.content_hash")
+
+
+class _OneLimit:
+    """One install's limit, shared by every step of it in order (the server's, for a
+    tool call with a time limit): once the limit cut a request, or left too little to
+    start one, no later request starts; each raises the time limit's "not started"."""
+
+    def __init__(self, limit):
+        self.limit, self.cut = limit, False
+
+    def __call__(self) -> dict:
+        if self.cut:
+            from opensearch_mcp import triage_remote as tr
+
+            raise tr._TimeLimit(tr._NOT_STARTED)
+        return self.limit()
 
 
 class _Limited:
@@ -331,11 +349,11 @@ class _Limited:
         self.by = getattr(got.get("request_timeout"), "by", None)
         return got
 
-    def failed(self, index: str, e: Exception, mark_cut: bool) -> dict:
-        """The step's failed entry: its index and error. With `mark_cut`, a
-        timeout is also marked to be tried again, and one the time limit cut
-        carries that cut's text."""
-        entry = {"index": index, "error": str(e)}
+    def failed(self, index: str, e: Exception, mark_cut: bool, key: str = "index") -> dict:
+        """The step's failed entry: its index (or `key`'s name) and error. With
+        `mark_cut`, a timeout is also marked to be tried again, and one the time
+        limit cut carries that cut's text, and stops the install's later steps."""
+        entry = {key: index, "error": str(e)}
         if mark_cut:
             from opensearchpy.exceptions import ConnectionTimeout
 
@@ -346,6 +364,8 @@ class _Limited:
                 cut = tr._cut(self.by, e)
                 if cut:
                     entry["cut"] = cut
+                    if isinstance(self.limit, _OneLimit):
+                        self.limit.cut = True
         return entry
 
 
@@ -482,9 +502,11 @@ def install_all_templates(
     disk never reach the cluster after initial setup-opensearch.sh run.
 
     `limit`, when given (the server's install for a tool call with a time
-    limit), is passed to the stamp fields' step and the case indices'
-    catch-up, which then mark their timeouts (`mark_cut`). With none, both
-    steps are as before.
+    limit), is every step's, shared (_OneLimit): the component and index
+    template puts, the dynamic-rule repairs, the stamp fields and the case
+    indices' catch-up keep each request to it and mark their timeouts
+    (`mark_cut`); once it cut one, each later step isn't started and says so.
+    With none, every step is as before.
 
     Returns:
         {
@@ -497,7 +519,12 @@ def install_all_templates(
           "case_indices": {patch_case_indices sub-result dict},
         }
     """
-    comp_results = install_component_templates(client)
+    if limit is not None and not isinstance(limit, _OneLimit):
+        limit = _OneLimit(limit)
+    # with a limit, every step's requests keep to it and mark their timeouts
+    limited = {"limit": limit, "mark_cut": True} if limit is not None else {}
+    comp_results = install_component_templates(client, **limited)
+    template_limit = _Limited(limit or dict)
     results: dict[str, Any] = {
         "installed": [],
         "failed": [],
@@ -519,22 +546,24 @@ def install_all_templates(
             loading = False
             _check_registry(body, filename, *_TEMPLATE_PATTERNS[tpl_name])
             loaded.append(body)
-            client.indices.put_index_template(name=tpl_name, body=body)
+            client.indices.put_index_template(name=tpl_name, body=body, **template_limit())
             results["installed"].append(tpl_name)
             put[tpl_name] = body
         except Exception as e:
             why = f"{filename} couldn't be loaded: {e}" if loading else str(e)
             logger.warning("install_all_templates: %s failed: %s", tpl_name, why)
-            results["failed"].append({"template": tpl_name, "error": why})
+            if loading:
+                results["failed"].append({"template": tpl_name, "error": why})
+            else:
+                mark = limit is not None
+                results["failed"].append(template_limit.failed(tpl_name, e, mark, "template"))
     try:
         patterns = _composing_index_patterns(loaded)
-        results["patched_indices"] = patch_flattened_indices(client, patterns)
+        results["patched_indices"] = patch_flattened_indices(client, patterns, **limited)
     except Exception as e:  # never cost the install its per-template results
         logger.warning("install_all_templates: patching existing indices failed: %s", e)
         results["patched_indices"] = {"patched": [], "failed": [{"index": "*", "error": str(e)}]}
-    # the case's indices made before the stamp fields were mapped; a limit,
-    # when given, covers each of the step's requests and marks its timeouts
-    limited = {"limit": limit, "mark_cut": True} if limit is not None else {}
+    # the case's indices made before the stamp fields were mapped
     results["stamp_fields"] = put_stamp_fields(client, audit, stamp_indices, **limited)
     # the case's indices made before their template declared a field
     try:
@@ -569,7 +598,9 @@ def _composing_index_patterns(bodies: list[Any]) -> list[str]:
     ]
 
 
-def patch_flattened_indices(client, index_patterns: list[str]) -> dict[str, Any]:
+def patch_flattened_indices(
+    client, index_patterns: list[str], limit=dict, mark_cut=False
+) -> dict[str, Any]:
     """Replace `dynamic_templates` on existing open indices still carrying a
     `flattened` rule, with the component's current list.
 
@@ -578,7 +609,7 @@ def patch_flattened_indices(client, index_patterns: list[str]) -> dict[str, Any]
     index's own mapping, so installing a fixed component template leaves
     existing indices unchanged; one `put_mapping` per index replaces the list
     on the open index without closing it. Index-level settings are static
-    and stay as they were.
+    and stay as they were. `limit()` and `mark_cut` as put_stamp_fields'.
     """
     results: dict[str, Any] = {"patched": [], "failed": []}
     if not index_patterns:
@@ -590,6 +621,7 @@ def patch_flattened_indices(client, index_patterns: list[str]) -> dict[str, Any]
         logger.warning("patch_flattened_indices: component unreadable: %s", e)
         results["failed"].append({"index": ",".join(index_patterns), "error": str(e)})
         return results
+    limited = _Limited(limit)
     try:
         current = client.indices.get_mapping(
             index=",".join(index_patterns),
@@ -597,10 +629,11 @@ def patch_flattened_indices(client, index_patterns: list[str]) -> dict[str, Any]
             allow_no_indices=True,
             ignore_unavailable=True,
             filter_path="*.mappings.dynamic_templates",
+            **limited(),
         )
     except Exception as e:
         logger.warning("patch_flattened_indices: reading mappings failed: %s", e)
-        results["failed"].append({"index": ",".join(index_patterns), "error": str(e)})
+        results["failed"].append(limited.failed(",".join(index_patterns), e, mark_cut))
         return results
     if not isinstance(current, dict):
         return results
@@ -613,11 +646,13 @@ def patch_flattened_indices(client, index_patterns: list[str]) -> dict[str, Any]
         ):
             continue
         try:
-            client.indices.put_mapping(index=index, body={"dynamic_templates": replacement})
+            client.indices.put_mapping(
+                index=index, body={"dynamic_templates": replacement}, **limited()
+            )
             results["patched"].append(index)
         except Exception as e:
             logger.warning("patch_flattened_indices: %s failed: %s", index, e)
-            results["failed"].append({"index": index, "error": str(e)})
+            results["failed"].append(limited.failed(index, e, mark_cut))
     return results
 
 
@@ -923,7 +958,7 @@ def _raised_rule(entry: dict, rule: int) -> dict:
     return {_EVTX_RULE: {**body, "mapping": {**body["mapping"], "ignore_above": rule}}}
 
 
-def patch_evtx_indices(client, audit=None) -> dict[str, Any]:
+def patch_evtx_indices(client, audit=None, limit=dict, mark_cut=False) -> dict[str, Any]:
     """Raise every open evtx index's limits, rules and fields to the template's.
 
     A template applies only when an index is made, and a dynamic rule maps
@@ -946,7 +981,8 @@ def patch_evtx_indices(client, audit=None) -> dict[str, Any]:
     that succeeded gave. A limit is never lowered, and an index already at
     the template's limits with every rule and field is sent nothing.
     Records already stored keep the limit they were indexed with and the
-    fields they were indexed with."""
+    fields they were indexed with. `limit()` gives the read's and each put's own
+    limit, and `mark_cut` marks their timeouts, as put_stamp_fields' do."""
     results: dict[str, Any] = {"patched": {}, "unchanged": [], "failed": []}
     given: set[str] = set()  # what the puts that succeeded gave, for the audit's summary
     explicit, rule = _evtx_limits()
@@ -954,16 +990,18 @@ def patch_evtx_indices(client, audit=None) -> dict[str, Any]:
     fields = template["properties"]
     ud = next(e for e in template["dynamic_templates"] if _UD_RULE in e)
     sacl = [e for e in template["dynamic_templates"] if next(iter(e)) in _SACL_RULES]
+    limited = _Limited(limit)
     try:
         current = client.indices.get_mapping(
             index=_TEMPLATE_PATTERN,
             expand_wildcards="open",
             allow_no_indices=True,
             ignore_unavailable=True,
+            **limited(),
         )
     except Exception as e:
         logger.warning("patch_evtx_indices: reading mappings failed: %s", e)
-        results["failed"].append({"index": _TEMPLATE_PATTERN, "error": str(e)})
+        results["failed"].append(limited.failed(_TEMPLATE_PATTERN, e, mark_cut))
         return results
     if not isinstance(current, dict):
         return results
@@ -1005,7 +1043,7 @@ def patch_evtx_indices(client, audit=None) -> dict[str, Any]:
                 event_data = {"event_data": {"properties": props}}
                 put["properties"] = {"winlog": {"properties": event_data}}
             try:
-                client.indices.put_mapping(index=index, body=put)
+                client.indices.put_mapping(index=index, body=put, **limited())
                 patched += sorted(low) + ([_EVTX_RULE] if rule_low else [])
                 patched += [next(iter(e)) for e in sacl_missing]
                 patched += [_UD_RULE] if ud_missing else []
@@ -1013,32 +1051,33 @@ def patch_evtx_indices(client, audit=None) -> dict[str, Any]:
                 given |= {"rules"} if sacl_missing or ud_missing else set()
             except Exception as e:  # one index's refusal doesn't stop the others
                 logger.warning("patch_evtx_indices: %s failed: %s", index, e)
-                results["failed"].append({"index": index, "error": str(e)})
+                results["failed"].append(limited.failed(index, e, mark_cut))
         if sid_missing:
             sid = {"winlog": {"properties": {"user": {"properties": {_SID: {"type": "keyword"}}}}}}
             try:
-                client.indices.put_mapping(index=index, body={"properties": sid})
+                client.indices.put_mapping(index=index, body={"properties": sid}, **limited())
                 patched.append("winlog.user.identifier")
                 given.add("fields")
             except Exception as e:
                 logger.warning("patch_evtx_indices: %s's SID failed: %s", index, e)
-                results["failed"].append(
-                    {"index": index, "error": str(e), "field": "winlog.user.identifier"}
-                )
+                failed = limited.failed(index, e, mark_cut)
+                results["failed"].append({**failed, "field": "winlog.user.identifier"})
         if missing:
             try:
                 client.indices.put_mapping(
-                    index=index, body={"properties": _template_props(missing, fields)}
+                    index=index, body={"properties": _template_props(missing, fields)}, **limited()
                 )
                 patched += missing
                 given.add("fields")
             except Exception as e:
                 logger.warning("patch_evtx_indices: %s's template fields failed: %s", index, e)
-                results["failed"].append({"index": index, "error": str(e), "fields": missing})
+                results["failed"].append({**limited.failed(index, e, mark_cut), "fields": missing})
         if capped:
             try:
                 client.indices.put_mapping(
-                    index=index, body={"properties": _template_props(list(capped), capped)}
+                    index=index,
+                    body={"properties": _template_props(list(capped), capped)},
+                    **limited(),
                 )
                 patched += list(capped)
                 given.add("keyword limits")
@@ -1046,7 +1085,8 @@ def patch_evtx_indices(client, audit=None) -> dict[str, Any]:
                     logger.info("updated %s %s", index, change)
             except Exception as e:
                 logger.warning("patch_evtx_indices: %s's caps failed: %s", index, e)
-                results["failed"].append({"index": index, "error": str(e), "fields": list(capped)})
+                failed = limited.failed(index, e, mark_cut)
+                results["failed"].append({**failed, "fields": list(capped)})
         if patched:
             results["patched"][index] = patched
     if audit is not None and (results["patched"] or results["failed"]):
@@ -1173,7 +1213,15 @@ def ensure_winlog_pipeline(
 
     Returns {status, ...details}. status == "ok" on success;
     status == "error" with actionable message otherwise.
+
+    `limit`, when given, is the whole install's, shared by every step in this
+    order (_OneLimit): the other templates' (install_all_templates), then each
+    evtx request below, the evtx indices' repairs too. Their failures are in
+    "evtx_install"; once it cut one, nothing after it starts.
     """
+    if limit is not None:
+        limit = _OneLimit(limit)
+    evtx_limit = _Limited(limit or dict)
     # Non-evtx templates have zero dependency on the winlog pipeline
     # or evtx template. Install them first so they deploy even when
     # the evtx path below refuses (priority collision, default_pipeline
@@ -1196,9 +1244,10 @@ def ensure_winlog_pipeline(
         # _simulate_index names no priority, measured on 3.5.0.)
         probe = _TEMPLATE_PATTERN.replace("*", "PROBE")
         try:
-            sim = client.indices.simulate_index_template(name=probe)
-        except Exception:
+            sim = client.indices.simulate_index_template(name=probe, **evtx_limit())
+        except Exception as e:
             sim = {}
+            evtx_limit.failed(probe, e, limit is not None)  # a cut stops what follows
         existing_dp = (
             (sim.get("template", {}) or {})
             .get("settings", {})
@@ -1252,7 +1301,7 @@ def ensure_winlog_pipeline(
             },
         ]
         sim_result = client.ingest.simulate(
-            body={"pipeline": pipeline_body, "docs": validation_docs}
+            body={"pipeline": pipeline_body, "docs": validation_docs}, **evtx_limit()
         )
         for i, doc_result in enumerate(sim_result.get("docs", [])):
             source = doc_result.get("doc", {}).get("_source", {})
@@ -1288,7 +1337,7 @@ def ensure_winlog_pipeline(
                 }
 
         # 3. PUT pipeline (only after validation).
-        client.ingest.put_pipeline(id=_PIPELINE_ID, body=pipeline_body)
+        client.ingest.put_pipeline(id=_PIPELINE_ID, body=pipeline_body, **evtx_limit())
 
         # 4. PUT index template (binds default_pipeline).
         # Non-evtx templates are already installed at the top of the
@@ -1297,20 +1346,24 @@ def ensure_winlog_pipeline(
         # Delete that first (ignore 404) so upgraded clusters don't retain
         # two templates matching the same pattern at the same priority.
         try:
-            client.indices.delete_index_template(name=_LEGACY_TEMPLATE_NAME, ignore=[404])
+            client.indices.delete_index_template(
+                name=_LEGACY_TEMPLATE_NAME, ignore=[404], **evtx_limit()
+            )
         except Exception as _legacy_e:
             logger.debug("legacy evtx template delete non-fatal: %s", _legacy_e)
+            evtx_limit.failed(_LEGACY_TEMPLATE_NAME, _legacy_e, limit is not None)
         template_body = with_default_field(with_host_key_fields(_load_json(_EVTX_TEMPLATE_FILE)))
         _check_registry(template_body, _EVTX_TEMPLATE_FILE.name, _TEMPLATE_PRIORITY,
                         (_TEMPLATE_PATTERN,))  # fmt: skip
-        client.indices.put_index_template(name=_TEMPLATE_NAME, body=template_body)
+        client.indices.put_index_template(name=_TEMPLATE_NAME, body=template_body, **evtx_limit())
         # Ours is in `overlapping` when another template outranks it (as
         # write_context._outranked reads it): an operator's, so its indices
         # are written under it
         try:
-            after = client.indices.simulate_index_template(name=probe)
-        except Exception:
+            after = client.indices.simulate_index_template(name=probe, **evtx_limit())
+        except Exception as e:
             after = {}
+            evtx_limit.failed(probe, e, limit is not None)
         overlapping = after.get("overlapping") if isinstance(after, dict) else None
         if isinstance(overlapping, list) and any(
             isinstance(t, dict) and t.get("name") == _TEMPLATE_NAME for t in overlapping
@@ -1326,12 +1379,13 @@ def ensure_winlog_pipeline(
                 "operator_template": True,  # it governs evtx indices: they're still written
             }
         # Existing evtx indices get the template's event-data limits too
-        evtx_indices = patch_evtx_indices(client, audit)
+        limited = {"limit": limit, "mark_cut": True} if limit is not None else {}
+        evtx_indices = patch_evtx_indices(client, audit, **limited)
 
         # 5. Legacy re-ingest guard (non-fatal).
         legacy_count = 0
         try:
-            mappings = client.indices.get_mapping(index=_TEMPLATE_PATTERN)
+            mappings = client.indices.get_mapping(index=_TEMPLATE_PATTERN, **evtx_limit())
             for idx, m in (mappings or {}).items():
                 props = (
                     m.get("mappings", {})
@@ -1368,7 +1422,7 @@ def ensure_winlog_pipeline(
             or case_failed
         ):
             success_status = "partial"
-        return {
+        done = {
             "status": success_status,
             "pipeline": _PIPELINE_ID,
             "template": _TEMPLATE_NAME,
@@ -1379,13 +1433,27 @@ def ensure_winlog_pipeline(
             "case_indices_failed": case_failed,
             "other_templates": other_templates_result,
         }
+        if limit is not None:  # the evtx steps' failures, as the other steps' are kept
+            done["evtx_install"] = {"failed": evtx_indices["failed"]}
+        return done
 
     except Exception as e:
         # its callers report the error (the CLI's one WARNING line, the
         # server's log, idx_install_pipelines' reply); the traceback is debug
         logger.debug("ensure_winlog_pipeline failed: %s", e, exc_info=True)
-        return {
+        failed = {
             "status": "error",
             "error": str(e),
             "other_templates": other_templates_result,
         }
+        if limit is not None:  # the evtx step that failed; one the limit cut leaves
+            entry = evtx_limit.failed("the evtx pipeline and template", e, True)
+            steps = [entry]  # the evtx indices' repairs not started, and named so
+            if entry.get("cut"):
+                from opensearch_mcp import triage_remote as tr
+
+                left = tr._NOT_STARTED
+                not_started = {"error": left, "again": True, "cut": left}
+                steps.append({"index": _TEMPLATE_PATTERN, **not_started})
+            failed["evtx_install"] = {"failed": steps}
+        return failed

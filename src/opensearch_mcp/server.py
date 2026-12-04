@@ -475,7 +475,7 @@ def _get_os(by: float | None = None):
     the next _get_os() call will create a fresh client and re-verify.
 
     by (a time.monotonic() value, the triage tool call's deadline): the health
-    probe's retries share it, and the template install's stamp fields keep to
+    probe's retries share it, and every step of the template install keeps to
     it; what it cut is left in _install_cut for the call's reply. None, and
     each keeps its own limit, as before.
     """
@@ -527,11 +527,40 @@ _install_cut: dict[str, str] = {}  # what the triage call's limit cut of the ins
 # sync tool inline on the event loop (func_metadata.py:115), so no other call runs
 # between _get_os setting it and triage taking it.
 
-# The install's steps a limit can cut: (reply key, install result key, what
-# it maps, the name for a read of many indices: None keeps the read's own)
+# The install's steps a limit can cut, in install order: (reply key, where the
+# step's failed entries are in the install's result, what it left undone, the
+# name for a read of many indices: None keeps the read's own)
 _CUT_STEPS = (
-    ("_stamp_fields", "stamp_fields", "the stamp's fields", None),
-    ("_template_fields", "case_indices", "the templates' fields", "the case indices"),
+    (
+        "_index_templates",
+        (("other_templates", "components"), ("other_templates",)),
+        "did not put every index template",
+        None,
+    ),
+    (
+        "_dynamic_rules",
+        (("other_templates", "patched_indices"),),
+        "left the case indices' old dynamic rules in place",
+        "the case indices",
+    ),
+    (
+        "_stamp_fields",
+        (("other_templates", "stamp_fields"),),
+        "left the stamp's fields unmapped",
+        None,
+    ),
+    (
+        "_template_fields",
+        (("other_templates", "case_indices"),),
+        "left the templates' fields unmapped",
+        "the case indices",
+    ),
+    (
+        "_evtx_install",
+        (("evtx_install",),),
+        "did not finish the evtx pipeline, its template and the evtx indices' limits",
+        "the evtx indices",
+    ),
 )
 
 
@@ -583,47 +612,60 @@ def _install_templates(client, by: float | None = None) -> dict[str, str]:
     return {}
 
 
-def _step_failures(result: dict, step: str) -> list:
-    """The failed entries of one step of an install's result."""
-    other = result.get("other_templates") or {}
-    return (other.get(step) or {}).get("failed") or []
+def _step_failures(result: dict, paths: tuple) -> list:
+    """The failed entries of one step of an install's result, from each of
+    its `paths` (keys from the result's top)."""
+    failed: list = []
+    for path in paths:
+        node = result
+        for key in path:
+            node = node.get(key) if isinstance(node, dict) else None
+        if isinstance(node, dict):
+            failed += node.get("failed") or []
+    return failed
 
 
 def _install_timed_out(result: dict) -> bool:
     """Whether a request of a step of _CUT_STEPS timed out: marked "again" by
     the step, which marks only when the install was given a limit."""
-    steps = [step for _, step, _, _ in _CUT_STEPS]
-    return any(f.get("again") for step in steps for f in _step_failures(result, step))
+    return any(
+        f.get("again") for _, paths, _, _ in _CUT_STEPS for f in _step_failures(result, paths)
+    )
 
 
 def _install_cuts(result: dict) -> dict[str, str]:
     """From an install's result: each step of _CUT_STEPS where a request
-    timed out, by reply key, said for the examiner. Each failed index is
-    named in index order: one the time limit cut with the limit's reason, one
-    that had no answer in time with its error, both as the next call's, and a
-    refused one as refused (its refusal comes again)."""
+    timed out, by reply key, said for the examiner. Each failed index (or
+    template) is named in order: one the time limit cut with the limit's
+    reason (those with the same reason together), one that had no answer in
+    time with its error, both as the next call's, and a refused one as
+    refused (its refusal comes again)."""
     cuts = {}
-    for key, step, what, many in _CUT_STEPS:
-        failed = _step_failures(result, step)
+    for key, paths, what, many in _CUT_STEPS:
+        failed = _step_failures(result, paths)
         if not any(f.get("again") for f in failed):
             continue
-        clauses = []
+        clauses: dict[str, list[str]] = {}  # each clause's text, and the names it has
         for f in failed:
-            index = str(f.get("index"))
+            index = str(f.get("index", f.get("template")))
             name = many if many and "*" in index else index
             if f.get("cut"):
-                clauses.append(f"{name}: {f['cut']}; it will be tried again on the next call")
+                text = f"{f['cut']}; it will be tried again on the next call"
             elif f.get("again"):
-                clauses.append(
+                text = (
                     f"{name} had no answer in time: {f.get('error')}; "
                     "it will be tried again on the next call"
                 )
             else:
-                clauses.append(f"{name} was refused: {f.get('error')}")
-        if clauses:
+                text = f"{name} was refused: {f.get('error')}"
+            names = clauses.setdefault(text, [])
+            if f.get("cut") and name not in names:
+                names.append(name)
+        said = [f"{', '.join(n)}: {text}" if n else text for text, n in clauses.items()]
+        if said:
             cuts[key] = (
-                f"not done: the server's template install left {what} unmapped. "
-                + ". ".join(dict.fromkeys(clauses))
+                f"not done: the server's template install {what}. "
+                + ". ".join(said)
                 + ". Tell the examiner"
             )
     return cuts
