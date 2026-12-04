@@ -781,3 +781,55 @@ def test_the_health_probe_s_time_counts_against_the_tool_call_s_limits(gateway, 
     monkeypatch.setattr(tr, "enrich_remote", spy)
     srv.idx_enrich_triage(case_id="c1")  # the call starts at 1000 s
     assert given == [(1240.0, 1290.0)]
+
+
+class SlowScroll(Services):
+    """`pages` pages of one 7045 record each, read through a scroll; each later page
+    takes 2 s on the clock, or its whole limit when that is less. Each read request's
+    limit is kept in `reads`, by kind."""
+
+    def __init__(self, clock, pages=10):
+        super().__init__(services=0)
+        self.clock, self.pages, self.reads, self.sent = clock, pages, [], 0
+
+    def _page(self):
+        i, self.sent = self.sent, self.sent + 1
+        src = {"winlog.event_data": {"ServiceName": f"s{i}"}}
+        hits = [{"_id": f"e{i}", "_source": src}] if i < self.pages else []
+        return {"_scroll_id": "sc", "hits": {"hits": hits}}
+
+    def search(self, index, body, **kw):
+        if "event.code" in str(body) and not body.get("aggs"):
+            self.reads.append(("search", kw.get("request_timeout")))
+            return self._page()
+        return super().search(index, body, **kw)
+
+    def scroll(self, scroll_id, scroll, **kw):
+        limit = kw.get("request_timeout")
+        self.reads.append(("scroll", limit))
+        self.clock.t += min(2, limit or 2)
+        return self._page()
+
+    def clear_scroll(self, scroll_id, **kw):
+        self.reads.append(("clear", kw.get("request_timeout")))
+
+
+def test_a_slow_services_read_ends_at_the_time_limit_and_says_so(gateway):
+    """Each page of a services read waits only for what is left of the tool call's
+    limit, and none starts past it: a read still going there stops, asks about no
+    service, and says so."""
+    clock = gateway["clock"]
+    cluster, start = SlowScroll(clock), clock.t
+    res = tr.enrich_remote(cluster, "c1", deadline=start + 5, write_deadline=start + 50)
+    assert clock.t <= start + 5 + 1e-6, clock.t - start  # no page waited past the limit
+    assert [kind for kind, _ in cluster.reads][-1] == "clear", cluster.reads
+    limits = [w for _, w in cluster.reads]
+    assert all(isinstance(w, client_mod.TimeLeft) and w <= 5 for w in limits), cluster.reads
+    assert not [a for a in gateway["sent"] if "service_name" in a]  # no service asked
+    svc = res["evtx_svc"]
+    assert svc["status"] == "failed", svc
+    reason = svc["reason"]
+    assert reason.startswith(
+        "stopped at the tool call's time limit while reading the services"
+    ), reason
+    assert "Tell the examiner" in reason and "post-ingest background enrichment" in reason
