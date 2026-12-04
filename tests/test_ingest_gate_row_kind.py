@@ -71,9 +71,15 @@ def test_a_folder_row_whose_path_is_a_folder_is_taken(case):
     d = case / "evidence" / "triage"
     d.mkdir()
     (d / "events.jsonl").write_text('{"a": 1}\n')
-    _rows(case, _folder_row(d))
+    # its manifest as evidence_register writes it, the row holding its hash
+    manifest = case / "evidence-manifests" / "1.json"
+    manifest.parent.mkdir()
+    manifest.write_text(json.dumps({"folder": str(d.resolve()), "files": []}))
+    row = {**_folder_row(d), "manifest_path": "evidence-manifests/1.json",
+           "manifest_sha256": _sha(manifest)}  # fmt: skip
+    _rows(case, row)
     roots, folder = ops.gate(case, str(d))
-    assert roots == [{"path": str(d.resolve()), "sha256": MANIFEST}]
+    assert roots == [{"path": str(d.resolve()), "sha256": _sha(manifest)}]
     assert folder["path"] == str(d.resolve())
 
 
