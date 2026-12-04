@@ -30,7 +30,7 @@ from sift_common import (
 )
 from sift_common.audit import AuditWriter, CaseResolution, is_case
 
-from opensearch_mcp.client import REQUEST_TIMEOUT, get_client
+from opensearch_mcp.client import REQUEST_TIMEOUT, TimeLeft, get_client
 from opensearch_mcp.ingest_counts import NOTE as _COUNTS_NOTE
 from opensearch_mcp.ingest_counts import describe as _describe_counts
 from opensearch_mcp.ingest_status import _LIVE, left_out
@@ -468,13 +468,18 @@ def _answered_text(e: Exception) -> str | None:
     )
 
 
-def _get_os():
+def _get_os(by: float | None = None):
     """Get cached OpenSearch client. Health check on first call only.
 
     If the cached client hits a connection error (OpenSearch went down),
     the next _get_os() call will create a fresh client and re-verify.
+
+    by (a time.monotonic() value, the triage tool call's deadline): the health
+    probe's retries share it, and the template install's stamp fields keep to
+    it; what it cut is left in _install_cut for the call's reply. None, and
+    each keeps its own limit, as before.
     """
-    global _client, _client_verified, _install_settled, _install_at
+    global _client, _client_verified, _install_settled, _install_at, _install_cut
     if _client is None:
         try:
             _client = get_client()
@@ -482,7 +487,11 @@ def _get_os():
             raise RuntimeError(str(e)) from e
     if not _client_verified:
         try:
-            _client.cluster.health(request_timeout=10)  # a probe: its own short limit
+            if by is None:
+                _client.cluster.health(request_timeout=10)  # a probe: its own short limit
+            else:  # the same 10 s, its retries sharing the call's deadline
+                left = min(10.0, by - time.monotonic())
+                _client.cluster.health(request_timeout=TimeLeft(left, by))
             _client_verified = True
             _install_settled, _install_at = False, None  # each verified connection installs
         except AuthenticationException as e:  # a 401: the user wasn't accepted
@@ -503,34 +512,58 @@ def _get_os():
             if answered is not None:
                 raise RuntimeError(answered) from e
             raise RuntimeError(f"OpenSearch is not answering: {e}\n{_ASK_STATUS}") from e
-    _install_templates(_client)
+    if by is None:
+        _install_templates(_client)
+    else:
+        _install_cut = _install_templates(_client, by)
     return _client
 
 
 _install_settled = False  # the template install succeeded, or an operator template governs evtx
 _install_at: float | None = None  # time.monotonic() of its last attempt
 _INSTALL_RETRY_SECONDS = 60
+_install_cut: dict[str, str] = {}  # what the triage call's limit cut of the install, by reply key
+
+# The install's steps a limit can cut: (reply key, install result key, what
+# it maps, the name for a read of many indices: None keeps the read's own)
+_CUT_STEPS = (("_stamp_fields", "stamp_fields", "the stamp's fields", None),)
 
 
-def _install_templates(client) -> None:
+def _install_templates(client, by: float | None = None) -> dict[str, str]:
     """Install the winlog pipeline, the evtx template and the other index
     templates on each verified connection, and again on a later call, at
     most once a minute, until an install is ok. An operator's template on the
     evtx pattern isn't retried (a retry can't change it), and only the first
     attempt gives the active case's indices the stamp fields (one audit
     entry, not one a minute). Idempotent: validate-before-PUT means a broken
-    pipeline body never replaces the running one."""
+    pipeline body never replaces the running one.
+
+    by: each request of the stamp fields' step keeps to it. An install where
+    one of them timed out isn't kept as done, nor as tried: the next call, of
+    any tool, installs again as the first. Returns what the limit cut, by
+    reply key, said for the examiner ({} for nothing)."""
     global _install_settled, _install_at
     now = time.monotonic()
     if _install_settled or (
         _install_at is not None and now - _install_at < _INSTALL_RETRY_SECONDS
     ):
-        return
+        return {}
     first, _install_at = _install_at is None, now
     try:
+        from opensearch_mcp import triage_remote as tr
         from opensearch_mcp.mappings import ensure_winlog_pipeline
 
-        result = ensure_winlog_pipeline(client, audit, _active_case_indices() if first else "")
+        stamp = _active_case_indices() if first else ""
+        limited = {} if by is None else {"limit": lambda: tr._write_limit(by)}
+        result = ensure_winlog_pipeline(client, audit, stamp, **limited)
+        if _install_timed_out(result):
+            _install_settled, _install_at = False, None
+            cuts = _install_cuts(result)
+            logger.warning(
+                "template install timed out (tried again on the next call): %s",
+                cuts or result.get("other_templates"),
+            )
+            return cuts
         _install_settled = result.get("status") == "ok" or bool(result.get("operator_template"))
         if result.get("status") != "ok":
             logger.warning(
@@ -541,6 +574,48 @@ def _install_templates(client) -> None:
             )
     except Exception as _install_e:
         logger.warning("winlog pipeline auto-install failed (non-fatal): %s", _install_e)
+    return {}
+
+
+def _step_failures(result: dict, step: str) -> list:
+    """The failed entries of one step of an install's result."""
+    other = result.get("other_templates") or {}
+    return (other.get(step) or {}).get("failed") or []
+
+
+def _install_timed_out(result: dict) -> bool:
+    """Whether a request of a step of _CUT_STEPS timed out: marked "again" by
+    the step, which marks only when the install was given a limit."""
+    steps = [step for _, step, _, _ in _CUT_STEPS]
+    return any(f.get("again") for step in steps for f in _step_failures(result, step))
+
+
+def _install_cuts(result: dict) -> dict[str, str]:
+    """From an install's result: each step of _CUT_STEPS the time limit cut,
+    by reply key, said for the examiner. Each index cut is named with the
+    limit's reason, as the next call's."""
+    cuts = {}
+    for key, step, what, many in _CUT_STEPS:
+        clauses = []
+        for f in _step_failures(result, step):
+            if f.get("cut"):
+                index = str(f.get("index"))
+                name = many if many and "*" in index else index
+                clauses.append(f"{name}: {f['cut']}; it will be tried again on the next call")
+        if clauses:
+            cuts[key] = (
+                f"not done: the server's template install left {what} unmapped. "
+                + ". ".join(dict.fromkeys(clauses))
+                + ". Tell the examiner"
+            )
+    return cuts
+
+
+def _take_install_cut() -> dict[str, str]:
+    """What the triage tool call's limit cut of the install, by reply key, once."""
+    global _install_cut
+    cut, _install_cut = _install_cut, {}
+    return cut
 
 
 def _active_case_indices() -> str:
@@ -4912,7 +4987,9 @@ def idx_enrich_triage(
     from opensearch_mcp.write_context import case_dir_for
 
     start = time.monotonic()  # before the health probe: its time counts against the limits
-    client = _get_os()
+    client = _get_os(by=start + _ENRICH_DEADLINE)
+    # what the limit cut of the connection's template install: failed steps of the reply
+    cut = {k: {"status": "failed", "reason": r} for k, r in _take_install_cut().items()}
     case_dir = case_dir_for(cid)
     limits = {"deadline": start + _ENRICH_DEADLINE, "write_deadline": start + _STAMP_DEADLINE}
     try:
@@ -4922,7 +4999,8 @@ def idx_enrich_triage(
             with case_writes(case_dir):
                 results = enrich_remote(client, cid, audit=audit, **limits)
     except HostOpRefused as e:
-        return {"error": f"Not enriched: {e}"}
+        return {"error": f"Not enriched: {e}", **cut}
+    results.update(cut)
 
     if "error" in results:
         return results

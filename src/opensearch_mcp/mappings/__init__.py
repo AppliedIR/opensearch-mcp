@@ -317,32 +317,67 @@ def install_component_templates(client) -> dict[str, Any]:
 STAMP_FIELDS = ("vhir.original.path", "vhir.original.sha256", "vhir.content_hash")
 
 
+class _Limited:
+    """A step's `limit()`, keeping the deadline of the request it last limited
+    (None when it gave none, or raised), so a failure can be told apart as the
+    time limit's."""
+
+    def __init__(self, limit):
+        self.limit, self.by = limit, None
+
+    def __call__(self) -> dict:
+        self.by = None
+        got = self.limit()
+        self.by = getattr(got.get("request_timeout"), "by", None)
+        return got
+
+    def failed(self, index: str, e: Exception, mark_cut: bool) -> dict:
+        """The step's failed entry: its index and error. With `mark_cut`, a
+        timeout is also marked to be tried again, and one the time limit cut
+        carries that cut's text."""
+        entry = {"index": index, "error": str(e)}
+        if mark_cut:
+            from opensearchpy.exceptions import ConnectionTimeout
+
+            from opensearch_mcp import triage_remote as tr
+
+            if isinstance(e, (TimeoutError, ConnectionTimeout)):
+                entry["again"] = True
+                cut = tr._cut(self.by, e)
+                if cut:
+                    entry["cut"] = cut
+        return entry
+
+
 def put_stamp_fields(
-    client, audit=None, indices: str = "", props=None, limit=dict
+    client, audit=None, indices: str = "", props=None, limit=dict, mark_cut=False
 ) -> dict[str, Any]:
     """Map the stamp's fields `keyword` on the open indices of one case,
     `indices` (`case-<c12>-*`, the run's; none when ""), one put_mapping each
     (one index's conflict doesn't stop the others), recorded as one step when
     `audit` is given. `props` maps other fields instead. `limit()` gives each
-    request's own limit; one it raises for isn't sent, and fails with its reason."""
+    request's own limit; one it raises for isn't sent, and fails with its reason.
+    `mark_cut` marks a timed-out index to be tried again, and names the time
+    limit's cut (_Limited.failed); the server's install sets it when given a limit."""
     results: dict[str, Any] = {"patched": [], "failed": []}
     if not indices:
         return results
     props = props or {f: HOST_KEY_FIELDS[f] for f in STAMP_FIELDS}
+    limited = _Limited(limit)
     try:
         rows = client.cat.indices(index=indices, h="index", format="json",
-                                  expand_wildcards="open", **limit())  # fmt: skip
+                                  expand_wildcards="open", **limited())  # fmt: skip
     except Exception as e:
-        results["failed"].append({"index": indices, "error": str(e)})
+        results["failed"].append(limited.failed(indices, e, mark_cut))
         rows = []
     names = [r.get("index") for r in rows if isinstance(r, dict)] if isinstance(rows, list) else []
     for index in sorted(n for n in names if n):
         try:
-            client.indices.put_mapping(index=index, body={"properties": props}, **limit())
+            client.indices.put_mapping(index=index, body={"properties": props}, **limited())
             results["patched"].append(index)
         except Exception as e:
             logger.warning("put_stamp_fields: %s failed: %s", index, e)
-            results["failed"].append({"index": index, "error": str(e)})
+            results["failed"].append(limited.failed(index, e, mark_cut))
     if audit is not None and (results["patched"] or results["failed"]):
         from opensearch_mcp import ops
 
@@ -428,7 +463,9 @@ def not_installed(result: dict, template: str) -> str:
     return ""
 
 
-def install_all_templates(client, audit=None, stamp_indices: str = "") -> dict[str, Any]:
+def install_all_templates(
+    client, audit=None, stamp_indices: str = "", limit=None
+) -> dict[str, Any]:
     """Idempotent install of all non-evtx case-* index templates.
 
     Installs component templates FIRST (they're referenced by composable
@@ -443,6 +480,10 @@ def install_all_templates(client, audit=None, stamp_indices: str = "") -> dict[s
     Without this, edits to csv/prefetch/srum/transcripts/w3c/defender/
     tasks/wer/ssh/vol3/json/delimited/accesslog/hayabusa templates on
     disk never reach the cluster after initial setup-opensearch.sh run.
+
+    `limit`, when given (the server's install for a tool call with a time
+    limit), is passed to the stamp fields' step, which then marks its
+    timeouts (put_stamp_fields' `mark_cut`). With none, the step is as before.
 
     Returns:
         {
@@ -490,8 +531,10 @@ def install_all_templates(client, audit=None, stamp_indices: str = "") -> dict[s
     except Exception as e:  # never cost the install its per-template results
         logger.warning("install_all_templates: patching existing indices failed: %s", e)
         results["patched_indices"] = {"patched": [], "failed": [{"index": "*", "error": str(e)}]}
-    # the case's indices made before the stamp fields were mapped
-    results["stamp_fields"] = put_stamp_fields(client, audit, stamp_indices)
+    # the case's indices made before the stamp fields were mapped; a limit,
+    # when given, covers each of the step's requests and marks its timeouts
+    limited = {"limit": limit, "mark_cut": True} if limit is not None else {}
+    results["stamp_fields"] = put_stamp_fields(client, audit, stamp_indices, **limited)
     # the case's indices made before their template declared a field
     try:
         results["case_indices"] = patch_case_indices(client, audit, put)
@@ -1097,7 +1140,9 @@ def evtx_limit_note(client, index: str) -> str:
     )
 
 
-def ensure_winlog_pipeline(client, audit=None, stamp_indices: str = "") -> dict[str, Any]:
+def ensure_winlog_pipeline(
+    client, audit=None, stamp_indices: str = "", limit=None
+) -> dict[str, Any]:
     """Install winlog_data_normalize_v1 pipeline + update evtx template.
 
     Order (IMPORTANT — Rev 6 correctness correction):
@@ -1124,7 +1169,8 @@ def ensure_winlog_pipeline(client, audit=None, stamp_indices: str = "") -> dict[
     # conflict, simulate-validation failure) or the whole function
     # raises. This matches CR's 2026-04-21 recommendation.
     try:
-        other_templates_result = install_all_templates(client, audit, stamp_indices)
+        limited = {"limit": limit} if limit is not None else {}
+        other_templates_result = install_all_templates(client, audit, stamp_indices, **limited)
     except Exception as _ot_e:
         logger.warning("install_all_templates unexpected failure: %s", _ot_e)
         other_templates_result = {
