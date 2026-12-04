@@ -568,3 +568,47 @@ def test_a_stamp_refusal_beside_a_catch_up_timeout_is_named_too(first_call):
     assert stamp.endswith("Tell the examiner"), stamp
     caught_up = details.get("_template_fields", {}).get("reason", "")
     assert f"{PREFETCH_INDEX} had no answer in time: " in caught_up, details
+
+
+@pytest.mark.parametrize("probe", [1, 2], ids=["collision-check", "outrank-check"])
+def test_an_evtx_check_that_had_no_answer_in_time_is_named_and_tried_again(first_call, probe):
+    """Was: the evtx install's check for another template's pipeline (the first
+    simulate) or for a template outranking ours (the second) that timed out on its
+    own request limit, well inside the call's, was dropped: the check was skipped,
+    the install said ok and was kept as done, with nothing named. Unchecked, it is
+    not done: it is named, and the next call of any tool installs again."""
+    clock = first_call["clock"]
+    cluster = first_call["connect"](takes=1)
+
+    def simulate_index_template(name, request_timeout=None, **kw):
+        if cluster.indices.simulate_index_template.call_count != probe:
+            return {}
+        clock.t += float(request_timeout)
+        raise ConnectionTimeout("TIMEOUT", "no reply in time", None)
+
+    cluster.indices.simulate_index_template.side_effect = simulate_index_template
+    resp = srv.idx_enrich_triage(case_id="c1")
+    assert srv._install_settled is False
+    reason = resp["details"].get("_evtx_install", {}).get("reason", "")
+    assert " had no answer in time: " in reason and AGAIN in reason, resp["details"]
+    assert tr._CUT_OFF not in reason and reason.endswith("Tell the examiner"), reason
+    first_call["clock"].t += 5
+    srv._get_os()  # a tool that passes no limit
+    assert first_call["installs"][1:] == [(f"case-{C12}-*", False)], first_call["installs"]
+
+
+REFUSED_DELETE = RequestError(400, "illegal_argument_exception", "the template is in use")
+
+
+def test_a_refused_legacy_template_delete_beside_a_timeout_is_named(first_call):
+    """Was: the old evtx template's delete, refused, was dropped, so it went
+    unnamed even when another step timed out and the reply named that one."""
+    cluster = _catching_up(first_call["connect"](takes=1), first_call["clock"], takes=300)
+    cluster.indices.delete_index_template.side_effect = REFUSED_DELETE
+    resp = srv.idx_enrich_triage(case_id="c1")
+    details = resp["details"]
+    evtx = details.get("_evtx_install", {}).get("reason", "")
+    assert f"{mp._LEGACY_TEMPLATE_NAME} was refused: {REFUSED_DELETE}" in evtx, details
+    assert evtx.endswith("Tell the examiner"), evtx
+    caught_up = details.get("_template_fields", {}).get("reason", "")
+    assert f"{PREFETCH_INDEX} had no answer in time: " in caught_up, details
