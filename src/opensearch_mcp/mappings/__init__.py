@@ -482,8 +482,9 @@ def install_all_templates(
     disk never reach the cluster after initial setup-opensearch.sh run.
 
     `limit`, when given (the server's install for a tool call with a time
-    limit), is passed to the stamp fields' step, which then marks its
-    timeouts (put_stamp_fields' `mark_cut`). With none, the step is as before.
+    limit), is passed to the stamp fields' step and the case indices'
+    catch-up, which then mark their timeouts (`mark_cut`). With none, both
+    steps are as before.
 
     Returns:
         {
@@ -537,7 +538,7 @@ def install_all_templates(
     results["stamp_fields"] = put_stamp_fields(client, audit, stamp_indices, **limited)
     # the case's indices made before their template declared a field
     try:
-        results["case_indices"] = patch_case_indices(client, audit, put)
+        results["case_indices"] = patch_case_indices(client, audit, put, **limited)
     except Exception as e:  # never cost the install its per-template results
         logger.warning("install_all_templates: catching case indices up failed: %s", e)
         results["case_indices"] = {"patched": {}, "failed": [{"index": "*", "error": str(e)}]}
@@ -761,7 +762,9 @@ def _format_note(upd: dict | None, want: dict) -> str:
     )
 
 
-def patch_case_indices(client, audit=None, templates: dict | None = None) -> dict[str, Any]:
+def patch_case_indices(
+    client, audit=None, templates: dict | None = None, limit=dict, mark_cut=False
+) -> dict[str, Any]:
     """Bring every open case index a non-evtx template in `templates` ({name:
     body}, this install's) governs toward its declared fields: a template applies
     only when an index is made. One put maps the fields it lacks; a second makes
@@ -770,7 +773,9 @@ def patch_case_indices(client, audit=None, templates: dict | None = None) -> dic
     mapping the index then has, and left: OpenSearch refuses a type change, and
     the whole body with it. An index with only mismatches is never "unchanged".
     Each put and each index is apart, so one refusal costs nothing else.
-    Records already stored keep their mapping."""
+    Records already stored keep their mapping. `limit()` gives the read's and
+    each put's own limit, and `mark_cut` marks their timeouts, as
+    put_stamp_fields' do."""
     results: dict[str, Any] = {
         "patched": {},
         "updated": {},
@@ -782,16 +787,18 @@ def patch_case_indices(client, audit=None, templates: dict | None = None) -> dic
     patterns = sorted({p for n in templates for p in _TEMPLATE_PATTERNS.get(n, (0, []))[1]})
     if not patterns:
         return results
+    limited = _Limited(limit)
     try:
         current = client.indices.get_mapping(
             index=",".join(patterns),
             expand_wildcards="open",
             allow_no_indices=True,
             ignore_unavailable=True,
+            **limited(),
         )
     except Exception as e:
         logger.warning("patch_case_indices: reading mappings failed: %s", e)
-        results["failed"].append({"index": ",".join(patterns), "error": str(e)})
+        results["failed"].append(limited.failed(",".join(patterns), e, mark_cut))
         return results
     if not isinstance(current, dict):
         return results
@@ -827,17 +834,22 @@ def patch_case_indices(client, audit=None, templates: dict | None = None) -> dic
         if lacking:
             try:
                 client.indices.put_mapping(
-                    index=index, body={"properties": _template_props(lacking, fields)}
+                    index=index,
+                    body={"properties": _template_props(lacking, fields)},
+                    **limited(),
                 )
                 results["patched"][index] = lacking
             except Exception as e:  # one index's refusal doesn't stop the others
                 logger.warning("patch_case_indices: %s's template fields failed: %s", index, e)
-                results["failed"].append({"index": index, "error": str(e), "fields": lacking})
+                failed = limited.failed(index, e, mark_cut)
+                results["failed"].append({**failed, "fields": lacking})
         applied = True
         if updates:
             try:
                 client.indices.put_mapping(
-                    index=index, body={"properties": _template_props(list(updates), updates)}
+                    index=index,
+                    body={"properties": _template_props(list(updates), updates)},
+                    **limited(),
                 )
                 results["updated"][index] = changes
                 for change in changes:
@@ -845,9 +857,8 @@ def patch_case_indices(client, audit=None, templates: dict | None = None) -> dic
             except Exception as e:
                 applied = False
                 logger.warning("patch_case_indices: %s's updates failed: %s", index, e)
-                results["failed"].append(
-                    {"index": index, "error": str(e), "fields": list(updates)}
-                )
+                failed = limited.failed(index, e, mark_cut)
+                results["failed"].append({**failed, "fields": list(updates)})
         for field, have, want, upd in mismatches:
             now = upd if applied else have  # the mapping the index has after the put
             logger.warning(

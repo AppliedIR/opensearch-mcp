@@ -526,7 +526,10 @@ _install_cut: dict[str, str] = {}  # what the triage call's limit cut of the ins
 
 # The install's steps a limit can cut: (reply key, install result key, what
 # it maps, the name for a read of many indices: None keeps the read's own)
-_CUT_STEPS = (("_stamp_fields", "stamp_fields", "the stamp's fields", None),)
+_CUT_STEPS = (
+    ("_stamp_fields", "stamp_fields", "the stamp's fields", None),
+    ("_template_fields", "case_indices", "the templates' fields", "the case indices"),
+)
 
 
 def _install_templates(client, by: float | None = None) -> dict[str, str]:
@@ -538,7 +541,7 @@ def _install_templates(client, by: float | None = None) -> dict[str, str]:
     entry, not one a minute). Idempotent: validate-before-PUT means a broken
     pipeline body never replaces the running one.
 
-    by: each request of the stamp fields' step keeps to it. An install where
+    by: each request of the steps of _CUT_STEPS keeps to it. An install where
     one of them timed out isn't kept as done, nor as tried: the next call, of
     any tool, installs again as the first. Returns what timed out or the
     limit cut, by reply key, said for the examiner ({} for nothing)."""
