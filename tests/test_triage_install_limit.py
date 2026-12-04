@@ -247,10 +247,10 @@ REFUSED = f"case-{C12}-evtx-host0"  # sorted before CASE_INDEX
 REFUSAL = RequestError(400, "mapper_parsing_exception", "vhir.content_hash is text")
 
 
-def _refusing(first_call, *indices):
+def _refusing(first_call, *indices, at=239.5):
     """The case's indices are `indices`; REFUSED's stamp mapping is refused
-    (400) half a second before triage's limit, which leaves any after it under
-    a second."""
+    (400) `at` seconds into the call: by default half a second before triage's
+    limit, which leaves any request after it under a second."""
     clock = first_call["clock"]
     cluster = first_call["connect"](takes=1)
     cluster.cat.indices.return_value = [{"index": i} for i in indices]
@@ -259,7 +259,7 @@ def _refusing(first_call, *indices):
     def put_mapping(index, body, request_timeout=None, **kw):
         if index != REFUSED:
             return stamp_put(index=index, body=body, request_timeout=request_timeout, **kw)
-        clock.t = 1000.0 + 239.5
+        clock.t = 1000.0 + at
         raise REFUSAL
 
     cluster.indices.put_mapping.side_effect = put_mapping
@@ -282,12 +282,29 @@ def test_a_refused_index_beside_a_cut_one_is_named_as_refused_not_as_mapped_next
 
 
 def test_a_refusal_alone_near_the_limit_is_not_a_cut(first_call):
-    """A control: a refusal with under a second left is the refusal's, as
-    before, and not the limit's cut."""
-    _refusing(first_call, REFUSED)
+    """A control: a refusal alone, with every step after it in time, is the
+    refusal's, as before, and not the limit's cut: no step timed out, so the
+    install's reply names nothing."""
+    _refusing(first_call, REFUSED, at=10.0)
     resp = srv.idx_enrich_triage(case_id="c1")
     assert "_stamp_fields" not in resp["details"], resp
     assert "_stamp_fields" not in resp.get("failed_artifacts", []), resp
+
+
+def test_a_refusal_that_leaves_the_steps_after_it_not_started_is_named_beside_them(first_call):
+    """A refusal half a second before the limit leaves every step after it under a
+    second: they aren't started, so the install timed out, and the reply names
+    both the refusal, which comes again, and the steps the next call tries."""
+    _refusing(first_call, REFUSED)
+    resp = srv.idx_enrich_triage(case_id="c1")
+    details = resp["details"]
+    stamp = details["_stamp_fields"]["reason"]
+    assert f"{REFUSED} was refused: {REFUSAL}" in stamp, stamp
+    assert stamp.endswith("Tell the examiner"), stamp
+    for later in ("_template_fields", "_evtx_install"):
+        reason = details[later]["reason"]
+        assert f"{tr._NOT_STARTED}{AGAIN}" in reason, (later, reason)
+    assert srv._install_settled is False
 
 
 def test_an_install_timeout_inside_the_limit_is_named_and_tried_again_by_the_next_call(
