@@ -444,8 +444,8 @@ def _enrich(client, case_id, on_progress, audit, deadline, write_deadline, run) 
             return results
 
     # Service enrichment (check_service): name plus executable, each doc's own pair.
-    # None starts after the time limit; one running at it asks no further service,
-    # and each stamp write starts and ends before the write limit.
+    # None starts after the time limit; one running at it reads no further page and
+    # asks no further service, and each stamp write starts and ends before the write limit.
     for name, index, query, extract in [
         ("evtx_svc", _index(case_ix, "evtx"), {"term": {"event.code": 7045}}, _svc_from_7045),
         ("vol_svcs", _index(case_ix, "vol-svcscan"), {"match_all": {}}, _svc_from_svcscan),
@@ -1316,27 +1316,65 @@ class _PartialRead(RuntimeError):
     """A scroll failed after its first page: some matching docs were not read."""
 
 
-def _all_hits(client, index, query):
-    """Every hit for the query, read in pages through a scroll. A failure
-    after the first page raises _PartialRead."""
-    resp = client.search(
-        index=index, allow_no_indices=False, scroll="2m", body={"query": query, "size": 1000}
+class _ReadStopped(RuntimeError):
+    """A read the tool call's time limit ended before its last page."""
+
+
+def _services_stopped(where: str) -> str:
+    """The reason of a services step the tool call's time limit stopped `where`."""
+    return (
+        f"stopped at the tool call's time limit {where}; the rest get no stamp from this "
+        "call, and a re-run stops at the same point. Tell the examiner; their stamps come "
+        "from the post-ingest background enrichment, if it ran"
     )
+
+
+def _all_hits(client, index, query, deadline=None):
+    """Every hit for the query, read in pages through a scroll. A failure
+    after the first page raises _PartialRead. With a deadline (a time.monotonic()
+    value), as a Distinct page: each request waits only for what is left of it, no
+    page starts past it, and one that fails there is a stop, raising _ReadStopped."""
+
+    def limit() -> dict:
+        if deadline is None:
+            return {}
+        left = deadline - time.monotonic()
+        return {"request_timeout": TimeLeft(max(1.0, min(REQUEST_TIMEOUT, left)), deadline)}
+
+    def past() -> bool:
+        return deadline is not None and time.monotonic() >= deadline
+
+    try:
+        resp = client.search(
+            index=index,
+            allow_no_indices=False,
+            scroll="2m",
+            body={"query": query, "size": 1000},
+            **limit(),
+        )
+    except Exception as e:
+        if past():
+            raise _ReadStopped(str(e)) from e
+        raise
     scroll_id = resp.get("_scroll_id")
     try:
         while resp["hits"]["hits"]:
             yield from resp["hits"]["hits"]
             if not scroll_id:
                 break
+            if past():
+                raise _ReadStopped("no page starts past the time limit")
             try:
-                resp = client.scroll(scroll_id=scroll_id, scroll="2m")
+                resp = client.scroll(scroll_id=scroll_id, scroll="2m", **limit())
             except Exception as e:
+                if past():
+                    raise _ReadStopped(str(e)) from e
                 raise _PartialRead(str(e)) from e
             scroll_id = resp.get("_scroll_id", scroll_id)
     finally:
         if scroll_id:
             try:
-                client.clear_scroll(scroll_id=scroll_id)
+                client.clear_scroll(scroll_id=scroll_id, **limit())
             except Exception:
                 pass
 
@@ -1354,13 +1392,17 @@ def _enrich_services(
     """check_service once per (name, executable string); the verdict goes only
     to the docs that carry that pair. Every matching doc is read.
 
-    deadline (a time.monotonic() value): no service is asked about after it;
-    those left are counted in not_asked and the step fails, saying so.
+    deadline (a time.monotonic() value): the read's pages end by it (_all_hits),
+    and no service is asked about after it; a read it stops checks nothing, those
+    left unasked are counted in not_asked, and either way the step fails, saying so.
     write_deadline (the same): each stamp write starts and ends before it, and
     one it stops is counted unwritten and named (_write_limit, _cut).
     None, and neither limits the step."""
     try:
-        hits = list(_all_hits(client, index, query))
+        hits = list(_all_hits(client, index, query, deadline))
+    except _ReadStopped:
+        where = "while reading the services, before checking any"
+        return {"status": "failed", "checked": 0, "reason": _services_stopped(where)}
     except _PartialRead as e:
         return {"status": "failed", "reason": f"not every matching document could be read: {e}"}
     except Exception as e:
@@ -1444,12 +1486,7 @@ def _enrich_services(
         enriched=enriched,
     )
     if stopped:
-        why = (
-            f"stopped at the tool call's time limit after checking {asked} of {len(groups)} "
-            "services; the rest get no stamp from this call, and a re-run stops at the same "
-            "point. Tell the examiner; their stamps come from the post-ingest background "
-            "enrichment, if it ran"
-        )
+        why = _services_stopped(f"after checking {asked} of {len(groups)} services")
         reason = f"{result['reason']}; {why}" if result.get("reason") else why
         result = {**result, "status": "failed", "reason": reason}
     if unanswered:
