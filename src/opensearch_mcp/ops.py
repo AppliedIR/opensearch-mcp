@@ -516,7 +516,15 @@ def gate(case_dir, path) -> tuple[list[dict], dict]:
     case = pv.load_case(case_dir)
     folder = next((r for r in case.roots if r.get("kind") == "folder" and (
         real == r["path"] or real.startswith(r["path"] + os.sep))), None)  # fmt: skip
+    # a row is taken only as the kind of thing at its path: a file row at a
+    # file, a folder row at a folder
+    files = {r["path"] for r in case.roots if r.get("kind") != "folder"}
+    if real in files and os.path.isdir(real):
+        raise Refused(real, "it is registered as a file, but it is a folder", KIND_FIX)
     if folder is not None:  # its members are taken as they are
+        where = folder["path"]
+        if os.path.lexists(where) and not os.path.isdir(where):
+            raise Refused(real, f"it is registered as a folder, but {where} isn't one", KIND_FIX)
         return [{"path": folder["path"], "sha256": folder.get("manifest_sha256", "")}], folder
     if not os.path.isdir(real):
         return _gate_file(pv, case, case_dir, real), {}
@@ -568,6 +576,9 @@ def _refused(real: str, t) -> Refused:
 
 
 REGISTER_FIX = "call evidence_register on its folder again when the job is done, then ingest again"
+
+# a registry row whose path no longer holds the kind of thing it was registered as
+KIND_FIX = "register it again as what it is now: call evidence_register on that file or folder"
 
 
 def _registering(pv, case, real: str, t) -> Refused | None:
