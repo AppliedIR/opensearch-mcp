@@ -154,14 +154,17 @@ class _Transport(Transport):
 
 
 class _Connection(Urllib3HttpConnection):
-    """The connection the client sends through. A request's limit bounds the wait for its
-    answer, and opening the connection may take CONNECT_TIMEOUT of it at most, handed to
-    urllib3 as its public Timeout. A connection not opened in time is a lost connection:
-    the cluster isn't answering (RunWatch)."""
+    """The connection the client sends through. A request's limit is the whole of each
+    attempt, handed to urllib3 as its public Timeout `total`: opening the connection may
+    take CONNECT_TIMEOUT of it at most, and the wait for the answer gets what is left, so
+    neither runs past the limit (a TimeLeft's deadline). A connection not opened in time
+    is a lost connection: the cluster isn't answering (RunWatch)."""
 
     def perform_request(self, method, url, params=None, body=None, timeout=None, **kw):
         if isinstance(timeout, (int, float)) and not isinstance(timeout, bool):
-            timeout = Timeout(connect=min(CONNECT_TIMEOUT, timeout), read=timeout)
+            # Named limit: a stalled TLS handshake ends as a late reply, not a lost connection.
+            connect = min(CONNECT_TIMEOUT, timeout)
+            timeout = Timeout(total=timeout, connect=connect, read=timeout)
         return super().perform_request(
             method, url, params=params, body=body, timeout=timeout, **kw
         )
