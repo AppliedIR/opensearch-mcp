@@ -15,7 +15,7 @@ import time
 from unittest.mock import MagicMock
 
 import pytest
-from opensearchpy.exceptions import ConnectionTimeout
+from opensearchpy.exceptions import ConnectionTimeout, RequestError
 
 from opensearch_mcp import client as client_mod
 from opensearch_mcp import mappings as mp
@@ -241,3 +241,71 @@ def test_triage_s_own_stamp_field_failures_keep_their_reply(first_call):
     late_by = clock.t + 0.5
     got = mp.put_stamp_fields(client, None, pattern, None, limit=lambda: tr._write_limit(late_by))
     assert got == {"patched": [], "failed": [{"index": pattern, "error": tr._NOT_STARTED}]}, got
+
+
+REFUSED = f"case-{C12}-evtx-host0"  # sorted before CASE_INDEX
+REFUSAL = RequestError(400, "mapper_parsing_exception", "vhir.content_hash is text")
+
+
+def _refusing(first_call, *indices):
+    """The case's indices are `indices`; REFUSED's stamp mapping is refused
+    (400) half a second before triage's limit, which leaves any after it under
+    a second."""
+    clock = first_call["clock"]
+    cluster = first_call["connect"](takes=1)
+    cluster.cat.indices.return_value = [{"index": i} for i in indices]
+    stamp_put = cluster.indices.put_mapping.side_effect
+
+    def put_mapping(index, body, request_timeout=None, **kw):
+        if index != REFUSED:
+            return stamp_put(index=index, body=body, request_timeout=request_timeout, **kw)
+        clock.t = 1000.0 + 239.5
+        raise REFUSAL
+
+    cluster.indices.put_mapping.side_effect = put_mapping
+    return cluster
+
+
+def test_a_refused_index_beside_a_cut_one_is_named_as_refused_not_as_mapped_next(first_call):
+    """Was: only the cut index was named. A refused one beside it was left
+    out, though its refusal comes again on the next call: it is named as
+    refused, not as one the next call maps."""
+    cluster = _refusing(first_call, REFUSED, CASE_INDEX)
+    resp = srv.idx_enrich_triage(case_id="c1")
+    assert cluster.stamps == [], cluster.stamps  # CASE_INDEX's wasn't started
+    assert srv._install_settled is False
+    reason = resp["details"]["_stamp_fields"]["reason"]
+    assert f"{CASE_INDEX}: {tr._NOT_STARTED}{AGAIN}" in reason, reason
+    assert f"{REFUSED} was refused: {REFUSAL}" in reason, reason
+    assert reason.count(REFUSED) == 1, reason  # never as one the next call maps
+    assert reason.endswith("Tell the examiner"), reason
+
+
+def test_a_refusal_alone_near_the_limit_is_not_a_cut(first_call):
+    """A control: a refusal with under a second left is the refusal's, as
+    before, and not the limit's cut."""
+    _refusing(first_call, REFUSED)
+    resp = srv.idx_enrich_triage(case_id="c1")
+    assert "_stamp_fields" not in resp["details"], resp
+    assert "_stamp_fields" not in resp.get("failed_artifacts", []), resp
+
+
+def test_an_install_timeout_inside_the_limit_is_named_and_tried_again_by_the_next_call(
+    first_call,
+):
+    """Was: a stamp mapping that timed out at its 120 s, with the call's limit
+    120 s away, wasn't named in triage's reply. It isn't the limit's cut, but
+    it isn't done either: it is named, and the next call of any tool installs
+    again."""
+    cluster = first_call["connect"](takes=300)
+    resp = srv.idx_enrich_triage(case_id="c1")
+    assert resp["status"] == "incomplete", resp
+    assert "_stamp_fields" in resp["failed_artifacts"], resp
+    reason = resp["details"]["_stamp_fields"]["reason"]
+    assert f"{CASE_INDEX} had no answer in time: " in reason and AGAIN in reason, reason
+    assert tr._CUT_OFF not in reason and reason.endswith("Tell the examiner"), reason
+    assert srv._install_settled is False
+    first_call["clock"].t += 5
+    srv._get_os()  # a tool that passes no limit
+    assert first_call["installs"][1:] == [(f"case-{C12}-*", False)], first_call["installs"]
+    assert cluster.stamps[1:] == [(125.0, None)], cluster.stamps
