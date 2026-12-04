@@ -528,3 +528,26 @@ def test_a_slow_cluster_s_whole_install_ends_by_triage_s_limit(first_call):
         reason = details.get(later, {}).get("reason", "")
         assert f"{tr._NOT_STARTED}{AGAIN}" in reason and "Tell the examiner" in reason, later
     assert srv._install_settled is False
+
+
+def test_a_stamp_refusal_beside_a_catch_up_timeout_is_named_too(first_call):
+    """Was: a step was named only when one of its own requests timed out, so a stamp
+    mapping refused for good, beside a catch-up put that timed out, went unnamed: the
+    examiner heard of the timeout, which the next call retries, and not the refusal,
+    which comes again. Once any step timed out, every step's refusals are named."""
+    cluster = _catching_up(first_call["connect"](takes=1), first_call["clock"], takes=300)
+    catch_up = cluster.indices.put_mapping.side_effect
+
+    def put_mapping(index, body, request_timeout=None, **kw):
+        if index == CASE_INDEX and set(mp.STAMP_FIELDS) & set(body.get("properties") or {}):
+            raise REFUSAL
+        return catch_up(index=index, body=body, request_timeout=request_timeout, **kw)
+
+    cluster.indices.put_mapping.side_effect = put_mapping
+    resp = srv.idx_enrich_triage(case_id="c1")
+    details = resp["details"]
+    stamp = details.get("_stamp_fields", {}).get("reason", "")
+    assert f"{CASE_INDEX} was refused: {REFUSAL}" in stamp, details
+    assert stamp.endswith("Tell the examiner"), stamp
+    caught_up = details.get("_template_fields", {}).get("reason", "")
+    assert f"{PREFETCH_INDEX} had no answer in time: " in caught_up, details
