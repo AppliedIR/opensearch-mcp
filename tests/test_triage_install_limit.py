@@ -309,3 +309,168 @@ def test_an_install_timeout_inside_the_limit_is_named_and_tried_again_by_the_nex
     srv._get_os()  # a tool that passes no limit
     assert first_call["installs"][1:] == [(f"case-{C12}-*", False)], first_call["installs"]
     assert cluster.stamps[1:] == [(125.0, None)], cluster.stamps
+
+
+PREFETCH_INDEX = f"case-{C12}-prefetch-host1"
+REFUSED_PF = f"case-{C12}-prefetch-host0"  # sorted before PREFETCH_INDEX
+REFUSAL_PF = RequestError(400, "mapper_parsing_exception", "a field is mapped as text")
+
+
+def _catching_up(cluster, clock, takes, refused=False):
+    """The case's prefetch index lacks its template's fields: the install's
+    catch-up reads it, then maps them, which takes `takes` seconds, or times out
+    at its limit when that is less; each read and put is logged (start, limit).
+    `refused`: REFUSED_PF lacks them too, and its put is refused (400) half a
+    second before triage's limit, which leaves the put after it under a second."""
+    cluster.catchups = []
+    stamp_put = cluster.indices.put_mapping.side_effect
+    lacking = [REFUSED_PF, PREFETCH_INDEX] if refused else [PREFETCH_INDEX]
+
+    def get_mapping(index, request_timeout=None, **kw):
+        if "filter_path" in kw or "case-*-prefetch-*" not in str(index).split(","):
+            return {}
+        cluster.catchups.append((clock.t - 1000.0, request_timeout))
+        return {i: {"mappings": {"properties": {}}} for i in lacking}
+
+    def put_mapping(index, body, request_timeout=None, **kw):
+        if index not in lacking:
+            return stamp_put(index=index, body=body, request_timeout=request_timeout, **kw)
+        cluster.catchups.append((clock.t - 1000.0, request_timeout))
+        if index == REFUSED_PF:
+            clock.t = 1000.0 + 239.5
+            raise REFUSAL_PF
+        if request_timeout is not None and takes >= request_timeout:
+            clock.t += request_timeout
+            raise ConnectionTimeout("TIMEOUT", "no reply in time", None)
+        clock.t += takes
+        return {"acknowledged": True}
+
+    cluster.indices.get_mapping.side_effect = get_mapping
+    cluster.indices.put_mapping.side_effect = put_mapping
+    return cluster
+
+
+def test_triage_s_first_call_keeps_the_case_indices_catch_up_to_its_limit(first_call):
+    """Was: after the stamp fields, the install read the case indices' mappings
+    and put their templates' fields with no limit: a put that hung ran the tool
+    call past the gateway's 300 s. The read and each put keep the request cap,
+    and the tool call's deadline."""
+    cluster = _catching_up(first_call["connect"](takes=1), first_call["clock"], takes=300)
+    srv.idx_enrich_triage(case_id="c1")
+    assert cluster.catchups == [(1.0, 120.0), (1.0, 120.0)], cluster.catchups
+    assert all(isinstance(limit, client_mod.TimeLeft) for _, limit in cluster.catchups)
+    assert all(limit.by == 1240.0 for _, limit in cluster.catchups)
+    assert first_call["clock"].t - 1000.0 <= 240.0
+
+
+@pytest.mark.parametrize(
+    "takes,templates_take,named,catchups,stamps",
+    [
+        (
+            300,
+            120.0,
+            f"{PREFETCH_INDEX}: {tr._CUT_OFF}{AGAIN}",
+            [(121.0, 119.0), (121.0, 119.0)],
+            [(120.0, 120.0)],
+        ),
+        (1, 239.5, f"the case indices: {tr._NOT_STARTED}{AGAIN}", [], []),
+    ],
+    ids=["put-hangs-to-it", "not-started"],
+)
+def test_a_catch_up_the_limit_cut_is_named_in_triage_s_reply(
+    first_call, takes, templates_take, named, catchups, stamps
+):
+    """A put that hangs to the limit (named by its index), or a read the steps
+    before it left under a second for (not started: no index was read to name,
+    so it is named as the case indices)."""
+    cluster = first_call["connect"](1, templates_take)
+    _catching_up(cluster, first_call["clock"], takes)
+    resp = srv.idx_enrich_triage(case_id="c1")
+    assert len(cluster.catchups) == len(catchups), cluster.catchups
+    assert resp["status"] == "incomplete", resp
+    assert "_template_fields" in resp["failed_artifacts"], resp
+    cut = resp["details"]["_template_fields"]
+    assert cut["status"] == "failed", cut
+    reason = cut["reason"]
+    assert named in reason and "time limit" in reason, reason
+    assert "Tell the examiner" in reason, reason
+    assert "idx_" not in reason and "--" not in reason and "*" not in reason
+    assert cluster.catchups == catchups, cluster.catchups
+    assert cluster.stamps == stamps, cluster.stamps
+
+
+def test_a_refused_catch_up_beside_a_cut_one_is_named_as_refused_not_as_mapped_next(
+    first_call,
+):
+    """Was: the catch-up kept no limit, so a put after the refused one ran past
+    triage's; under the limit, the refused index is named as refused, not as
+    one the next call maps."""
+    cluster = _catching_up(first_call["connect"](takes=1), first_call["clock"], 1, refused=True)
+    resp = srv.idx_enrich_triage(case_id="c1")
+    # the read, then REFUSED_PF's put; PREFETCH_INDEX's put wasn't started
+    assert cluster.catchups == [(1.0, 120.0), (1.0, 120.0)], cluster.catchups
+    assert srv._install_settled is False
+    reason = resp["details"]["_template_fields"]["reason"]
+    assert f"{PREFETCH_INDEX}: {tr._NOT_STARTED}{AGAIN}" in reason, reason
+    assert f"{REFUSED_PF} was refused: {REFUSAL_PF}" in reason, reason
+    assert reason.count(REFUSED_PF) == 1, reason  # never as one the next call maps
+    assert reason.endswith("Tell the examiner"), reason
+
+
+def test_a_catch_up_the_limit_cut_is_completed_by_the_next_call_of_any_tool(first_call):
+    cluster = first_call["connect"](1, 120.0)
+    _catching_up(cluster, first_call["clock"], takes=300)
+    srv.idx_enrich_triage(case_id="c1")
+    assert srv._install_settled is False  # nothing half-installed is kept as done
+    first_call["clock"].t += 5
+    srv._get_os()  # a tool that passes no limit
+    assert first_call["installs"][1:] == [(f"case-{C12}-*", False)], first_call["installs"]
+    assert cluster.catchups[2:] == [(246.0, None), (246.0, None)], cluster.catchups
+
+
+def test_a_catch_up_inside_the_limit_is_kept_as_before(first_call):
+    cluster = _catching_up(first_call["connect"](takes=1), first_call["clock"], takes=1)
+    resp = srv.idx_enrich_triage(case_id="c1")
+    assert "_template_fields" not in resp["details"], resp
+    assert "_template_fields" not in resp.get("failed_artifacts", []), resp
+    assert cluster.catchups == [(1.0, 120.0), (1.0, 120.0)], cluster.catchups
+
+
+def test_another_tool_s_catch_up_keeps_no_limit(first_call):
+    cluster = _catching_up(first_call["connect"](takes=1), first_call["clock"], takes=1)
+    srv._get_os()
+    assert cluster.catchups == [(1.0, None), (1.0, None)], cluster.catchups
+
+
+def test_a_catch_up_timeout_inside_the_limit_is_named_and_tried_again_by_the_next_call(
+    first_call,
+):
+    """A catch-up put that times out at its 120 s, with the call's limit 119 s
+    away: not the limit's cut, but not done either. It is named in triage's
+    reply, and the next call of any tool installs again."""
+    cluster = _catching_up(first_call["connect"](takes=1), first_call["clock"], takes=300)
+    resp = srv.idx_enrich_triage(case_id="c1")
+    assert resp["status"] == "incomplete", resp
+    assert "_template_fields" in resp["failed_artifacts"], resp
+    reason = resp["details"]["_template_fields"]["reason"]
+    assert f"{PREFETCH_INDEX} had no answer in time: " in reason and AGAIN in reason, reason
+    assert tr._CUT_OFF not in reason and reason.endswith("Tell the examiner"), reason
+    assert srv._install_settled is False
+    first_call["clock"].t += 5
+    srv._get_os()  # a tool that passes no limit
+    assert cluster.catchups[2:] == [(127.0, None), (127.0, None)], cluster.catchups
+
+
+def test_the_catch_up_s_failures_keep_their_entries_without_a_limit():
+    """A control: with no limit, a catch-up put that times out fails its index
+    as before, with its index, error and fields, no more."""
+    client = MagicMock()
+    client.indices.get_mapping.return_value = {PREFETCH_INDEX: {"mappings": {"properties": {}}}}
+    timeout = ConnectionTimeout("TIMEOUT", "no reply in time", None)
+    client.indices.put_mapping.side_effect = timeout
+    fields = {"vhir.note": {"type": "keyword"}}
+    templates = {"vhir-prefetch": {"template": {"mappings": {"properties": fields}}}}
+    got = mp.patch_case_indices(client, None, templates)
+    assert got["failed"] == [
+        {"index": PREFETCH_INDEX, "error": str(timeout), "fields": ["vhir.note"]}
+    ], got
