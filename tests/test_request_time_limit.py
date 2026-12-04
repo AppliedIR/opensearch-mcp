@@ -17,6 +17,7 @@ import time
 from unittest.mock import MagicMock
 
 import pytest
+import urllib3
 from opensearchpy import Transport, TransportError
 from opensearchpy.exceptions import ConnectionError as OSConnectionError
 from opensearchpy.exceptions import ConnectionTimeout
@@ -76,7 +77,7 @@ def test_a_timeout_and_a_lost_connection_say_different_things(monkeypatch, route
     if failure == "timeout":
         assert srv._client is client  # the cluster answered: the client is kept
         assert f"this request ran past its {client_mod.REQUEST_TIMEOUT} s limit" in text
-        assert "may run on the cluster for a few seconds more" in text
+        assert "may still be running it: idx_status shows whether it is answering" in text
         assert "If it was a search, narrow the query or the time range" in text
         assert "idx_case_summary" not in text  # the caller may be idx_case_summary
         assert "connection temporarily lost" not in text
@@ -110,6 +111,19 @@ def test_a_timeout_outside_a_search_names_no_search(monkeypatch):
     assert "If it was a search" in text
     assert "If not, the cluster is answering slowly: tell the examiner" in text
     assert "this search" not in text and "idx_case_summary" not in text
+
+
+def test_idx_status_s_own_late_reply_names_no_idx_status(monkeypatch):
+    """When it is idx_status that got no reply in time, idx_status can't show whether
+    the cluster is answering: its reply leaves that hint out and keeps the rest."""
+    client = MagicMock()
+    client.cluster.health.return_value = {"status": "green"}
+    client.cat.indices.side_effect = FAILURES["timeout"]()
+    monkeypatch.setattr(srv, "get_client", lambda: client)
+    text = _reply(srv.idx_status)
+    assert f"gave no reply before this request ran past its {PROBE_LIMIT} s limit" in text
+    assert "The cluster may still be running it. If it was a search" in text
+    assert "idx_status" not in text
 
 
 PROBE_LIMIT = 10  # the health and status probes' own limit, in seconds
@@ -746,3 +760,73 @@ def test_a_timeout_cut_to_the_deadline_is_the_time_limit(silent_cluster, sent, m
     assert res["_cleared"]["reason"].startswith(
         "stopped at the tool call's time limit while clearing retired stamps"
     ), res
+
+
+@pytest.fixture
+def answering(tmp_path, monkeypatch):
+    """A client from get_client whose node answers every request "{}" at once, and the
+    limit urllib3's pool was handed for each request, seen at its public urlopen."""
+    listener = socket.socket()
+    listener.bind(("127.0.0.1", 0))
+    listener.listen(64)
+
+    def serve():
+        while True:
+            try:
+                conn, _ = listener.accept()
+            except OSError:
+                return
+            _read_request(conn)
+            conn.sendall(OK)
+            conn.close()
+
+    threading.Thread(target=serve, daemon=True).start()
+    limits, urlopen = [], urllib3.HTTPConnectionPool.urlopen
+
+    def seen(self, method, url, *a, **kw):
+        limits.append(kw.get("timeout"))
+        return urlopen(self, method, url, *a, **kw)
+
+    monkeypatch.setattr(urllib3.HTTPConnectionPool, "urlopen", seen)
+    cfg = tmp_path / "opensearch.yaml"
+    cfg.write_text(f"host: http://127.0.0.1:{listener.getsockname()[1]}\nuser: u\npassword: p\n")
+    yield client_mod.get_client(cfg), limits
+    listener.shutdown(socket.SHUT_RDWR)
+    listener.close()
+
+
+CONNECT = {  # each kind of request, and the (connect, read) limits urllib3 is handed
+    "work": (lambda c: c.search(index="i", body={}), (10, client_mod.REQUEST_TIMEOUT)),
+    "metadata": (lambda c: c.indices.get_mapping(index="i"), (10, DEFAULT_LIMIT)),
+    "own limit": (lambda c: c.search(index="i", body={}, request_timeout=7), (7, 7)),
+    "own limit past 10 s": (lambda c: c.cluster.health(request_timeout=60), (10, 60)),
+}
+
+
+@pytest.mark.timeout(STEP + 10)
+@pytest.mark.parametrize("call", CONNECT)
+def test_a_connection_opens_within_10_s_inside_the_request_limit(answering, call):
+    """Opening the connection may take 10 s at most, and never more than the request's
+    limit; the wait for the answer keeps that limit."""
+    os_client, limits = answering
+    send, (connect, read) = CONNECT[call]
+    send(os_client)
+    assert len(limits) == 1 and isinstance(limits[0], urllib3.Timeout), limits
+    assert (limits[0].connect_timeout, limits[0].read_timeout) == (connect, read), limits
+
+
+@pytest.mark.timeout(STEP + 10)
+def test_time_left_bounds_both_the_connection_and_the_answer(answering):
+    os_client, limits = answering
+    left = client_mod.TimeLeft(5, time.monotonic() + 5)
+    os_client.search(index="i", body={}, request_timeout=left)
+    assert len(limits) == 1 and isinstance(limits[0], urllib3.Timeout), limits
+    assert 4 <= limits[0].connect_timeout <= 5 and 4 <= limits[0].read_timeout <= 5, limits
+
+
+def test_the_client_get_client_makes_sends_through_the_connect_limit(tmp_path):
+    """Not the connection class tested alone: the one the client really sends through."""
+    cfg = tmp_path / "opensearch.yaml"
+    cfg.write_text("host: https://127.0.0.1:1\nuser: u\npassword: p\n")
+    connection = client_mod.get_client(cfg).transport.get_connection()
+    assert isinstance(connection, getattr(client_mod, "_Connection", ())), type(connection)
