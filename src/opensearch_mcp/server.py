@@ -634,17 +634,16 @@ def _install_timed_out(result: dict) -> bool:
 
 
 def _install_cuts(result: dict) -> dict[str, str]:
-    """From an install's result: each step of _CUT_STEPS where a request
-    timed out, by reply key, said for the examiner. Each failed index (or
-    template) is named in order: one the time limit cut with the limit's
+    """From an install where a request timed out (_install_timed_out): each
+    step of _CUT_STEPS that failed anything, by reply key, said for the
+    examiner, a step whose only failures were refusals too. Each failed index
+    (or template) is named in order: one the time limit cut with the limit's
     reason (those with the same reason together), one that had no answer in
     time with its error, both as the next call's, and a refused one as
     refused (its refusal comes again)."""
     cuts = {}
     for key, paths, what, many in _CUT_STEPS:
         failed = _step_failures(result, paths)
-        if not any(f.get("again") for f in failed):
-            continue
         clauses: dict[str, list[str]] = {}  # each clause's text, and the names it has
         for f in failed:
             index = str(f.get("index", f.get("template")))
