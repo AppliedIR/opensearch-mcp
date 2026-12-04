@@ -618,3 +618,166 @@ def test_a_registry_value_write_ends_by_the_write_limit_and_is_named(gateway, na
         f"the value {second!r}, {tr._NOT_STARTED}",
     ]
     assert res["write_failures"] == 2 and res["enriched"] == 0 and res["status"] == "failed"
+
+
+SERVICES = ("evtx_svc", "vol_svcs", "registry_svcs")
+
+
+def _services_seen(monkeypatch) -> list:
+    """The (deadline, write_deadline) each services step is given."""
+    seen, real = [], tr._enrich_services
+
+    def spy(*a, **kw):
+        seen.append((kw.get("deadline"), kw.get("write_deadline")))
+        return real(*a, **kw)
+
+    monkeypatch.setattr(tr, "_enrich_services", spy)
+    return seen
+
+
+def test_each_services_step_gets_the_tool_call_s_limits(gateway, monkeypatch):
+    seen = _services_seen(monkeypatch)
+    _tool(Cluster(n=1))  # the clock stands at the call's start: 1000 s
+    assert seen == [(1240.0, 1290.0)] * len(SERVICES)
+
+
+def test_the_background_services_steps_keep_no_limit(gateway, monkeypatch):
+    seen = _services_seen(monkeypatch)
+    _background(Cluster(n=1))
+    assert seen == [(None, None)] * len(SERVICES)
+
+
+class Services(Cluster):
+    """`services` 7045 records, one service each, read in one page; `n` file values.
+    Each service's stamp write answers at once and is logged with its limit."""
+
+    def __init__(self, services=1, n=0):
+        super().__init__(n=n)
+        self.services = [f"s{i}" for i in range(services)]
+        self.limits = []
+
+    def search(self, index, body, **kw):
+        if "event.code" in str(body) and not body.get("aggs"):
+            hits = [
+                {"_id": f"e{i}", "_source": {"winlog.event_data": {"ServiceName": name}}}
+                for i, name in enumerate(self.services)
+            ]
+            return {"hits": {"hits": hits}}
+        return super().search(index, body, **kw)
+
+    def update_by_query(self, index, body, **kw):
+        params = body.get("script", {}).get("params", {})
+        if "verdict" not in params or "ids" not in body.get("query", {}):
+            return super().update_by_query(index, body, **kw)
+        self.limits.append(kw.get("request_timeout"))
+        return self._stamp(kw)
+
+    def _stamp(self, kw):
+        return {"updated": 1}
+
+
+class HangingServiceWrites(Services):
+    """Each service's stamp write takes its whole request limit and times out."""
+
+    def __init__(self, clock, services=1):
+        super().__init__(services)
+        self.clock = clock
+
+    def _stamp(self, kw):
+        from opensearchpy import ConnectionTimeout
+
+        self.clock.t += kw.get("request_timeout") or 120
+        raise ConnectionTimeout("TIMEOUT", "timed out", None)
+
+
+def _slow_service_checks(gateway, monkeypatch, each):
+    """Each check_service call takes `each` seconds on the clock; check_file none."""
+    clock, real = gateway["clock"], tr.call_tool
+
+    def call_tool(name, args, timeout=None):
+        answer = real(name, args, timeout)
+        if name == "check_service":
+            clock.t += each
+        return answer
+
+    monkeypatch.setattr(tr, "call_tool", call_tool)
+
+
+def test_service_checks_stop_at_the_time_limit_and_say_what_they_left(gateway, monkeypatch):
+    """A services step started just before the limit asks no service after it."""
+    _slow_service_checks(gateway, monkeypatch, each=2)
+    cluster, start = Services(10), gateway["clock"].t
+    res = tr.enrich_remote(cluster, "c1", deadline=start + 5, write_deadline=start + 50)
+    asked = [t for t, name in gateway["at"] if name == "check_service"]
+    assert asked == [0.0, 2.0, 4.0]  # none starts at or after the limit
+    svc = res["evtx_svc"]
+    assert svc["status"] == "failed", svc
+    assert (svc["checked"], svc.get("not_asked"), svc["enriched"]) == (3, 7, 3), svc
+    assert cluster.limits and all(0 < w <= tr.REQUEST_TIMEOUT for w in cluster.limits)
+    reason = svc["reason"]
+    assert "stopped at the tool call's time limit after checking 3 of 10 services" in reason
+    assert "Tell the examiner" in reason and "post-ingest background enrichment" in reason
+    assert "idx_" not in reason and "--" not in reason  # no location, no syntax
+
+
+def test_services_left_unasked_and_tasks_with_nothing_to_send_keep_their_own_keys(
+    gateway, monkeypatch
+):
+    """not_asked: services the time limit left unasked; not_checked: task values that
+    name nothing to send. One run has both, and neither key carries the other's count."""
+    _slow_service_checks(gateway, monkeypatch, each=2)
+    start = gateway["clock"].t
+    res = tr.enrich_remote(Services(10, n=1), "c1", deadline=start + 5)
+    assert "not_checked" in res["tasks"] and "not_asked" not in res["tasks"], res["tasks"]
+    assert res["evtx_svc"].get("not_asked") == 7 and "not_checked" not in res["evtx_svc"]
+
+
+def test_a_service_stamp_write_ends_by_the_write_limit_and_is_named(gateway):
+    clock = gateway["clock"]
+    cluster = HangingServiceWrites(clock)
+    start = clock.t
+    res = tr.enrich_remote(cluster, "c1", deadline=start + 240, write_deadline=start + 5)
+    assert cluster.limits[:1] == [5], cluster.limits  # the first service's write: 5 s left
+    assert isinstance(cluster.limits[0], client_mod.TimeLeft)  # its retries share those 5 s
+    svc = res["evtx_svc"]
+    assert svc.get("unwritten_at_time_limit") == [f"the service 's', {tr._CUT_OFF}"], svc
+    assert svc["write_failures"] == 1 and svc["enriched"] == 0 and svc["status"] == "failed"
+    assert clock.t <= start + 5 + 1e-6  # nothing waited past the write limit
+
+
+def test_a_service_stamp_with_no_time_left_is_named_not_a_gateway_failure(gateway):
+    """A stamp that can't finish by the write limit doesn't start: it is counted
+    unwritten and named, and the checks after it go on."""
+    clock = gateway["clock"]
+    cluster = HangingServiceWrites(clock, services=4)
+    start = clock.t
+    res = tr.enrich_remote(cluster, "c1", deadline=start + 240, write_deadline=start + 0.5)
+    assert cluster.limits == []  # no service stamp was sent
+    asked = [a["service_name"] for a in gateway["sent"] if "service_name" in a]
+    assert asked[:4] == ["s0", "s1", "s2", "s3"]  # every check ran: no breaker
+    svc = res["evtx_svc"]
+    assert svc.get("unwritten_at_time_limit") == [
+        f"the service 's{i}', {tr._NOT_STARTED}" for i in range(4)
+    ], svc
+    assert svc["status"] == "failed" and svc.get("write_failures") == 4, svc
+    assert "consecutive gateway call failures" not in svc["reason"]
+
+
+def test_the_health_probe_s_time_counts_against_the_tool_call_s_limits(gateway, monkeypatch):
+    """The probe that hands the tool its client runs on the call's clock: a slow
+    one leaves less time for the checks and the writes, never more."""
+    clock, cluster = gateway["clock"], Cluster(n=1)
+    given, real = [], tr.enrich_remote
+
+    def slow_probe():
+        clock.t += 40  # the cluster's health check answered after 40 s
+        return cluster
+
+    def spy(*a, **kw):
+        given.append((kw.get("deadline"), kw.get("write_deadline")))
+        return real(*a, **kw)
+
+    monkeypatch.setattr(srv, "_get_os", slow_probe)
+    monkeypatch.setattr(tr, "enrich_remote", spy)
+    srv.idx_enrich_triage(case_id="c1")  # the call starts at 1000 s
+    assert given == [(1240.0, 1290.0)]
