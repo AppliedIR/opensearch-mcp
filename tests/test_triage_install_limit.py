@@ -474,3 +474,57 @@ def test_the_catch_up_s_failures_keep_their_entries_without_a_limit():
     assert got["failed"] == [
         {"index": PREFETCH_INDEX, "error": str(timeout), "fields": ["vhir.note"]}
     ], got
+
+
+INSTALL_REQUESTS = (  # every request the install sends, as owner.method
+    "cluster.put_component_template",
+    "indices.put_index_template",
+    "indices.get_mapping",
+    "indices.put_mapping",
+    "indices.simulate_index_template",
+    "indices.delete_index_template",
+    "ingest.simulate",
+    "ingest.put_pipeline",
+    "cat.indices",
+)
+
+
+def _slow(cluster, clock, takes):
+    """Every install request takes `takes` seconds, or times out at its limit when
+    that is less, and then answers as the cluster does; each is logged (request,
+    start, limit) in `sent`."""
+    cluster.sent = []
+    for request in INSTALL_REQUESTS:
+        owner, name = request.split(".")
+        method = getattr(getattr(cluster, owner), name)
+
+        def slow(*a, _request=request, _then=method.side_effect, _ret=method.return_value, **kw):
+            limit = kw.get("request_timeout")
+            cluster.sent.append((_request, clock.t - 1000.0, limit))
+            if limit is not None and takes >= limit:
+                clock.t += limit
+                raise ConnectionTimeout("TIMEOUT", "no reply in time", None)
+            clock.t += takes
+            return _then(*a, **kw) if callable(_then) else _ret
+
+        method.side_effect = slow
+    return cluster
+
+
+def test_a_slow_cluster_s_whole_install_ends_by_triage_s_limit(first_call):
+    """Was: only the stamp fields and the case indices' catch-up kept to the limit;
+    the template puts, the dynamic-rule repairs and every evtx step had none, so on a
+    cluster that takes 15 s a request the install ran past 240 s (measured: 329 s). Each
+    request keeps to the one deadline, and once the limit cut one, no later step
+    starts: each is named not started, and tried again on the next call."""
+    cluster = _slow(first_call["connect"](takes=0), first_call["clock"], takes=15)
+    resp = srv.idx_enrich_triage(case_id="c1")
+    assert first_call["clock"].t - 1000.0 <= 240.0, first_call["clock"].t - 1000.0
+    limits = [limit for _, _, limit in cluster.sent]
+    assert all(isinstance(t, client_mod.TimeLeft) and t.by == 1240.0 for t in limits), cluster.sent
+    details = resp["details"]
+    assert tr._CUT_OFF in details.get("_index_templates", {}).get("reason", ""), details
+    for later in ("_stamp_fields", "_template_fields", "_evtx_install"):
+        reason = details.get(later, {}).get("reason", "")
+        assert f"{tr._NOT_STARTED}{AGAIN}" in reason and "Tell the examiner" in reason, later
+    assert srv._install_settled is False
