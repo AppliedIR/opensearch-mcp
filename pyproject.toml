@@ -10,6 +10,7 @@ requires-python = ">=3.11"
 license = {text = "MIT"}
 dependencies = [
     "opensearch-py>=2.4",
+    "urllib3>=1.26,<3",  # client.py: Timeout(connect=, read=)
     "evtx>=0.8",
     "mcp>=1.26,<2",
     "pyyaml>=6.0.3",
