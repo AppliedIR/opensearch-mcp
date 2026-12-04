@@ -351,8 +351,10 @@ def _run_step(tool: str, input_attr: str):
                     )
                 roots, folder = ops.gate(case_dir, raw) if raw is not None else ([], {})
             except ops.Refused as r:
+                # an empty or blank input as given: place() would resolve it to the cwd
+                given = ops.place(raw) if str(raw).strip() else {"path": str(raw)}
                 ops.write(audit, tool, params=params, summary=f"REFUSED: {r.why}",
-                          inputs=[ops.place(raw)], extra={"refused": {"path": r.path,
+                          inputs=[given], extra={"refused": {"path": r.path,
                           "reason": r.why, "fix": r.fix}})  # fmt: skip
                 fix = f"\n  {r.fix}" if r.fix else ""
                 if params["run_id"]:  # the status the examiner reads says why, and the fix
