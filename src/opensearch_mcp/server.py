@@ -1386,15 +1386,23 @@ def _detect_hostnames_from_filenames(path: Path, skipped: list | None = None) ->
 # Where evidence may be ingested from, beside the user's home folder
 ALLOWED_ROOTS = ("/mnt", "/media", "/run/media", "/evidence", "/cases", "/tmp")
 
+# Path("") is the current folder: an empty or blank path names no evidence
+_EMPTY_PATH = (
+    "Refused: the path is empty or blank, so it names no evidence. Give the evidence "
+    "file or folder to ingest (e.g. evidence/...)."
+)
+
 
 def _case_path(path: str, active=None) -> tuple[str, str | None]:
     """(path, refusal): a relative path is read in the active case's folder,
     the one its pointer names (as case-mcp reads it), joined as case-mcp's
     evidence_register joins it (not normalised, no realpath: a `..` after a
-    link is the kernel's), never in this server's cwd. One that leaves the
-    case folder by its own `..`, or names the folder itself, is refused before
-    anything is read. An absolute path is returned as given. `active`: the
-    call's one read of `_active_case()`."""
+    link is the kernel's), never in this server's cwd. One that is empty or
+    blank, leaves the case folder by its own `..`, or names the folder itself,
+    is refused before anything is read. An absolute path is returned as
+    given. `active`: the call's one read of `_active_case()`."""
+    if not str(path).strip():
+        return path, _EMPTY_PATH
     if os.path.isabs(path):
         return path, None
     case_id, case_dir = active if active is not None else _active_case()
@@ -1420,6 +1428,8 @@ def _validate_path(path: str) -> str | None:
     Returns error string or None."""
     from opensearch_mcp.paths import vhir_home
 
+    if not str(path).strip():
+        return _EMPTY_PATH
     p = Path(path).resolve()
     home = vhir_home().resolve()
     # HOME itself, and the hidden files and folders directly in it, hold credentials

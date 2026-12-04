@@ -33,6 +33,7 @@ from opensearch_mcp.paths import (
     vhir_dir,
 )
 from opensearch_mcp.tools import PER_PROFILE, TOOLS, scan_id_source
+from opensearch_mcp.vhir_plugin import input_path
 
 _ACTIVE_CASE_FILE = vhir_dir() / "active_case"
 _SLOT_POLL = 2.0  # seconds between looks for a free place, while a confirmed run waits
@@ -341,8 +342,14 @@ def _run_step(tool: str, input_attr: str):
             }
             # only registered evidence is ingested: the input must trace FULL
             # to it before anything of it is read or sent
-            try:
-                roots, folder = ops.gate(case_dir, raw) if raw else ([], {})
+            try:  # any input given is gated, an empty or blank one refused
+                if raw is not None and not str(raw).strip():  # Path("") reads the cwd
+                    raise ops.Refused(
+                        str(raw),
+                        "the input path is empty or blank, so it names no evidence",
+                        "give the file or folder to ingest",
+                    )
+                roots, folder = ops.gate(case_dir, raw) if raw is not None else ([], {})
             except ops.Refused as r:
                 ops.write(audit, tool, params=params, summary=f"REFUSED: {r.why}",
                           inputs=[ops.place(raw)], extra={"refused": {"path": r.path,
@@ -3584,7 +3591,7 @@ def main() -> None:
     # csv subcommand
     p_csv = sub.add_parser("csv", help="Ingest a pre-parsed CSV (examiner identifies tool)")
     p_csv.add_argument("tool_name", help=f"Tool ({', '.join(sorted(TOOLS))})")
-    p_csv.add_argument("csv_path", help="Path to the CSV file")
+    p_csv.add_argument("csv_path", type=input_path, help="Path to the CSV file")
     p_csv.add_argument("--hostname", required=True, help="Source hostname")
     p_csv.add_argument("--case", help="Case ID")
     p_csv.add_argument("--examiner", help="Examiner name")
@@ -3592,7 +3599,7 @@ def main() -> None:
 
     # memory subcommand
     p_mem = sub.add_parser("memory", help="Parse memory image with Volatility 3")
-    p_mem.add_argument("path", help="Path to memory image")
+    p_mem.add_argument("path", type=input_path, help="Path to memory image")
     p_mem.add_argument(
         "--hostname", default="", help="Source hostname (else the examiner names it)"
     )
@@ -3605,7 +3612,7 @@ def main() -> None:
 
     # json subcommand
     p_json = sub.add_parser("json", help="Ingest JSON/JSONL files")
-    p_json.add_argument("path", help="JSON/JSONL file or directory")
+    p_json.add_argument("path", type=input_path, help="JSON/JSONL file or directory")
     p_json.add_argument("--hostname", required=True)
     p_json.add_argument("--index-suffix")
     p_json.add_argument("--time-field")
@@ -3618,7 +3625,7 @@ def main() -> None:
 
     # delimited subcommand
     p_delim = sub.add_parser("delimited", help="Ingest CSV/TSV/Zeek/bodyfile")
-    p_delim.add_argument("path", help="Delimited file or directory")
+    p_delim.add_argument("path", type=input_path, help="Delimited file or directory")
     p_delim.add_argument("--hostname")
     p_delim.add_argument(
         "--recursive",
@@ -3643,7 +3650,7 @@ def main() -> None:
 
     # accesslog subcommand
     p_alog = sub.add_parser("accesslog", help="Ingest Apache/Nginx access logs")
-    p_alog.add_argument("path", help="Access log file or directory")
+    p_alog.add_argument("path", type=input_path, help="Access log file or directory")
     p_alog.add_argument("--hostname", required=True)
     p_alog.add_argument("--index-suffix", default="accesslog")
     p_alog.add_argument("--case")
@@ -3677,7 +3684,7 @@ def main() -> None:
 
 def _add_scan_args(p: argparse.ArgumentParser) -> None:
     """Add scan subcommand arguments (shared by CLI and plugin)."""
-    p.add_argument("path", help="Triage directory, archive, or disk image")
+    p.add_argument("path", type=input_path, help="Triage directory, archive, or disk image")
     p.add_argument("--case", help="Case ID")
     p.add_argument("--hostname", help="Override hostname (flat dirs)")
     p.add_argument("--password", help="Archive password")

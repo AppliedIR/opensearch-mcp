@@ -4,12 +4,22 @@ from __future__ import annotations
 
 import argparse
 
+EMPTY_PATH = "an empty or blank path names no evidence; give the file or folder to ingest"
+
+
+def input_path(value: str) -> str:
+    """An ingest command's input path, as the parser takes it: an empty or
+    blank one is refused there (Path("") would read the current folder)."""
+    if not value.strip():
+        raise argparse.ArgumentTypeError(EMPTY_PATH)
+    return value
+
 
 def register(subparsers, registered: set) -> None:
     """Register opensearch-mcp commands with vhir CLI."""
     if "ingest" not in registered:
         p = subparsers.add_parser("ingest", help="Ingest evidence into OpenSearch")
-        p.add_argument("path", help="Path to evidence directory or archive")
+        p.add_argument("path", type=input_path, help="Path to evidence directory or archive")
         p.add_argument("--hostname", help="Override hostname (required for flat directories)")
         p.add_argument("--case", help="Case ID (reads ~/.vhir/active_case if omitted)")
         p.add_argument("--password", help="Archive password")
@@ -45,7 +55,7 @@ def register(subparsers, registered: set) -> None:
         from opensearch_mcp.memory_tiers import TIERS
 
         p = subparsers.add_parser("ingest-memory", help="Parse memory image with Volatility 3")
-        p.add_argument("path", help="Path to memory image")
+        p.add_argument("path", type=input_path, help="Path to memory image")
         p.add_argument(
             "--hostname",
             default="",
@@ -72,7 +82,7 @@ def register(subparsers, registered: set) -> None:
 
     if "ingest-json" not in registered:
         p = subparsers.add_parser("ingest-json", help="Ingest JSON/JSONL files")
-        p.add_argument("path", help="JSON/JSONL file or directory")
+        p.add_argument("path", type=input_path, help="JSON/JSONL file or directory")
         p.add_argument("--hostname", required=True)
         p.add_argument("--index-suffix")
         p.add_argument("--time-field")
@@ -86,7 +96,7 @@ def register(subparsers, registered: set) -> None:
 
     if "ingest-delimited" not in registered:
         p = subparsers.add_parser("ingest-delimited", help="Ingest CSV/TSV/Zeek/bodyfile")
-        p.add_argument("path", help="Delimited file or directory")
+        p.add_argument("path", type=input_path, help="Delimited file or directory")
         p.add_argument("--hostname")
         p.add_argument("--recursive", action="store_true", help="Treat subdirectories as hosts")
         p.add_argument("--index-suffix")
@@ -121,7 +131,7 @@ def register(subparsers, registered: set) -> None:
 
     if "ingest-accesslog" not in registered:
         p = subparsers.add_parser("ingest-accesslog", help="Ingest Apache/Nginx access logs")
-        p.add_argument("path", help="Access log file or directory")
+        p.add_argument("path", type=input_path, help="Access log file or directory")
         p.add_argument("--hostname", required=True)
         p.add_argument("--index-suffix", default="accesslog")
         p.add_argument("--case")
