@@ -523,6 +523,9 @@ _install_settled = False  # the template install succeeded, or an operator templ
 _install_at: float | None = None  # time.monotonic() of its last attempt
 _INSTALL_RETRY_SECONDS = 60
 _install_cut: dict[str, str] = {}  # what the triage call's limit cut of the install, by reply key
+# One global is enough only while idx_enrich_triage stays a sync tool: mcp 1.30.0 runs a
+# sync tool inline on the event loop (func_metadata.py:115), so no other call runs
+# between _get_os setting it and triage taking it.
 
 # The install's steps a limit can cut: (reply key, install result key, what
 # it maps, the name for a read of many indices: None keeps the read's own)
