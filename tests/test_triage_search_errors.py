@@ -72,7 +72,7 @@ def test_a_mapping_error_on_one_index_fails_that_artifact_in_the_tool(gateway, m
     c.search.side_effect = search
     c.count.side_effect = search
     c.update_by_query.side_effect = search
-    monkeypatch.setattr(srv, "_get_os", lambda: c)
+    monkeypatch.setattr(srv, "_get_os", lambda by=None: c)
     monkeypatch.setattr(srv.audit, "log", lambda **k: None)
     resp = srv.idx_enrich_triage(case_id="c1")
     assert resp["details"]["tasks"]["status"] == "failed"

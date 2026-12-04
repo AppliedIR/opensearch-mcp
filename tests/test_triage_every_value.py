@@ -769,7 +769,7 @@ def test_the_health_probe_s_time_counts_against_the_tool_call_s_limits(gateway, 
     clock, cluster = gateway["clock"], Cluster(n=1)
     given, real = [], tr.enrich_remote
 
-    def slow_probe():
+    def slow_probe(by=None):
         clock.t += 40  # the cluster's health check answered after 40 s
         return cluster
 

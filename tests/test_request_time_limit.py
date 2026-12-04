@@ -332,7 +332,7 @@ def test_a_tool_call_the_cluster_stopped_answering_is_incomplete(silent_cluster,
     """On the tool route too: the refresh's 10 s is not the tool call's time limit, so
     the run ends there, and the reply says incomplete, never complete."""
     client = srv.get_client()
-    monkeypatch.setattr(srv, "_get_os", lambda: client)
+    monkeypatch.setattr(srv, "_get_os", lambda by=None: client)
     monkeypatch.setattr(triage_remote, "gateway_available", lambda: False)
     monkeypatch.setattr(triage_remote, "_index", lambda ix, at="": f"case-c1-{at}*")
     start = time.monotonic()
@@ -392,7 +392,7 @@ def test_a_silent_cluster_ends_persistence_at_the_tool_limit(silent_cluster, mon
     client = srv.get_client()
     client.indices.refresh = lambda **kw: {}
     client.search = lambda **kw: {"hits": {"total": {"value": 1}, "hits": []}}  # the probe
-    monkeypatch.setattr(srv, "_get_os", lambda: client)
+    monkeypatch.setattr(srv, "_get_os", lambda by=None: client)
     monkeypatch.setattr(srv, "_ENRICH_DEADLINE", TOOL_LIMIT)
     monkeypatch.setattr(triage_remote, "gateway_available", lambda: False)
     monkeypatch.setattr(triage_remote, "_index", lambda ix, at="": f"case-c1-{at}*")

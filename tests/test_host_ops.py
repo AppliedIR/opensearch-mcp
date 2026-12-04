@@ -350,7 +350,7 @@ def test_triage_waits_for_an_unfinished_operation(case, monkeypatch):
 
     ran = []
     monkeypatch.setattr(triage_remote, "enrich_remote", lambda *a, **k: ran.append(1) or {})
-    monkeypatch.setattr(srv, "_get_os", lambda: object())
+    monkeypatch.setattr(srv, "_get_os", lambda by=None: object())
     hi.record_op(case, "op-7", {"state": "incomplete", "kind": "rename", "canonical": "X"})
     resp = srv.idx_enrich_triage(case_id=case.name)
     assert ran == [] and "op-7 (rename to 'X') is incomplete" in resp["error"]
@@ -362,7 +362,7 @@ def test_triage_never_runs_beside_a_running_operation(case, monkeypatch):
 
     ran = []
     monkeypatch.setattr(triage_remote, "enrich_remote", lambda *a, **k: ran.append(1) or {})
-    monkeypatch.setattr(srv, "_get_os", lambda: object())
+    monkeypatch.setattr(srv, "_get_os", lambda by=None: object())
     with hi.case_lock(case, shared=False):
         resp = srv.idx_enrich_triage(case_id=case.name)
     assert ran == [] and "host operation is running" in resp["error"]
@@ -379,7 +379,7 @@ def test_triage_holds_the_case_while_it_writes(case, monkeypatch):
         return {}
 
     monkeypatch.setattr(triage_remote, "enrich_remote", enrich)
-    monkeypatch.setattr(srv, "_get_os", lambda: object())
+    monkeypatch.setattr(srv, "_get_os", lambda by=None: object())
     assert "error" not in srv.idx_enrich_triage(case_id=case.name)
 
 
