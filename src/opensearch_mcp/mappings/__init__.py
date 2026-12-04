@@ -1217,11 +1217,29 @@ def ensure_winlog_pipeline(
     `limit`, when given, is the whole install's, shared by every step in this
     order (_OneLimit): the other templates' (install_all_templates), then each
     evtx request below, the evtx indices' repairs too. Their failures are in
-    "evtx_install"; once it cut one, nothing after it starts.
+    "evtx_install", each check's and the old template's delete with them; a
+    check that failed leaves the install not "ok"; once it cut one, nothing
+    after it starts.
     """
     if limit is not None:
         limit = _OneLimit(limit)
     evtx_limit = _Limited(limit or dict)
+    evtx_failed: list = []  # with a limit: the evtx requests that failed and the install went on
+
+    def kept(result: dict, *more) -> dict:
+        """`result`, with a limit given: with the evtx requests' failures."""
+        if limit is not None:
+            result["evtx_install"] = {"failed": evtx_failed + list(more)}
+        return result
+
+    def unchecked(check: str, e: Exception) -> None:
+        """A check (or the old template's delete) that failed: with a limit, kept."""
+        if limit is not None:
+            key = "template" if check == _LEGACY_TEMPLATE_NAME else "index"
+            evtx_failed.append(evtx_limit.failed(check, e, True, key))
+
+    collision_check = "the check for another pipeline on the evtx indices"
+    outrank_check = "the check for a template outranking the evtx template"
     # Non-evtx templates have zero dependency on the winlog pipeline
     # or evtx template. Install them first so they deploy even when
     # the evtx path below refuses (priority collision, default_pipeline
@@ -1247,7 +1265,7 @@ def ensure_winlog_pipeline(
             sim = client.indices.simulate_index_template(name=probe, **evtx_limit())
         except Exception as e:
             sim = {}
-            evtx_limit.failed(probe, e, limit is not None)  # a cut stops what follows
+            unchecked(collision_check, e)  # a cut stops what follows
         existing_dp = (
             (sim.get("template", {}) or {})
             .get("settings", {})
@@ -1255,7 +1273,7 @@ def ensure_winlog_pipeline(
             .get("default_pipeline")
         )
         if existing_dp and existing_dp != _PIPELINE_ID:
-            return {
+            found = {
                 "status": "error",
                 "error": (
                     f"Existing default_pipeline '{existing_dp}' already "
@@ -1265,6 +1283,7 @@ def ensure_winlog_pipeline(
                 "other_templates": other_templates_result,
                 "operator_template": True,
             }
+            return kept(found)
 
         # 2. Simulate-pipeline validation BEFORE PUT — inline body form.
         # Test both document shapes: nested (ctx.winlog.event_data) and
@@ -1309,7 +1328,7 @@ def ensure_winlog_pipeline(
             # mirror the script's own navigation.
             out = source.get("winlog", {}).get("event_data") or source.get("winlog.event_data", {})
             if "Data_raw" not in out:
-                return {
+                invalid = {
                     "status": "error",
                     "error": (
                         f"Simulate validation failed on input shape {i}: "
@@ -1318,23 +1337,26 @@ def ensure_winlog_pipeline(
                     ),
                     "other_templates": other_templates_result,
                 }
+                return kept(invalid)
             # Object-shape inputs (shapes 0, 3) must retain Data.
             # Non-object inputs (shapes 1, 2, 4) must NOT retain Data.
             obj_shapes = {0, 3}
             if i in obj_shapes and "Data" not in out:
-                return {
+                invalid = {
                     "status": "error",
                     "error": f"Shape {i} (object): expected Data to survive",
                     "other_templates": other_templates_result,
                 }
+                return kept(invalid)
             if i not in obj_shapes and "Data" in out:
-                return {
+                invalid = {
                     "status": "error",
                     "error": (
                         f"Shape {i} (non-object): expected Data to be stripped but it remains"
                     ),
                     "other_templates": other_templates_result,
                 }
+                return kept(invalid)
 
         # 3. PUT pipeline (only after validation).
         client.ingest.put_pipeline(id=_PIPELINE_ID, body=pipeline_body, **evtx_limit())
@@ -1351,7 +1373,7 @@ def ensure_winlog_pipeline(
             )
         except Exception as _legacy_e:
             logger.debug("legacy evtx template delete non-fatal: %s", _legacy_e)
-            evtx_limit.failed(_LEGACY_TEMPLATE_NAME, _legacy_e, limit is not None)
+            unchecked(_LEGACY_TEMPLATE_NAME, _legacy_e)
         template_body = with_default_field(with_host_key_fields(_load_json(_EVTX_TEMPLATE_FILE)))
         _check_registry(template_body, _EVTX_TEMPLATE_FILE.name, _TEMPLATE_PRIORITY,
                         (_TEMPLATE_PATTERN,))  # fmt: skip
@@ -1363,12 +1385,12 @@ def ensure_winlog_pipeline(
             after = client.indices.simulate_index_template(name=probe, **evtx_limit())
         except Exception as e:
             after = {}
-            evtx_limit.failed(probe, e, limit is not None)
+            unchecked(outrank_check, e)
         overlapping = after.get("overlapping") if isinstance(after, dict) else None
         if isinstance(overlapping, list) and any(
             isinstance(t, dict) and t.get("name") == _TEMPLATE_NAME for t in overlapping
         ):
-            return {
+            found = {
                 "status": "error",
                 "error": (
                     f"Another index template outranks ours ({_TEMPLATE_NAME}, "
@@ -1378,6 +1400,7 @@ def ensure_winlog_pipeline(
                 "other_templates": other_templates_result,
                 "operator_template": True,  # it governs evtx indices: they're still written
             }
+            return kept(found)
         # Existing evtx indices get the template's event-data limits too
         limited = {"limit": limit, "mark_cut": True} if limit is not None else {}
         evtx_indices = patch_evtx_indices(client, audit, **limited)
@@ -1415,11 +1438,15 @@ def ensure_winlog_pipeline(
         patched = other_templates_result.get("patched_indices") or {}
         caught_up = other_templates_result.get("case_indices") or {}
         case_failed = sorted({str(f.get("index")) for f in caught_up.get("failed") or []})
+        # a check that failed was skipped: what it looks for may be there
+        checks = (collision_check, outrank_check)
+        check_failed = any(f.get("index") in checks for f in evtx_failed)
         if (
             other_templates_result.get("failed")
             or patched.get("failed")
             or evtx_indices["failed"]
             or case_failed
+            or check_failed
         ):
             success_status = "partial"
         done = {
@@ -1433,9 +1460,7 @@ def ensure_winlog_pipeline(
             "case_indices_failed": case_failed,
             "other_templates": other_templates_result,
         }
-        if limit is not None:  # the evtx steps' failures, as the other steps' are kept
-            done["evtx_install"] = {"failed": evtx_indices["failed"]}
-        return done
+        return kept(done, *evtx_indices["failed"])  # as the other steps' failures are kept
 
     except Exception as e:
         # its callers report the error (the CLI's one WARNING line, the
@@ -1455,5 +1480,5 @@ def ensure_winlog_pipeline(
                 left = tr._NOT_STARTED
                 not_started = {"error": left, "again": True, "cut": left}
                 steps.append({"index": _TEMPLATE_PATTERN, **not_started})
-            failed["evtx_install"] = {"failed": steps}
+            kept(failed, *steps)  # after the checks that failed before it
         return failed
