@@ -540,8 +540,8 @@ def _install_templates(client, by: float | None = None) -> dict[str, str]:
 
     by: each request of the stamp fields' step keeps to it. An install where
     one of them timed out isn't kept as done, nor as tried: the next call, of
-    any tool, installs again as the first. Returns what the limit cut, by
-    reply key, said for the examiner ({} for nothing)."""
+    any tool, installs again as the first. Returns what timed out or the
+    limit cut, by reply key, said for the examiner ({} for nothing)."""
     global _install_settled, _install_at
     now = time.monotonic()
     if _install_settled or (
@@ -591,17 +591,29 @@ def _install_timed_out(result: dict) -> bool:
 
 
 def _install_cuts(result: dict) -> dict[str, str]:
-    """From an install's result: each step of _CUT_STEPS the time limit cut,
-    by reply key, said for the examiner. Each index cut is named with the
-    limit's reason, as the next call's."""
+    """From an install's result: each step of _CUT_STEPS where a request
+    timed out, by reply key, said for the examiner. Each failed index is
+    named in index order: one the time limit cut with the limit's reason, one
+    that had no answer in time with its error, both as the next call's, and a
+    refused one as refused (its refusal comes again)."""
     cuts = {}
     for key, step, what, many in _CUT_STEPS:
+        failed = _step_failures(result, step)
+        if not any(f.get("again") for f in failed):
+            continue
         clauses = []
-        for f in _step_failures(result, step):
+        for f in failed:
+            index = str(f.get("index"))
+            name = many if many and "*" in index else index
             if f.get("cut"):
-                index = str(f.get("index"))
-                name = many if many and "*" in index else index
                 clauses.append(f"{name}: {f['cut']}; it will be tried again on the next call")
+            elif f.get("again"):
+                clauses.append(
+                    f"{name} had no answer in time: {f.get('error')}; "
+                    "it will be tried again on the next call"
+                )
+            else:
+                clauses.append(f"{name} was refused: {f.get('error')}")
         if clauses:
             cuts[key] = (
                 f"not done: the server's template install left {what} unmapped. "
