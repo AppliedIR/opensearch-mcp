@@ -553,18 +553,20 @@ def _active_case_indices() -> str:
     return f"case-{c12}-*" if c12 else ""
 
 
-def _os_call(fn, *args, **kwargs):
-    """Call an OpenSearch client method, resetting cache on connection failure."""
+def _os_call(fn, *args, ask_status: bool = True, **kwargs):
+    """Call an OpenSearch client method, resetting cache on connection failure.
+    ask_status=False: the caller is idx_status, so a late reply doesn't point to it."""
     global _client, _client_verified
     try:
         return fn(*args, **kwargs)
-    except ConnectionTimeout as e:  # the cluster answered: the client is kept
+    except ConnectionTimeout as e:  # the connection was made: the client is kept
         limit = getattr(e, "limit", kwargs.get("request_timeout") or REQUEST_TIMEOUT)
+        status = ": idx_status shows whether it is answering" if ask_status else ""
         raise RuntimeError(
-            f"OpenSearch answered, but this request ran past its {limit} s limit and was "
-            "stopped; it may run on the cluster for a few seconds more. If it "
-            "was a search, narrow the query or the time range and search again. If not, the "
-            "cluster is answering slowly: tell the examiner."
+            f"OpenSearch gave no reply before this request ran past its {limit} s limit. "
+            f"The cluster may still be running it{status}. If it was a search, narrow the "
+            "query or the time range and search again. If not, the cluster is answering "
+            "slowly: tell the examiner."
         ) from e
     except OSConnectionError as e:
         _client = None
@@ -2964,7 +2966,7 @@ def idx_status(offset: int = 0) -> dict:
     _, res = _call_case()  # the case its entry goes to, taken as the call starts
     client = _get_os()
 
-    indices = _os_call(client.cat.indices, format="json", request_timeout=10)
+    indices = _os_call(client.cat.indices, format="json", request_timeout=10, ask_status=False)
     case_indices = [
         {
             "index": idx["index"],
@@ -2978,7 +2980,7 @@ def idx_status(offset: int = 0) -> dict:
 
     case_indices.sort(key=lambda x: x["index"])
 
-    health = _os_call(client.cluster.health, request_timeout=10)
+    health = _os_call(client.cluster.health, request_timeout=10, ask_status=False)
     cluster_status = health.get("status")
     nodes = health.get("number_of_nodes", 0)
     if cluster_status == "yellow" and nodes <= 1:

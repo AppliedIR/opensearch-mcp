@@ -8,7 +8,14 @@ from pathlib import Path
 
 import yaml
 from opensearchpy import ConnectionError as Unreachable
-from opensearchpy import ConnectionTimeout, OpenSearch, Transport, TransportError
+from opensearchpy import (
+    ConnectionTimeout,
+    OpenSearch,
+    Transport,
+    TransportError,
+    Urllib3HttpConnection,
+)
+from urllib3 import Timeout
 
 from opensearch_mcp.paths import vhir_dir
 
@@ -24,6 +31,10 @@ http.client._MAXHEADERS = max(http.client._MAXHEADERS, 100_000)
 # other request keeps opensearch-py's 10 s, as a call naming its own keeps that.
 REQUEST_TIMEOUT = 120
 _WORK = "/_search /_count /_doc/ /_mget /_bulk _by_query /_tasks/ /_field_caps".split()
+
+# Seconds opening a connection to the cluster may take, within the request's own limit.
+# Named limit: a host name with several addresses may take up to 10 s per address.
+CONNECT_TIMEOUT = 10
 
 
 class TimeLeft(float):
@@ -142,6 +153,20 @@ class _Transport(Transport):
             _one_attempt.reset(token)
 
 
+class _Connection(Urllib3HttpConnection):
+    """The connection the client sends through. A request's limit bounds the wait for its
+    answer, and opening the connection may take CONNECT_TIMEOUT of it at most, handed to
+    urllib3 as its public Timeout. A connection not opened in time is a lost connection:
+    the cluster isn't answering (RunWatch)."""
+
+    def perform_request(self, method, url, params=None, body=None, timeout=None, **kw):
+        if isinstance(timeout, (int, float)) and not isinstance(timeout, bool):
+            timeout = Timeout(connect=min(CONNECT_TIMEOUT, timeout), read=timeout)
+        return super().perform_request(
+            method, url, params=params, body=body, timeout=timeout, **kw
+        )
+
+
 def get_client(config_path: Path | None = None) -> OpenSearch:
     """Create OpenSearch client from ~/.vhir/opensearch.yaml."""
     path = config_path or (vhir_dir() / "opensearch.yaml")
@@ -167,4 +192,5 @@ def get_client(config_path: Path | None = None) -> OpenSearch:
         ssl_assert_hostname=False,
         ssl_show_warn=False,
         transport_class=_Transport,
+        connection_class=_Connection,
     )
