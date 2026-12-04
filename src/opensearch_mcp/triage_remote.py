@@ -444,7 +444,8 @@ def _enrich(client, case_id, on_progress, audit, deadline, write_deadline, run) 
             return results
 
     # Service enrichment (check_service): name plus executable, each doc's own pair.
-    # They read with no time limit of their own, so none starts after the reads stop.
+    # None starts after the time limit; one running at it asks no further service,
+    # and each stamp write starts and ends before the write limit.
     for name, index, query, extract in [
         ("evtx_svc", _index(case_ix, "evtx"), {"term": {"event.code": 7045}}, _svc_from_7045),
         ("vol_svcs", _index(case_ix, "vol-svcscan"), {"match_all": {}}, _svc_from_svcscan),
@@ -471,7 +472,16 @@ def _enrich(client, case_id, on_progress, audit, deadline, write_deadline, run) 
                 ),
             }
             continue
-        results[name] = _enrich_services(client, index, query, extract, name, on_progress)
+        results[name] = _enrich_services(
+            client,
+            index,
+            query,
+            extract,
+            name,
+            on_progress,
+            deadline=deadline,
+            write_deadline=write_deadline,
+        )
         if _ended(results, run, case_id, f"the {name} checks"):
             return results
 
@@ -1331,9 +1341,24 @@ def _all_hits(client, index, query):
                 pass
 
 
-def _enrich_services(client, index, query, extract, artifact_name, on_progress=None):
+def _enrich_services(
+    client,
+    index,
+    query,
+    extract,
+    artifact_name,
+    on_progress=None,
+    deadline=None,
+    write_deadline=None,
+):
     """check_service once per (name, executable string); the verdict goes only
-    to the docs that carry that pair. Every matching doc is read."""
+    to the docs that carry that pair. Every matching doc is read.
+
+    deadline (a time.monotonic() value): no service is asked about after it;
+    those left are counted in not_asked and the step fails, saying so.
+    write_deadline (the same): each stamp write starts and ends before it, and
+    one it stops is counted unwritten and named (_write_limit, _cut).
+    None, and neither limits the step."""
     try:
         hits = list(_all_hits(client, index, query))
     except _PartialRead as e:
@@ -1349,12 +1374,17 @@ def _enrich_services(client, index, query, extract, artifact_name, on_progress=N
             groups.setdefault((name, image_path or ""), []).append(h["_id"])
     if on_progress:
         on_progress("triage_start", artifact=artifact_name)
-    enriched = write_failures = consecutive_failures = unanswered = 0
+    enriched = write_failures = consecutive_failures = unanswered = asked = 0
     answered = _Answers()
-    succeeded = False
+    cut: list = []
+    succeeded = stopped = False
     for (name, image_path), ids in groups.items():
         if consecutive_failures >= _MAX_CONSECUTIVE_FAILURES:
             break
+        if deadline is not None and time.monotonic() >= deadline:
+            stopped = True
+            break
+        asked += 1
         args = {"service_name": name}
         if image_path:
             args["binary_path"] = image_path
@@ -1389,23 +1419,39 @@ def _enrich_services(client, index, query, extract, artifact_name, on_progress=N
                 },
                 conflicts="proceed",
                 requests_per_second=1000,
+                **_write_limit(write_deadline),
             )
             enriched += resp.get("updated", 0)
-        except _WriteFailed as e:
+        except (_WriteFailed, _TimeLimit) as e:
             write_failures += 1
             _answered(answered, e)
+            if why := _cut(write_deadline, e):
+                cut.append(f"the service {name!r}, {why}")
         except Exception:
             consecutive_failures += 1
+    checked = asked if stopped else len(groups)
     if on_progress:
-        on_progress("triage_done", artifact=artifact_name, checked=len(groups), enriched=enriched)
+        on_progress("triage_done", artifact=artifact_name, checked=checked, enriched=enriched)
+    left = {"not_asked": len(groups) - asked} if stopped else {}
     result = _loop_result(
         consecutive_failures,
         succeeded,
         write_failures,
+        cut=cut,
         answered=answered,
-        checked=len(groups),
+        checked=checked,
+        **left,
         enriched=enriched,
     )
+    if stopped:
+        why = (
+            f"stopped at the tool call's time limit after checking {asked} of {len(groups)} "
+            "services; the rest get no stamp from this call, and a re-run stops at the same "
+            "point. Tell the examiner; their stamps come from the post-ingest background "
+            "enrichment, if it ran"
+        )
+        reason = f"{result['reason']}; {why}" if result.get("reason") else why
+        result = {**result, "status": "failed", "reason": reason}
     if unanswered:
         why = f"{unanswered} check_service calls returned no verdict"
         reason = f"{result['reason']}; {why}" if result.get("reason") else why

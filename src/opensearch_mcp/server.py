@@ -4893,7 +4893,9 @@ def idx_enrich_triage(
     Steps "skipped" (their index isn't there) or "empty" (nothing to check)
     are reported in details and aren't failures; so are the file and service
     steps a run without a configured gateway doesn't run (details._gateway
-    says so).
+    says so). A service step the time limit stopped counts the services it
+    never asked about in not_asked; a tasks step's not_checked counts the
+    entries that name no executable.
 
     Args:
         case_id: Case to enrich (default: active case).
@@ -4907,9 +4909,9 @@ def idx_enrich_triage(
     from opensearch_mcp.host_ops import HostOpRefused, case_writes
     from opensearch_mcp.write_context import case_dir_for
 
+    start = time.monotonic()  # before the health probe: its time counts against the limits
     client = _get_os()
     case_dir = case_dir_for(cid)
-    start = time.monotonic()
     limits = {"deadline": start + _ENRICH_DEADLINE, "write_deadline": start + _STAMP_DEADLINE}
     try:
         if case_dir is None:
