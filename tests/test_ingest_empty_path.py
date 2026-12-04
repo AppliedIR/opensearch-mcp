@@ -121,6 +121,26 @@ def _summary(e: dict) -> str:
 def test_a_worker_given_an_empty_or_blank_input_is_refused_by_the_gate_before_any_step(
     case, tmp_path, monkeypatch, capsys, blank
 ):
+    outcome, parsed, refusal = _refused_worker(case, tmp_path, monkeypatch, blank)
+    assert outcome == 2 and parsed == [], (outcome, parsed)
+    assert refusal["refused"]["path"] == blank
+    assert "empty or blank" in refusal["refused"]["reason"]
+    assert "not ingested" in capsys.readouterr().err
+
+
+@pytest.mark.evidence_gate
+@pytest.mark.parametrize("blank", BLANK, ids=IDS)
+def test_the_refusal_records_an_empty_or_blank_input_as_given_never_resolved(
+    case, tmp_path, monkeypatch, blank
+):
+    _, _, refusal = _refused_worker(case, tmp_path, monkeypatch, blank)
+    # Path("") resolves to the worker's cwd, which is not the input
+    assert refusal["inputs"] == [{"path": blank}], refusal["inputs"]
+
+
+def _refused_worker(case, tmp_path, monkeypatch, blank: str) -> tuple[object, list, dict]:
+    """cmd_ingest_json given `blank`: (its outcome, the files parsed, its one
+    refusal entry), asserting no run entry and exactly one refusal."""
     here = tmp_path / "cwd"  # what Path("") would read
     here.mkdir()
     (here / "events.jsonl").write_text('{"a": 1}\n')
@@ -139,12 +159,10 @@ def test_a_worker_given_an_empty_or_blank_input_is_refused_by_the_gate_before_an
         outcome: object = 0
     except SystemExit as e:
         outcome = e.code
-    except Exception as e:  # the outcome, asserted below
+    except Exception as e:  # the outcome, asserted by the caller
         outcome = repr(e)
-    assert outcome == 2 and parsed == [], (outcome, parsed)
     entries = _entries(case)
     assert [e for e in entries if _summary(e) == RUN] == []  # no run: no step
-    (refusal,) = [e for e in entries if _summary(e).startswith("REFUSED")]
-    assert refusal["refused"]["path"] == blank
-    assert "empty or blank" in refusal["refused"]["reason"]
-    assert "not ingested" in capsys.readouterr().err
+    refusals = [e for e in entries if _summary(e).startswith("REFUSED")]
+    assert len(refusals) == 1, refusals
+    return outcome, parsed, refusals[0]
