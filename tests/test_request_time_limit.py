@@ -21,6 +21,7 @@ import urllib3
 from opensearchpy import Transport, TransportError
 from opensearchpy.exceptions import ConnectionError as OSConnectionError
 from opensearchpy.exceptions import ConnectionTimeout
+from urllib3.exceptions import ConnectTimeoutError
 
 import opensearch_mcp.client as client_mod
 import opensearch_mcp.server as srv
@@ -830,3 +831,28 @@ def test_the_client_get_client_makes_sends_through_the_connect_limit(tmp_path):
     cfg.write_text("host: https://127.0.0.1:1\nuser: u\npassword: p\n")
     connection = client_mod.get_client(cfg).transport.get_connection()
     assert isinstance(connection, getattr(client_mod, "_Connection", ())), type(connection)
+
+
+def test_a_connection_not_opened_in_time_ends_a_watched_run_as_not_answering(
+    tmp_path, monkeypatch
+):
+    """urllib3 raises ConnectTimeoutError when a connection isn't opened within its
+    connect limit (opensearch-py hands it no retries). It reaches the run as a lost
+    connection, not a late answer: the run ends there and sends nothing more."""
+    tried = []
+
+    def urlopen(self, method, url, *a, **kw):
+        tried.append(url)
+        raise ConnectTimeoutError(self, "connect timed out")
+
+    monkeypatch.setattr(urllib3.HTTPConnectionPool, "urlopen", urlopen)
+    cfg = tmp_path / "opensearch.yaml"
+    cfg.write_text("host: http://127.0.0.1:1\nuser: u\npassword: p\n")
+    client = client_mod.get_client(cfg)
+    with client_mod.watch_run() as run:
+        with pytest.raises(OSConnectionError) as lost:
+            client.search(index="i", body={})
+        with pytest.raises(client_mod.NotSent):
+            client.search(index="i", body={})
+    assert not isinstance(lost.value, (ConnectionTimeout, client_mod.NotSent)), lost.value
+    assert run.unanswered is lost.value and len(tried) == 1, tried  # sent once, no retry
