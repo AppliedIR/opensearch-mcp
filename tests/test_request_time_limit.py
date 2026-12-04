@@ -825,6 +825,38 @@ def test_time_left_bounds_both_the_connection_and_the_answer(answering):
     assert 4 <= limits[0].connect_timeout <= 5 and 4 <= limits[0].read_timeout <= 5, limits
 
 
+def _spent(limit, monkeypatch) -> float:
+    """The most an attempt under urllib3's `limit` can take: a connection that takes its
+    whole connect limit, then the wait for the answer urllib3 leaves after it."""
+    clock = [0.0]
+    monkeypatch.setattr(time, "monotonic", lambda: clock[0])
+    attempt = limit.clone()  # urllib3 times each attempt on its own copy
+    attempt.start_connect()
+    clock[0] += attempt.connect_timeout
+    return attempt.connect_timeout + attempt.read_timeout
+
+
+@pytest.mark.timeout(STEP + 10)
+@pytest.mark.parametrize("call", CONNECT)
+def test_the_connection_s_time_comes_out_of_the_request_limit(answering, call, monkeypatch):
+    """Opening the connection takes its time from the request's limit, not beside it:
+    the connection and the answer together end within that limit."""
+    os_client, limits = answering
+    send, (_, limit) = CONNECT[call]
+    send(os_client)
+    assert len(limits) == 1 and isinstance(limits[0], urllib3.Timeout), limits
+    assert _spent(limits[0], monkeypatch) <= limit, limits
+
+
+@pytest.mark.timeout(STEP + 10)
+def test_time_left_s_connection_and_answer_end_by_the_deadline(answering, monkeypatch):
+    os_client, limits = answering
+    left = client_mod.TimeLeft(5, time.monotonic() + 5)
+    os_client.search(index="i", body={}, request_timeout=left)
+    assert len(limits) == 1 and isinstance(limits[0], urllib3.Timeout), limits
+    assert _spent(limits[0], monkeypatch) <= 5, limits  # never past what was left
+
+
 def test_the_client_get_client_makes_sends_through_the_connect_limit(tmp_path):
     """Not the connection class tested alone: the one the client really sends through."""
     cfg = tmp_path / "opensearch.yaml"
