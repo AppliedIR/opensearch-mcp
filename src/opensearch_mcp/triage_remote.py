@@ -1339,6 +1339,8 @@ def _all_hits(client, index, query, deadline=None):
         if deadline is None:
             return {}
         left = deadline - time.monotonic()
+        # Named limit: a services step can end up to ~2 s after its deadline
+        # (1 s minimum per page request, plus a short scroll clear).
         return {"request_timeout": TimeLeft(max(1.0, min(REQUEST_TIMEOUT, left)), deadline)}
 
     def past() -> bool:
