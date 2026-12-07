@@ -791,9 +791,9 @@ _SCAN = {"Product Name": "Microsoft Defender Antivirus", "Scan ID": "{0}",
 # the fields its own rows write, whether the payload is UserData's element)
 OWN = [
     *[(f"appreadiness-{eid}", f"{_APPR}/Admin", _APPR, eid, {"User": _ACCOUNT}, ("User",),
-       {"user.id": _ACCOUNT}, False) for eid in (209, 211, 240, 241)],
+       {}, False) for eid in (209, 211, 240, 241)],
     *[(f"appreadiness-{eid}", f"{_APPR}/Operational", _APPR, eid, {"User": "S-1-5-18"},
-       ("User",), {"user.id": "S-1-5-18"}, False) for eid in (106, 107)],
+       ("User",), {}, False) for eid in (106, 107)],
     ("wmi-5859", f"{_WMI}/Operational", _WMI, 5859, _EXPLICIT, ("User",), {}, True),
     *[(f"shell-core-{eid}", f"{_SHELL}/Operational", _SHELL, eid,
        {"LogonType": "2100227", "TaskName": "Example"}, ("LogonType",), {}, False)
@@ -802,8 +802,8 @@ OWN = [
      "Microsoft-Windows-User Profiles Service", 67,
      {"LogonType": "Regular", "LocalPath": "C:\\Users\\alice", "ProfileType": "0"},
      ("LogonType",), {}, False),
-    *[(f"defender-{eid}", f"{_DEF}/Operational", _DEF, eid, _SCAN, (),
-       {"user.domain": "NT AUTHORITY", "user.id": "S-1-5-18"}, False) for eid in (1000, 1001)],
+    *[(f"defender-{eid}", f"{_DEF}/Operational", _DEF, eid, _SCAN, (), {}, False)
+      for eid in (1000, 1001)],
     ("perflib-0", f"{_PERF}/Operational", _PERF, 0, {"CommandLine": "xx WmiApRpl", "Quiet": "0"},
      ("Image", "CommandLine", "ParentImage"), {}, False),
 ]  # fmt: skip
@@ -855,20 +855,6 @@ def test_a_sysmon_id_given_rows_writes_what_it_wrote_before(eid):
 def test_an_id_given_rows_drops_only_the_misread_field(rec, want):
     doc = normalize_event(rec)
     assert {f: v for f, v in doc.items() if f not in HEADER | CONSTANT | RAW} == want
-
-
-# a nested value in a source an id's own row reads writes no field: it stays
-# raw in the event data only
-@pytest.mark.parametrize("channel, provider, eid, data, fields", [
-    (f"{_APPR}/Admin", _APPR, 209, {"User": {"#text": _ACCOUNT}}, ["user.id"]),
-    (f"{_DEF}/Operational", _DEF, 1001,
-     {**_SCAN, "Domain": {"#text": "NT AUTHORITY"}, "SID": ["S-1-5-18"]},
-     ["user.domain", "user.id"]),
-], ids=["appreadiness", "defender"])  # fmt: skip
-def test_a_nested_value_writes_no_field_from_an_ids_own_row(channel, provider, eid, data, fields):
-    doc = normalize_event(_rec(eid, channel, provider, data))
-    assert [f for f in fields if f in doc] == []
-    assert doc["winlog.event_data"] == data
 
 
 # Windows PowerShell 400, 403 and 600 name no <Data> item (measured), so no

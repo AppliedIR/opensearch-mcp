@@ -46,6 +46,7 @@ MSL4753	Microsoft Learn	https://learn.microsoft.com/en-us/previous-versions/wind
 MSL-ASGM	Microsoft Learn	https://learn.microsoft.com/en-us/previous-versions/windows/it-pro/windows-10/security/threat-protection/auditing/audit-security-group-management
 MSL-ADGM	Microsoft Learn	https://learn.microsoft.com/en-us/previous-versions/windows/it-pro/windows-10/security/threat-protection/auditing/audit-distribution-group-management
 MSL4738	Microsoft Learn	https://learn.microsoft.com/en-us/previous-versions/windows/it-pro/windows-10/security/threat-protection/auditing/event-4738
+MSL4739	Microsoft Learn	https://learn.microsoft.com/en-us/previous-versions/windows/it-pro/windows-10/security/threat-protection/auditing/event-4739
 MSL4764	Microsoft Learn	https://learn.microsoft.com/en-us/previous-versions/windows/it-pro/windows-10/security/threat-protection/auditing/event-4764
 MSL4767	Microsoft Learn	https://learn.microsoft.com/en-us/previous-versions/windows/it-pro/windows-10/security/threat-protection/auditing/event-4767
 MSL4768	Microsoft Learn	https://learn.microsoft.com/en-us/previous-versions/windows/it-pro/windows-10/security/threat-protection/auditing/event-4768
@@ -89,4 +90,9 @@ ECS817-DNS	ECS	https://raw.githubusercontent.com/elastic/ecs/v8.17.0/schemas/dns
 REFPARSER	PENDING-REFERENCE-PARSER
 CAPTURE-REG	Measured record: Sysmon 15.22 on Windows 10, a known REG_QWORD value set
 CAPTURE-PS	Measured records: Windows PowerShell 5.1 events 400, 403, 600 and 800, their message texts as Windows formats them
+CAPTURE-APPR	Measured records: AppReadiness Admin events 209, 211, 240 and 241 and Operational events 106 and 107, whose User is a SID, not an account name
+CAPTURE-WMI	Measured records: WMI-Activity event 5859, whose User is a SID, not an account name
+CAPTURE-SHELL	Measured records: Shell-Core events 62170 and 62171, whose LogonType is a number such as 2100227, not a logon type
+CAPTURE-UPS	Measured records: User Profile Service event 67, whose LogonType is the profile's kind (Regular), not a logon type
+CAPTURE-PERF	Measured records: Perflib event 0, whose CommandLine names a performance counter set (xx WmiApRpl), with no process and no executable
 ECS817-PE	ECS	https://raw.githubusercontent.com/elastic/ecs/v8.17.0/schemas/pe.yml

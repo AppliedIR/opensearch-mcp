@@ -28,7 +28,8 @@ def _shipped() -> dict:
     return json.loads(mappings._EVTX_TEMPLATE_FILE.read_text())["template"]["mappings"]
 
 
-IPS = sorted(f for f, m in _shipped()["properties"].items() if m.get("type") == "ip")
+# in template order: the order a put names them and the catch-up reports them
+IPS = [f for f, m in _shipped()["properties"].items() if m.get("type") == "ip"]
 MALFORMED_KEPT = {"type": "ip", "ignore_malformed": True}
 
 

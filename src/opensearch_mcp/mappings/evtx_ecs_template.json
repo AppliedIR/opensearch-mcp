@@ -322,7 +322,7 @@
         "registry.key": {"type": "keyword", "ignore_above": 8191},
         "network.type": {"type": "keyword", "ignore_above": 8191},
         "network.protocol": {"type": "keyword", "ignore_above": 8191},
-        "dns.resolved_ip": {"type": "ip"},
+        "dns.resolved_ip": {"type": "ip", "ignore_malformed": true},
         "related.hosts": {"type": "keyword", "ignore_above": 8191},
         "sysmon.dns.status": {"type": "keyword", "ignore_above": 8191},
         "registry.data.type": {"type": "keyword", "ignore_above": 8191},

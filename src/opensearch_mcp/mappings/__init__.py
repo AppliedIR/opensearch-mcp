@@ -783,6 +783,22 @@ def _toward(field: str, have: dict, want: dict) -> tuple[dict, list[str]]:
     return upd, changes
 
 
+def _ip_toward(field: str, have: dict, want: dict) -> tuple[dict, list[str]]:
+    """`have` with ignore_malformed set where the evtx template's ip field
+    sets it: a value that is no address otherwise refuses its whole record,
+    and OpenSearch accepts the change on a mapped ip field. Returns it and
+    "<field> ignore_malformed false→true", or `have` and nothing."""
+    if (
+        have.get("type") == want.get("type") == "ip"
+        and want.get("ignore_malformed") is True
+        and have.get("ignore_malformed") is not True
+    ):
+        return {**copy.deepcopy(have), "ignore_malformed": True}, [
+            f"{field} ignore_malformed false→true"
+        ]
+    return have, []
+
+
 def _format_note(upd: dict | None, want: dict) -> str:
     """What a value in the template's date format does on a date mapped with
     another format; "" when the field isn't such a date."""
@@ -975,8 +991,10 @@ def patch_evtx_indices(client, audit=None, limit=dict, mark_cut=False) -> dict[s
     the index doesn't map it yet, after the SID's, so its refusal never costs
     the SID. A fourth raises the ignore_above of every other keyword field the
     index maps below the template's, or adds it where the index has none (a
-    value too long to index otherwise refuses its whole record), each logged
-    "updated" once the put succeeds. The first put also adds the template's
+    value too long to index otherwise refuses its whole record), and sets
+    ignore_malformed on every ip field the index maps without it where the
+    template sets it (a value that is no address otherwise refuses its whole
+    record), each logged "updated" once the put succeeds. The first put also adds the template's
     user-data rule to an index whose rules lack it, last, and the SACL
     companions' rules it lacks, first: a companion an index already maps keeps
     its mapping. A refused SID put is named with its field, a refused field or
@@ -1024,13 +1042,16 @@ def patch_evtx_indices(client, audit=None, limit=dict, mark_cut=False) -> dict[s
         raised = [*sacl_missing, *raised]
         sid_missing = _SID not in _event_data(mapping, "user")
         missing = [f for f in fields if f != "winlog.user.identifier" and not _mapped(mapping, f)]
-        capped: dict[str, dict] = {}  # keyword fields outside event data below their cap
+        # keyword fields outside event data below their cap, and ip fields
+        # without the template's ignore_malformed
+        capped: dict[str, dict] = {}
         changes: list[str] = []
         for field, want in fields.items():
             have = None if field.startswith(_EVENT_DATA + ".") else _field_at(mapping, field)
-            if have is None or want.get("type") != "keyword":
+            if have is None or want.get("type") not in ("keyword", "ip"):
                 continue
-            upd, made = _toward(field, have, want)
+            toward = _toward if want.get("type") == "keyword" else _ip_toward
+            upd, made = toward(field, have, want)
             if made:
                 capped[field] = upd
                 changes += made
@@ -1083,7 +1104,10 @@ def patch_evtx_indices(client, audit=None, limit=dict, mark_cut=False) -> dict[s
                     **limited(),
                 )
                 patched += list(capped)
-                given.add("keyword limits")
+                given |= {
+                    "keyword limits" if fields[f].get("type") == "keyword" else "ignore_malformed"
+                    for f in capped
+                }
                 for change in changes:
                     logger.info("updated %s %s", index, change)
             except Exception as e:
@@ -1095,7 +1119,7 @@ def patch_evtx_indices(client, audit=None, limit=dict, mark_cut=False) -> dict[s
     if audit is not None and (results["patched"] or results["failed"]):
         from opensearch_mcp import ops
 
-        kinds = ("event-data limits", "keyword limits", "rules", "fields")
+        kinds = ("event-data limits", "keyword limits", "ignore_malformed", "rules", "fields")
         what = ", ".join(k for k in kinds if k in given) or "mapping"
         ops.write(
             audit,

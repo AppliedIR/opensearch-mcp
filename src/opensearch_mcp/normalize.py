@@ -503,12 +503,13 @@ def _coerce_scalars(d: dict) -> dict:
 
 
 def _clean_ip(value: str | None) -> str | None:
-    """Return IP string or None if invalid/placeholder.
+    """The value for an ip field, stripped: None for no value or a
+    placeholder ("-", "", "LOCAL", "::"), the IPv4 address for an
+    IPv4-mapped IPv6 address (::ffff:a.b.c.d), any other value as given.
 
-    EventData IpAddress can contain "-", "", "LOCAL", or "::".
-    The index template maps source.ip as type ip — non-IP strings
-    cause indexing errors. An IPv4-mapped IPv6 address (::ffff:a.b.c.d)
-    is written as its IPv4 address.
+    A value that is no address is returned too. Every ip field of the evtx
+    template has ignore_malformed, so the record is indexed and only that
+    value is left out of the field's index.
     """
     if not value or str(value).strip() in _INVALID_IPS:
         return None
