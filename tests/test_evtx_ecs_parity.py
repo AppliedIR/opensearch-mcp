@@ -108,6 +108,40 @@ _NET = {"SourceIp": "192.0.2.15", "DestinationIp": "198.51.100.10", "Destination
 _SB = {"ScriptBlockId": "0f3c2a1e-6b7d-4e8f-9a0b-1c2d3e4f5a6b", "ScriptBlockText": "Get-Date",
        "MessageNumber": "1", "MessageTotal": "3"}  # fmt: skip
 _HOST = "\tHostName=ConsoleHost\r\n\tHostVersion=5.1\r\n"
+# a Windows PowerShell engine (400, 403) or provider (600) event's third item:
+# its detail lines, each key's line starting with a tab, in the measured order
+_HID, _RID = "4e1d1c3a-0b6f-4d2e-9a8b-7c6d5e4f3a2b", "9f8e7d6c-5b4a-4392-8170-6f5e4d3c2b1a"
+
+
+def _details(
+    head,
+    app='powershell.exe -NoProfile -Command "Get-Date"',
+    engine="5.1.19041.1",
+    runspace=_RID,
+    pipeline="",
+):
+    lines = [*head, "SequenceNumber=13", "HostName=ConsoleHost", "HostVersion=5.1.19041.1",
+             f"HostId={_HID}", f"HostApplication={app}", f"EngineVersion={engine}",
+             f"RunspaceId={runspace}", f"PipelineId={pipeline}", "CommandName=", "CommandType=",
+             "ScriptName=", "CommandPath=", "CommandLine="]  # fmt: skip
+    return "".join(f"\t{line}\r\n" for line in lines)
+
+
+_ENGINE = ["NewEngineState=Available", "PreviousEngineState=None"]
+_PROVIDER = ["ProviderName=Registry", "NewProviderState=Started"]
+
+
+def _wps(eid, details):
+    first = details.split("=", 2)[1].split("\r\n")[0]
+    return _rec(eid, WPS_CH, WPS, {"Data": [first, "None", details], "Binary": "00"})
+
+
+_W400 = _wps(400, _details(_ENGINE))
+_W403 = _wps(403, _details(["NewEngineState=Stopped", "PreviousEngineState=Available"]))
+_W600 = _wps(600, _details(_PROVIDER, pipeline="7"))
+_W600_EMPTY = _wps(600, _details(_PROVIDER, engine="", runspace=""))
+# a HostApplication that spans lines: its value runs on to the next key's line
+_W400_LINES = _wps(400, _details(_ENGINE, app='powershell.exe -Command "a\r\nb"'))
 # the Kerberos events' readable companions of TicketOptions, TicketEncryptionType, Status
 _TOPT = "winlog.event_data.TicketOptionsDescription"
 _TENC = "winlog.event_data.TicketEncryptionTypeDescription"
@@ -302,6 +336,35 @@ ROWS = [
      "process.title", "ConsoleHost"),
     ("host-title-provider", _rec(600, WPS_CH, WPS, {"Data": ["Registry", "Started", _HOST]}),
      "process.title", "ConsoleHost"),
+    # the engine and provider events' other detail lines, each to its field
+    ("engine-new-state", _W400, "powershell.engine.new_state", "Available"),
+    ("engine-previous-state", _W400, "powershell.engine.previous_state", "None"),
+    ("engine-new-state-stop", _W403, "powershell.engine.new_state", "Stopped"),
+    ("provider-new-state", _W600, "powershell.provider.new_state", "Started"),
+    ("engine-version", _W400, "powershell.engine.version", "5.1.19041.1"),
+    ("engine-version-provider", _W600, "powershell.engine.version", "5.1.19041.1"),
+    ("executable-version", _W403, "powershell.process.executable_version", "5.1.19041.1"),
+    ("runspace-id", _W400, "powershell.runspace_id", _RID),
+    ("pipeline-id", _W600, "powershell.pipeline_id", "7"),
+    ("host-command-line", _W400, "process.command_line",
+     "powershell.exe -NoProfile -Command \"Get-Date\""),
+    ("host-command-line-stop", _W403, "process.command_line",
+     "powershell.exe -NoProfile -Command \"Get-Date\""),
+    ("host-args", _W600, "process.args", ["powershell.exe", "-NoProfile", "-Command", "Get-Date"]),
+    ("host-args-count", _W400, "process.args_count", 4),
+    ("host-entity-id", _W400, "process.entity_id", _HID),
+    ("host-entity-id-provider", _W600, "process.entity_id", _HID),
+    # an empty detail line writes nothing
+    ("engine-version-empty", _W600_EMPTY, "powershell.engine.version", None),
+    ("runspace-id-empty", _W600_EMPTY, "powershell.runspace_id", None),
+    ("pipeline-id-empty", _W400, "powershell.pipeline_id", None),
+    # a HostApplication that spans lines is whole, and the next key keeps its own value
+    # (an unnamed item's CR LF is LF, as Winlogbeat reads it: normalize._params)
+    ("host-command-line-lines", _W400_LINES, "process.command_line",
+     "powershell.exe -Command \"a\nb\""),
+    ("host-args-lines", _W400_LINES, "process.args", ["powershell.exe", "-Command", "a\nb"]),
+    ("host-args-count-lines", _W400_LINES, "process.args_count", 3),
+    ("engine-version-after-lines", _W400_LINES, "powershell.engine.version", "5.1.19041.1"),
     ("host-title", _rec(400, WPS_CH, WPS, {"Data": ["Available", "None", _HOST]}),
      "process.title", "ConsoleHost"),
     ("provider-name", _rec(600, WPS_CH, WPS, {"Data": ["Registry", "Started", _HOST]}),
@@ -596,14 +659,39 @@ def test_a_sysmon_id_given_rows_writes_what_it_wrote_before(eid):
 # Windows PowerShell 400, 403 and 600 name no <Data> item (measured), so no
 # generic row, each of which reads a named field, wrote any field from them:
 # their own rows are all they write
+_HOSTED = {"process.title": "ConsoleHost", "powershell.process.executable_version": "5.1"}
+
+
 @pytest.mark.parametrize("eid, first, want", [
-    (400, "Available", {"process.title": "ConsoleHost"}),
-    (403, "Stopped", {"process.title": "ConsoleHost"}),
-    (600, "Registry", {"process.title": "ConsoleHost", "powershell.provider.name": "Registry"}),
+    (400, "Available", _HOSTED),
+    (403, "Stopped", _HOSTED),
+    (600, "Registry", {**_HOSTED, "powershell.provider.name": "Registry"}),
 ])  # fmt: skip
 def test_a_windows_powershell_id_given_rows_writes_only_them(eid, first, want):
     doc = normalize_event(_rec(eid, WPS_CH, WPS, {"Data": [first, "None", _HOST], "Binary": "00"}))
     assert {f: v for f, v in doc.items() if f not in HEADER | CONSTANT | RAW} == want
+
+
+# a full detail block: each of its lines to its field, and the command line split
+@pytest.mark.parametrize("record, want", [
+    (_W400, {"powershell.engine.new_state": "Available",
+             "powershell.engine.previous_state": "None"}),
+    (_W600, {"powershell.provider.name": "Registry", "powershell.provider.new_state": "Started",
+             "powershell.pipeline_id": "7"}),
+], ids=["400", "600"])  # fmt: skip
+def test_a_windows_powershell_detail_block_writes_each_line_once(record, want):
+    doc = normalize_event(record)
+    common = {
+        "process.title": "ConsoleHost",
+        "powershell.process.executable_version": "5.1.19041.1",
+        "process.entity_id": _HID,
+        "powershell.engine.version": "5.1.19041.1",
+        "powershell.runspace_id": _RID,
+        "process.command_line": 'powershell.exe -NoProfile -Command "Get-Date"',
+        "process.args": ["powershell.exe", "-NoProfile", "-Command", "Get-Date"],
+        "process.args_count": 4,
+    }
+    assert {f: v for f, v in doc.items() if f not in HEADER | CONSTANT | RAW} == {**common, **want}
 
 
 # holds on the code before this change: an element child's scalar, non-empty values

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import ipaddress
 import ntpath
+import re
 import uuid
 from pathlib import Path
 
@@ -51,13 +52,20 @@ def _guid(value) -> str | None:
         return text or None
 
 
+# a key's line in a Key=Value block: the key is letters and spaces
+_KV_KEY = re.compile(r"^[ \t]*([A-Za-z][A-Za-z ]*?)[ \t]*=", re.MULTILINE)
+
+
 def _kv(key: str, value) -> str | None:
     """The value of `key` in a block of Key=Value lines, the shape PowerShell
-    writes its host and context details in."""
-    for line in str(value).splitlines():
-        name, sep, found = line.partition("=")
-        if sep and name.strip() == key:
-            return found.strip() or None
+    writes its host and context details in. A value that spans lines runs on
+    to the next key's line, its line breaks kept as written."""
+    text = str(value)
+    keys = list(_KV_KEY.finditer(text))
+    for i, found in enumerate(keys):
+        if found[1] == key:
+            end = keys[i + 1].start() if i + 1 < len(keys) else len(text)
+            return text[found.end() : end].strip() or None
     return None
 
 

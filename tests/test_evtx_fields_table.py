@@ -547,6 +547,12 @@ TRANSFORMS = [
     ("kv:HostName", "\tHostName=ConsoleHost\r\n\tHostVersion=5.1\r\n", "ConsoleHost"),
     ("kv:Host Name", "        Host Name = ConsoleHost\r\n        Host ID = 7\r\n", "ConsoleHost"),
     ("kv:HostName", "\tHostVersion=5.1\r\n", None), ("kv:HostName", "\tHostName=\r\n", None),
+    # a value that spans lines runs on to the next key's line, its breaks as written
+    ("kv:HostApplication", "\tHostApplication=a \"b\r\nc\"\r\n\tEngineVersion=5.1\r\n",
+     "a \"b\r\nc\""),
+    ("kv:EngineVersion", "\tHostApplication=a\r\nb\r\n\tEngineVersion=5.1\r\n", "5.1"),
+    ("kv:HostApplication", "\tHostApplication=a\nb", "a\nb"),
+    ("kv:Host Name", "        Host Name = a\r\n  b\r\n        Host ID = 7\r\n", "a\r\n  b"),
     ("hashes:md5", "MD5=12BBD805189F0097AC8014343A02BCEF,SHA256=AA",
      "12bbd805189f0097ac8014343a02bcef"),
     ("hashes:SHA256", "MD5=12,SHA256=AB", "ab"), ("hashes:imphash", "SHA1=12,IMPHASH=CD", "cd"),
@@ -731,7 +737,9 @@ ECS_NEW = [
     "registry.path", "dns.question.name", "process.hash.sha256", "process.pe.imphash",
     "process.title",
     "powershell.file.script_block_id", "powershell.file.script_block_text", "powershell.sequence",
-    "powershell.total", "powershell.provider.name",
+    "powershell.total", "powershell.provider.name", "powershell.provider.new_state",
+    "powershell.engine.new_state", "powershell.engine.previous_state", "powershell.engine.version",
+    "powershell.process.executable_version", "powershell.runspace_id", "powershell.pipeline_id",
 ]  # fmt: skip
 
 

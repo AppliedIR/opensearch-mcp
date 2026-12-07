@@ -136,3 +136,12 @@ Microsoft-Windows-PowerShell/Operational	Microsoft-Windows-PowerShell	*	powershe
 Microsoft-Windows-PowerShell/Operational	Microsoft-Windows-PowerShell	*	powershell.total	MessageTotal	-	int	REFPARSER PS4104
 Windows PowerShell	PowerShell	400,403,600	process.title	param3	-	kv:HostName	REFPARSER ECS817-P
 Windows PowerShell	PowerShell	600	powershell.provider.name	param1	-	none	REFPARSER
+Windows PowerShell	PowerShell	600	powershell.provider.new_state	param3	-	kv:NewProviderState	REFPARSER
+Windows PowerShell	PowerShell	400,403	powershell.engine.new_state	param3	-	kv:NewEngineState	REFPARSER
+Windows PowerShell	PowerShell	400,403	powershell.engine.previous_state	param3	-	kv:PreviousEngineState	REFPARSER
+Windows PowerShell	PowerShell	400,403,600	powershell.engine.version	param3	-	kv:EngineVersion	REFPARSER
+Windows PowerShell	PowerShell	400,403,600	powershell.process.executable_version	param3	-	kv:HostVersion	REFPARSER
+Windows PowerShell	PowerShell	400,403,600	powershell.runspace_id	param3	-	kv:RunspaceId	REFPARSER
+Windows PowerShell	PowerShell	600	powershell.pipeline_id	param3	-	kv:PipelineId	REFPARSER
+Windows PowerShell	PowerShell	400,403,600	process.command_line	param3	-	kv:HostApplication	REFPARSER ECS817-P
+Windows PowerShell	PowerShell	400,403,600	process.entity_id	param3	-	kv:HostId	REFPARSER ECS817-P

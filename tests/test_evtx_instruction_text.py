@@ -51,6 +51,13 @@ EXPLAINED = {
     "powershell.sequence": "powershell.sequence",
     "powershell.total": "powershell.total",
     "powershell.provider.name": "powershell.provider.name",
+    "powershell.provider.new_state": "powershell.provider.new_state",
+    "powershell.engine.new_state": "powershell.engine.new_state",
+    "powershell.engine.previous_state": "powershell.engine.previous_state",
+    "powershell.engine.version": "powershell.engine.version",
+    "powershell.process.executable_version": "powershell.process.executable_version",
+    "powershell.runspace_id": "powershell.runspace_id",
+    "powershell.pipeline_id": "powershell.pipeline_id",
     "process.title": "process.title",
 }
 

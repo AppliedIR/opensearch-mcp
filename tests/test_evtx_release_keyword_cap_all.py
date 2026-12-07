@@ -26,6 +26,9 @@ ADDED = [
     "process.entity_id", "process.hash.md5", "rule.name", "registry.path", "dns.question.name",
     "process.hash.sha256", "process.pe.imphash", "process.title",
     "powershell.file.script_block_id", "powershell.provider.name",
+    "powershell.provider.new_state", "powershell.engine.new_state",
+    "powershell.engine.previous_state", "powershell.engine.version",
+    "powershell.process.executable_version", "powershell.runspace_id", "powershell.pipeline_id",
 ]  # fmt: skip
 
 
