@@ -13,7 +13,7 @@ import time
 
 from opensearchpy import ConnectionTimeout, OpenSearch
 
-from opensearch_mcp.client import REQUEST_TIMEOUT, TimeLeft, watch_run
+from opensearch_mcp.client import REQUEST_TIMEOUT, TimeLeft, cut_by_time_limit, watch_run
 from opensearch_mcp.gateway import call_tool, gateway_available
 from opensearch_mcp.winsplit import _program
 
@@ -127,7 +127,7 @@ def _cut(by, e: Exception) -> str | None:
     if isinstance(e, _TimeLimit):
         return str(e)
     e = e.__cause__ if isinstance(e, _WriteFailed) else e
-    marked = getattr(e, "time_limit_cut", False)  # the client's: the limit ended it
+    marked = cut_by_time_limit(e)  # the client's: the limit ended it
     timed_out = marked or isinstance(e, (TimeoutError, ConnectionTimeout))
     return _CUT_OFF if timed_out and by is not None and time.monotonic() >= by - 1 else None
 
@@ -783,7 +783,7 @@ def _count(
     out", "N shard(s) failed", "no time left", or the error's first line with
     text (else its type name, else "failed"). Under `deadline` it waits only
     for what is left, as a Distinct page does, and with none left it isn't
-    made."""
+    made. A connection that deadline kept from opening timed out too."""
     found, kw, why = None, {}, "no time left"
     if deadline is not None:
         left = deadline - time.monotonic()
@@ -797,7 +797,7 @@ def _count(
                 **kw,
             )
         except Exception as e:
-            timed_out = isinstance(e, (TimeoutError, ConnectionTimeout))
+            timed_out = cut_by_time_limit(e) or isinstance(e, (TimeoutError, ConnectionTimeout))
             lines = [line.strip() for line in str(e).splitlines() if line.strip()]
             why = "timed out" if timed_out else [*lines, type(e).__name__][0] or "failed"
     if found is None:
@@ -1812,6 +1812,8 @@ def _enrich_registry_persistence(client, case_ix, on_progress=None, deadline=Non
             # documents it failed: not applied; ones it left on a conflict: in answered
             return _applied(client.update_by_query(**kw), answered)
         except Exception as e:
+            if cut_by_time_limit(e):  # the deadline stopped it, as it stops one not started
+                not_run += 1
             _answered(answered, e)
             raise
 
@@ -1827,6 +1829,15 @@ def _enrich_registry_persistence(client, case_ix, on_progress=None, deadline=Non
             index=index, body={"size": 0}, allow_no_indices=False, request_timeout=probe_limit
         )
     except Exception as e:
+        if cut_by_time_limit(e):  # the deadline stopped it: no rule could start
+            return {
+                "status": "failed",
+                "reason": (
+                    f"{_NOT_STARTED}. Tell the examiner: a later run of the triage enrichment "
+                    "applies the persistence rules when the cluster answers in time, as the "
+                    "post-ingest background enrichment does, if it ran"
+                ),
+            }
         return _search_outcome(e)
 
     rules = [
@@ -2249,9 +2260,10 @@ def _enrich_registry_persistence(client, case_ix, on_progress=None, deadline=Non
             reason += f" ({_said(answered)})"
         if not_run:
             reason += (
-                f"; {not_run} of them weren't started because the tool call reached its time "
-                "limit, so the registry values they check have no persistence verdict from "
-                "this run, and a rule running at the limit may still finish on the cluster. "
+                f"; {not_run} of them were stopped by the tool call's time limit, before they "
+                "started or while they ran, so the registry values they check have no "
+                "persistence verdict from this run, and a rule running at the limit may "
+                "still finish on the cluster. "
                 "Tell the examiner: a later run of the triage enrichment applies them when "
                 "the cluster answers in time, as the post-ingest background enrichment does, "
                 "if it ran; that has no overall deadline, though each of its requests keeps "

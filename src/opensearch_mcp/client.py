@@ -74,7 +74,7 @@ class RunWatch:
         self.unanswered: Exception | None = None
 
     def saw(self, e: Exception) -> None:
-        if getattr(e, "time_limit_cut", False):
+        if cut_by_time_limit(e):
             return  # the request's own deadline stopped it: the run's time limit
         by = getattr(getattr(e, "limit", None), "by", None)  # the deadline it was cut to
         if isinstance(e, ConnectionTimeout) and by is not None and time.monotonic() >= by - 1:
@@ -106,6 +106,13 @@ def _stopped(e) -> bool:
         return True
     info = e.args[2] if isinstance(e, Unreachable) and len(e.args) > 2 else None
     return isinstance(info, ConnectTimeoutError) and not isinstance(info, NewConnectionError)
+
+
+def cut_by_time_limit(e: BaseException) -> bool:
+    """A request error the client marked as the time limit's cut: the deadline the request
+    was cut to (a TimeLeft's `by`) ended it, as a timeout or as a connection not opened in
+    the time left. It can be tried again on the next call."""
+    return getattr(e, "time_limit_cut", False) is True
 
 
 def _retries(transport) -> int:
@@ -148,11 +155,14 @@ class _Transport(Transport):
         opensearch-py retries, as many times (none in a watched run), while a second of it
         is left. Each attempt's limit goes in params as request_timeout, the client's public
         parameter, not as a positional transport argument (not public, not in every release).
-        With under a second of it left, a timeout or a connection not opened in time is
-        marked time_limit_cut, on any attempt, the last too: the limit ended it, so it can be
-        tried again. A refusal or a status error is never marked. Marking changes no retry."""
+        With under a second of the deadline it was cut to (its `by`) left, a timeout or a
+        connection not opened in time is marked time_limit_cut, on any attempt, the last
+        too: the deadline ended it, so it can be tried again. Its own limit ending with the
+        deadline further off is not that. A refusal or a status error is never marked.
+        Marking changes no retry."""
         params.pop("request_timeout", None)
         end = time.monotonic() + limit
+        by = getattr(limit, "by", None)  # the deadline it was cut to: what a mark keys on
         token = _one_attempt.set(True)
         try:
             for tries_left in range(_retries(self), -1, -1):
@@ -166,7 +176,7 @@ class _Transport(Transport):
                     else:
                         retry = isinstance(e, Unreachable) or e.status_code in self.retry_on_status
                     short = end - time.monotonic() < 1  # under a second of the limit left
-                    if short and _stopped(e):
+                    if by is not None and by - time.monotonic() < 1 and _stopped(e):
                         e.time_limit_cut = True
                     if not retry or not tries_left or short:
                         raise

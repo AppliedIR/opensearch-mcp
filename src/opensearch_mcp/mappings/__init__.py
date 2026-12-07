@@ -359,8 +359,9 @@ class _Limited:
             from opensearchpy.exceptions import ConnectionTimeout
 
             from opensearch_mcp import triage_remote as tr
+            from opensearch_mcp.client import cut_by_time_limit
 
-            marked = getattr(e, "time_limit_cut", False)  # the client's: the limit ended it
+            marked = cut_by_time_limit(e)  # the client's: the limit ended it
             if marked or isinstance(e, (TimeoutError, ConnectionTimeout)):
                 entry["again"] = True
                 cut = tr._cut(self.by, e)
