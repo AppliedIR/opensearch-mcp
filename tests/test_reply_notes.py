@@ -106,6 +106,36 @@ def _hit_left_out(request):  # no hit fits: each named for idx_get_event
     return first["page_note"], rest
 
 
+def _one_cut(request):  # the one hit returned, cut deeper: whole from idx_get_event
+    c, _ = request.getfixturevalue("os_")
+    _hits(c, 1, "x" * 400, fields=100)  # under the limit only with its values cut to 100
+    first = srv.idx_search(query="*", index=INDEX, compact=False)
+    assert first.get("returned") == 1 and srv._ONE_CUT in first.get("page_note", "")
+
+    def rest():
+        c.get.return_value = c.search.return_value["hits"]["hits"][0]
+        pages = _walk(lambda at: srv.idx_get_event(event_id="d0", index=INDEX, offset=at))
+        got = {k: v for p in pages for k, v in p.items() if k.startswith("f")}
+        assert got == {f"f{i}": "x" * 400 for i in range(100)}
+
+    return first.get("page_note", ""), rest
+
+
+def _one_cut_listed(request):  # a finding returned cut deeper: this reply's _note says where
+    c, _ = request.getfixturevalue("os_")
+    rules = [{"name": f"{i}{'q' * 400}", "tags": ["high"]} for i in range(100)]
+    found = {"id": "f0", "timestamp": 1, "index": INDEX, "queries": rules}
+    c.transport.perform_request.return_value = {"total_findings": 1, "findings": [found]}
+    first = srv.idx_list_detections(limit=500)
+    assert len(first.get("findings", [])) == 1  # under the limit only with its names cut to 100
+    assert srv._ONE_CUT in first.get("page_note", "")
+
+    def rest():  # the place it names: this reply's _note, which says no place holds them
+        assert "_cut" in first and WHERE.search(first.get("_note", ""))
+
+    return first.get("page_note", ""), rest
+
+
 def _value_cut(request):  # a value cut: whole from idx_get_event, by its field
     c, _ = request.getfixturevalue("os_")
     _hits(c, 1, "v" * 70_000, fields=1)
@@ -188,6 +218,8 @@ NOTES = {
     "a list paged by offset": _paged,
     "a list with no offset": _unpaged,
     "no hit fits": _hit_left_out,
+    "one hit cut deeper": _one_cut,
+    "one finding cut deeper": _one_cut_listed,
     "a value cut": _value_cut,
     "a document's own keys": _own_keys,
     "hosts left out": _hosts_left_out,

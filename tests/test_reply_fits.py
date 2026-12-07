@@ -242,6 +242,54 @@ def test_a_first_entry_over_the_limit_whose_values_cut_fit_comes_back_cut(os_):
     assert all(100 <= len(hit[f"f{i}"]) - 3 < 400 for i in range(100))
 
 
+@pytest.mark.parametrize("hid", ["d0", "i" * 600], ids=["short", "600"])
+def test_one_hit_that_fits_only_cut_deeper_keeps_its_ids_and_its_page_note_says_so(os_, hid):
+    c, _ = os_
+    _hits(c, 1, "x" * 400, fields=100)  # 40,000 characters of values; under the limit at 100
+    c.search.return_value["hits"]["hits"][0]["_id"] = hid  # 600: over any cut
+    resp = srv.idx_search(query="*", index=INDEX, compact=False)
+    hits = resp.get("results", [])
+    assert len(hits) == 1 and resp.get("returned") == 1 and len(_sent(resp)) <= LIMIT
+    assert hits[0].get("_id") == hid
+    assert "_cut" in resp and not [p for p in resp["_cut"] if "_id" in p or "_index" in p]
+    one_cut = getattr(srv, "_ONE_CUT", None)  # a missing name fails the assert, not the lookup
+    assert one_cut and one_cut in resp.get("page_note", "") and "not_returned" not in resp
+
+
+def test_one_hit_cut_deeper_keeps_its_own_ids_whole_and_cuts_its_documents_ids(os_):
+    c, _ = os_
+    _hits(c, 1, "x" * 400, fields=100)  # under the limit only with its values cut to 100
+    hit = c.search.return_value["hits"]["hits"][0]
+    hit["_id"] = "i" * 600  # the reply's id for it, what idx_get_event takes: whole
+    hit["_source"].update(run_id="r" * 600, audit_id="a" * 600)  # the document's fields: cut
+    hit["_source"]["nest"] = {"_id": "n" * 20_000, "run_id": "s" * 20_000}
+    resp = srv.idx_search(query="*", index=INDEX, compact=False)
+    hits = resp.get("results", [])
+    assert len(hits) == 1 and resp.get("returned") == 1 and len(_sent(resp)) <= LIMIT
+    assert hits[0].get("_id") == "i" * 600 and hits[0].get("_index") == INDEX
+    cut = resp.get("_cut", {})
+    assert cut.get("results[0].run_id") == 600 and cut.get("results[0].audit_id") == 600
+    assert hits[0]["run_id"].endswith("...") and hits[0]["audit_id"].endswith("...")
+    assert cut.get("results[0].nest._id") == 20_000
+    assert cut.get("results[0].nest.run_id") == 20_000
+    assert not [p for p in cut if p in ("results[0]._id", "results[0]._index")]
+    one_cut = getattr(srv, "_ONE_CUT", None)
+    assert one_cut and one_cut in resp.get("page_note", "") and "not_returned" not in resp
+
+
+def test_one_entry_cut_deeper_says_so_in_its_page_note():
+    one = {f"f{i}": "x" * 400 for i in range(100)}  # one entry over the limit, its values cut
+
+    def build(n):
+        return {"total": 5, "e": [one] * n}
+
+    out, kept = srv._fit_pages(build, 5, 7, listed="e")
+    assert kept == 1 and len(out.get("e", [])) == 1 and len(_sent(out)) <= LIMIT
+    one_cut = getattr(srv, "_ONE_CUT", None)
+    assert one_cut and one_cut in out.get("page_note", "")
+    assert out["page_note"].startswith("1 of 5 entries fit")  # the page's own note first
+
+
 def test_no_page_is_empty_while_one_entry_cut_fits_and_next_offset_moves_past_it():
     one = {f"f{i}": "x" * 400 for i in range(100)}  # one entry over the limit, its values cut
     out, kept = srv._fit_pages(lambda n: {"total": 5, "e": [one] * n}, 5, 7)
