@@ -5125,11 +5125,17 @@ def _spawn_ingest(cmd, env, stdout, run_id):
     """Spawn ingest subprocess, isolated in its own cgroup when possible.
 
     Uses systemd-run --user --scope for cgroup isolation so OOM kills
-    the ingest, not the gateway. Falls back to bare Popen if systemd-run
-    is unavailable or fails (missing D-Bus, non-systemd host, etc.).
+    the ingest, not the gateway. Runs the worker as a bare process instead
+    when no user systemd manager starts a scope (missing D-Bus, non-systemd
+    host, etc.), or when the worker's own scope fails before running it.
+    Neither choice waits a fixed time: each rests on what systemd answers,
+    within one bound (_SCOPE_LIMIT) past which the worker runs bare, once.
     """
+    import os
+    import select
     import subprocess as _sp
-    import time as _time
+    import sys
+    import time
 
     # The index templates install on the first verified connection, which no
     # ingest call otherwise makes: without this, an ingest started first
@@ -5142,14 +5148,10 @@ def _spawn_ingest(cmd, env, stdout, run_id):
 
     # Ensure D-Bus address is available for systemd-run --user
     if "DBUS_SESSION_BUS_ADDRESS" not in env:
-        import os
-
         uid = os.getuid()
         bus = f"unix:path=/run/user/{uid}/bus"
         env["DBUS_SESSION_BUS_ADDRESS"] = bus
     if "XDG_RUNTIME_DIR" not in env:
-        import os
-
         env["XDG_RUNTIME_DIR"] = f"/run/user/{os.getuid()}"
 
     scope = [
@@ -5159,48 +5161,12 @@ def _spawn_ingest(cmd, env, stdout, run_id):
         "--property=MemoryMax=8G",
         "--property=MemoryHigh=6G",
     ]
-    scope_cmd = scope + [f"--unit=vhir-ingest-{run_id[:12]}"] + cmd
+    unit = f"vhir-ingest-{run_id[:12]}"
 
     # Workers never read the server's stdin: it's the MCP pipe, and a child
     # that reads it (7z prompting for a password) consumes requests.
-    try:
-        proc = _sp.Popen(
-            scope_cmd,
-            stdout=stdout,
-            stderr=_sp.STDOUT,
-            stdin=_sp.DEVNULL,
-            env=env,
-            start_new_session=True,
-        )
-        # systemd-run may fail after Popen succeeds (no D-Bus, etc.)
-        _time.sleep(0.3)
-        if proc.poll() is not None and proc.returncode != 0:
-            # Clean up failed scope unit
-            _sp.run(
-                ["systemctl", "--user", "reset-failed", f"vhir-ingest-{run_id[:12]}"],
-                capture_output=True,
-            )
-            # With --scope the worker's own exit status comes back, so a
-            # worker that failed fast reads like systemd-run failing. Run it
-            # again outside the scope only if a scope can't start at all.
-            try:
-                probe = _sp.run(
-                    scope + ["--quiet", "true"], env=env, capture_output=True, timeout=10
-                )
-                scoped = probe.returncode == 0
-            except (OSError, _sp.SubprocessError):
-                scoped = False
-            if not scoped:
-                proc = _sp.Popen(
-                    cmd,
-                    stdout=stdout,
-                    stderr=_sp.STDOUT,
-                    stdin=_sp.DEVNULL,
-                    env=env,
-                    start_new_session=True,
-                )
-    except (FileNotFoundError, OSError):
-        proc = _sp.Popen(
+    def bare():
+        return _sp.Popen(
             cmd,
             stdout=stdout,
             stderr=_sp.STDOUT,
@@ -5208,7 +5174,118 @@ def _spawn_ingest(cmd, env, stdout, run_id):
             env=env,
             start_new_session=True,
         )
-    return proc
+
+    # Chosen before the launch: a user manager is reachable when it starts a
+    # scope for `true`. No user bus, no systemd-run: the worker runs bare.
+    # The check and the launch share one bound, _SCOPE_LIMIT.
+    deadline = time.monotonic() + _SCOPE_LIMIT
+    check = f"{unit}-check"
+    try:
+        probe = _sp.run(
+            scope + [f"--unit={check}", "--quiet", "true"],
+            env=env,
+            stdin=_sp.DEVNULL,
+            capture_output=True,
+            timeout=_SCOPE_LIMIT,
+        )
+        scoped = probe.returncode == 0
+    except _sp.TimeoutExpired:  # run() has killed it
+        _forget_units(env, check)
+        logger.warning("Ingest %s runs outside a scope: no scope check answer", unit)
+        scoped = False
+    except OSError:
+        scoped = False
+    if not scoped:
+        return bare()
+
+    # With --scope, systemd-run becomes the command it runs, so the worker's
+    # exit status reads as systemd-run's. A starter between them says when it
+    # is running (a byte on `ready`), then becomes the worker only once the
+    # server says go (a byte on `go`). The server says go only while it hasn't
+    # given up on the scope; once it has, it closes `go` first, so a starter
+    # that runs late reads no go and runs nothing. One worker, scoped or bare.
+    ready_r, ready_w = os.pipe()
+    go_r, go_w = os.pipe()
+    starter = [sys.executable, "-I", "-S", "-c", _STARTER, str(ready_w), str(go_r)]
+    try:
+        proc = _sp.Popen(
+            scope + [f"--unit={unit}"] + starter + cmd,
+            stdout=stdout,
+            stderr=_sp.STDOUT,
+            stdin=_sp.DEVNULL,
+            env=env,
+            start_new_session=True,
+            pass_fds=(ready_w, go_r),
+        )
+    except OSError:
+        for fd in (ready_r, ready_w, go_r, go_w):
+            os.close(fd)
+        return bare()
+    os.close(ready_w)
+    os.close(go_r)
+    try:
+        left = max(0.0, deadline - time.monotonic())
+        answered, _, _ = select.select([ready_r], [], [], left)
+        said = os.read(ready_r, 1) if answered else None
+    finally:
+        os.close(ready_r)
+    if said == b"1":
+        try:
+            os.write(go_w, b"1")
+            told = True
+        except OSError:  # the starter is gone, having run nothing
+            told = False
+        os.close(go_w)
+        if told:
+            return proc
+        why = "its starter ended before it was told to run"
+    else:
+        os.close(go_w)  # first: a starter that answers late runs nothing
+        if said is None:
+            proc.kill()
+            why = f"systemd-run didn't start it within {_SCOPE_LIMIT} s"
+        else:
+            why = "systemd-run ended without starting it"
+    proc.wait()
+    _forget_units(env, unit)
+    logger.warning("Ingest %s runs outside a scope: %s", unit, why)
+    return bare()
+
+
+# How long the scope check and the scoped launch together may take before the
+# worker runs bare instead: generous, as a loaded host can be slow to answer.
+_SCOPE_LIMIT = 30
+
+# The worker's starter in its scope: say it runs, wait for go, then become the
+# worker. Both pipe ends are closed first, so the worker never holds them; no go
+# (the server gave up) and it exits having run nothing.
+_STARTER = (
+    "import os,sys;r,g=int(sys.argv[1]),int(sys.argv[2]);os.write(r,b'1');os.close(r);"
+    "go=os.read(g,1);os.close(g);go==b'1' or sys.exit(125);"
+    "os.execvp(sys.argv[3],sys.argv[3:])"
+)
+
+
+def _forget_units(env, *units):
+    """Stop the given scope units and clear their failed state, in the
+    background: a user manager that doesn't answer can't hold the launch."""
+    import subprocess as _sp
+    import threading
+
+    def forget():
+        for name in units:
+            for verb in ("stop", "reset-failed"):
+                try:
+                    _sp.run(
+                        ["systemctl", "--user", verb, name],
+                        env=env,
+                        stdin=_sp.DEVNULL,
+                        capture_output=True,
+                    )
+                except OSError:
+                    return
+
+    threading.Thread(target=forget, daemon=True).start()
 
 
 def _launch_background(

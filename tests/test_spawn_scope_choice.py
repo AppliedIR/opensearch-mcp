@@ -57,8 +57,8 @@ def test_a_user_manager_that_starts_scopes_still_gets_the_worker(tmp_path):
     _stub(bindir, "systemctl", "exit 0")
     runs = _launches(tmp_path, {"PATH": f"{bindir}:/usr/bin:/bin"}, exit_code=0)
     assert [len(r) for r in runs] == [1, 1, 1], runs
-    workers = [c for c in calls.read_text().splitlines() if "--unit=vhir-ingest-" in c]
-    assert len(workers) == 3 and all("/proc/self/cgroup" in c for c in workers), workers
+    workers = [c for c in calls.read_text().splitlines() if "/proc/self/cgroup" in c]
+    assert len(workers) == 3 and all("--unit=vhir-ingest-" in c for c in workers), workers
 
 
 # -- one bound on the scope: past it the worker runs bare, and only once --------
