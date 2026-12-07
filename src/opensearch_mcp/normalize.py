@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import ipaddress
 import ntpath
+import re
 import uuid
 from pathlib import Path
 
@@ -256,6 +257,16 @@ def _token_items(value) -> list[str] | None:
     return items if items and ok else None
 
 
+# A %%N token inside other text: N at most 10 digits, with no letter, digit or
+# underscore right after it
+_TOKEN = re.compile(r"%%([0-9]{1,10})(?![0-9A-Za-z_])")
+
+
+def _holds_tokens(value) -> bool:
+    """Whether a value is only %%N tokens or a string with one in its text."""
+    return bool(_token_items(value)) or (isinstance(value, str) and bool(_TOKEN.search(value)))
+
+
 # What a row's transform makes of a source value; None means no value
 _TRANSFORMS = {
     "none": lambda v: v,
@@ -276,7 +287,7 @@ _TRANSFORMS = {
     "registry_dword": _registry_dword,
     "sacl": _sacl,
     # a value of %%N message tokens as stored (a tokens row's text beside it)
-    "tokens_raw": lambda v: v if _token_items(v) else None,
+    "tokens_raw": lambda v: v if _holds_tokens(v) else None,
     "const": None,  # the row's sources are the value, always a list
 }
 # A DOMAIN\name split's two halves come from one source: the first the record
@@ -306,10 +317,14 @@ def _flag_names(table: dict, value) -> list[str] | None:
 def _token_texts(table: dict, value) -> str | list[str] | None:
     """The text a cited table gives each %%N token of a value made only of
     tokens, in order (one token's text alone, several a list); a token the
-    table lacks as given. A value that isn't only tokens gives None."""
+    table lacks as given. A string mixing tokens with other text is that
+    string with each token's text in its place, the rest kept as it is. A
+    value with no token gives None."""
     items = _token_items(value)
     if items is None:
-        return None
+        if not _holds_tokens(value):
+            return None
+        return _TOKEN.sub(lambda m: table.get(int(m[1]), m[0]), value)
     texts = [table.get(int(i[2:]), i) for i in items]
     return texts[0] if len(texts) == 1 else texts
 
@@ -489,9 +504,9 @@ def _row_key(row) -> tuple:
 
 
 def _decode_tokens(doc: dict, stored_data: dict, moved: dict) -> None:
-    """Every other field of a Security-Auditing record's event data made only
-    of %%N tokens holds their texts too, as the rows' fields do: into moved,
-    with the tokens as stored in <Field>Raw. A flag field's texts are a list."""
+    """Every other field of a Security-Auditing record's event data holding
+    %%N tokens holds their texts too, as the rows' fields do: into moved,
+    with the value as stored in <Field>Raw. A flag field's texts are a list."""
     for key, value in stored_data.items():
         texts = None if key in moved else _token_texts(_MSOBJS, value)
         if texts is not None:
