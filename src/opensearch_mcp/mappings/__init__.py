@@ -351,15 +351,17 @@ class _Limited:
 
     def failed(self, index: str, e: Exception, mark_cut: bool, key: str = "index") -> dict:
         """The step's failed entry: its index (or `key`'s name) and error. With
-        `mark_cut`, a timeout is also marked to be tried again, and one the time
-        limit cut carries that cut's text, and stops the install's later steps."""
+        `mark_cut`, a timeout, or a connection the time limit kept from opening (the
+        client marks it time_limit_cut), is also marked to be tried again, and one the
+        time limit cut carries that cut's text, and stops the install's later steps."""
         entry = {key: index, "error": str(e)}
         if mark_cut:
             from opensearchpy.exceptions import ConnectionTimeout
 
             from opensearch_mcp import triage_remote as tr
 
-            if isinstance(e, (TimeoutError, ConnectionTimeout)):
+            marked = getattr(e, "time_limit_cut", False)  # the client's: the limit ended it
+            if marked or isinstance(e, (TimeoutError, ConnectionTimeout)):
                 entry["again"] = True
                 cut = tr._cut(self.by, e)
                 if cut:

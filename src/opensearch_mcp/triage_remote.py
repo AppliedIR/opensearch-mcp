@@ -121,12 +121,14 @@ def _write_limit(by) -> dict:
 
 
 def _cut(by, e: Exception) -> str | None:
-    """Why a failed stamp write failed, when it was the time limit: a timeout
-    within a second of it. Any other failure keeps its own reason."""
+    """Why a failed stamp write failed, when it was the time limit: a timeout, or a
+    connection it kept from opening (the client marks it time_limit_cut), within a
+    second of it. Any other failure keeps its own reason."""
     if isinstance(e, _TimeLimit):
         return str(e)
     e = e.__cause__ if isinstance(e, _WriteFailed) else e
-    timed_out = isinstance(e, (TimeoutError, ConnectionTimeout))
+    marked = getattr(e, "time_limit_cut", False)  # the client's: the limit ended it
+    timed_out = marked or isinstance(e, (TimeoutError, ConnectionTimeout))
     return _CUT_OFF if timed_out and by is not None and time.monotonic() >= by - 1 else None
 
 

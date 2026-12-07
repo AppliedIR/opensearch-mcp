@@ -16,6 +16,7 @@ from opensearchpy import (
     Urllib3HttpConnection,
 )
 from urllib3 import Timeout
+from urllib3.exceptions import ConnectTimeoutError, NewConnectionError
 
 from opensearch_mcp.paths import vhir_dir
 
@@ -65,12 +66,16 @@ class RunWatch:
     """A run that sends nothing more once the cluster leaves a request unanswered: a lost
     or refused connection, or a timeout that isn't the run's own time limit. A timeout is
     that limit only when its own request was cut to it (a TimeLeft `by` it) and came within
-    a second of it. The first is kept in `unanswered`."""
+    a second of it; so is a connection that deadline kept from opening (time_limit_cut). A
+    connection not opened with time left is the cluster not answering. The first is kept in
+    `unanswered`."""
 
     def __init__(self):
         self.unanswered: Exception | None = None
 
     def saw(self, e: Exception) -> None:
+        if getattr(e, "time_limit_cut", False):
+            return  # the request's own deadline stopped it: the run's time limit
         by = getattr(getattr(e, "limit", None), "by", None)  # the deadline it was cut to
         if isinstance(e, ConnectionTimeout) and by is not None and time.monotonic() >= by - 1:
             return  # the run's own time limit, not a cluster that didn't answer
@@ -91,6 +96,16 @@ def watch_run():
         yield run
     finally:
         _watch.reset(token)
+
+
+def _stopped(e) -> bool:
+    """A timeout, or a connection not opened in the time it was given: what a time limit
+    can end. A connection refused or a name not found (urllib3's NewConnectionError, which
+    subclasses ConnectTimeoutError) is the host's answer."""
+    if isinstance(e, ConnectionTimeout):
+        return True
+    info = e.args[2] if isinstance(e, Unreachable) and len(e.args) > 2 else None
+    return isinstance(info, ConnectTimeoutError) and not isinstance(info, NewConnectionError)
 
 
 def _retries(transport) -> int:
@@ -132,7 +147,10 @@ class _Transport(Transport):
         """One attempt at a time, each with what is left of `limit`, retried as
         opensearch-py retries, as many times (none in a watched run), while a second of it
         is left. Each attempt's limit goes in params as request_timeout, the client's public
-        parameter, not as a positional transport argument (not public, not in every release)."""
+        parameter, not as a positional transport argument (not public, not in every release).
+        With under a second of it left, a timeout or a connection not opened in time is
+        marked time_limit_cut, on any attempt, the last too: the limit ended it, so it can be
+        tried again. A refusal or a status error is never marked. Marking changes no retry."""
         params.pop("request_timeout", None)
         end = time.monotonic() + limit
         token = _one_attempt.set(True)
@@ -147,7 +165,10 @@ class _Transport(Transport):
                         retry = self.retry_on_timeout
                     else:
                         retry = isinstance(e, Unreachable) or e.status_code in self.retry_on_status
-                    if not retry or not tries_left or end - time.monotonic() < 1:
+                    short = end - time.monotonic() < 1  # under a second of the limit left
+                    if short and _stopped(e):
+                        e.time_limit_cut = True
+                    if not retry or not tries_left or short:
                         raise
         finally:
             _one_attempt.reset(token)
