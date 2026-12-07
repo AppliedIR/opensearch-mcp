@@ -829,7 +829,7 @@ def test_a_slow_services_read_ends_at_the_time_limit_and_says_so(gateway):
     svc = res["evtx_svc"]
     assert svc["status"] == "failed", svc
     reason = svc["reason"]
-    assert reason.startswith(
-        "stopped at the tool call's time limit while reading the services"
-    ), reason
+    assert reason.startswith("stopped at the tool call's time limit while reading the services"), (
+        reason
+    )
     assert "Tell the examiner" in reason and "post-ingest background enrichment" in reason
