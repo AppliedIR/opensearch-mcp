@@ -257,10 +257,12 @@ def _token_items(value) -> list[str] | None:
     return items if items and ok else None
 
 
-# A %%N token inside other text: N at most 10 digits, with no letter, digit or
-# underscore right after it. A value with a longer run after %% is kept whole.
-_TOKEN = re.compile(r"%%([0-9]{1,10})(?![0-9A-Za-z_])")
-_TOO_LONG = re.compile(r"%%[0-9]{11}")
+# A %%N token inside other text: N at most 10 ASCII digits, as Windows writes a
+# message id, with no letter, digit or underscore of any script right after it
+# (Python's \w). A value with a run of more than 10 decimal digits of any script
+# after %% (Python's \d) is kept whole.
+_TOKEN = re.compile(r"%%([0-9]{1,10})(?!\w)")
+_TOO_LONG = re.compile(r"%%\d{11}")
 
 
 def _holds_tokens(value) -> bool:
