@@ -16,6 +16,7 @@ import json
 import re
 import time
 from fnmatch import fnmatchcase
+from itertools import dropwhile
 from pathlib import Path
 
 import pytest
@@ -1344,7 +1345,13 @@ CONSTANTS = ["levels", "opcodes", "keywords", "security_tasks", "modules",
              "dns_status", "ace_types", "ace_flags", "ace_rights", "sid_aliases",
              "kerberos_ticket_options", "kerberos_encryption_types", "kerberos_tgt_status",
              "kerberos_service_ticket_status", "kerberos_preauth_status",
-             "ntlm_status"]  # fmt: skip
+             "ntlm_status", "msobjs"]  # fmt: skip
+
+
+def _lines(path) -> list[str]:
+    """A table's lines, less blank ones and the comment lines before its header."""
+    lines = [line for line in Path(path).read_text().splitlines() if line]
+    return list(dropwhile(lambda line: line.startswith("#"), lines))
 
 
 @pytest.mark.parametrize("name", CONSTANTS)
@@ -1353,7 +1360,7 @@ def test_a_constant_table_is_cited(name):
     cites = {
         line.split("\t")[0] for line in (SRC / "evtx_fields_cites.tsv").read_text().splitlines()
     }
-    rows = [line.split("\t") for line in path.read_text().splitlines() if line]
+    rows = [line.split("\t") for line in _lines(path)]
     bad = [r for r in rows[1:] if len(r) != 3 or not r[2] or set(r[2].split()) - cites]
     assert (rows[0], bad, len(rows) > 1) == (["code", "text", "cite"], [], True)
 
@@ -1370,7 +1377,7 @@ def _bad_cites(rows, banned) -> list[list[str]]:
 
 
 def _tsv(name) -> list[list[str]]:
-    return [line.split("\t") for line in (SRC / name).read_text().splitlines()[1:] if line]
+    return [line.split("\t") for line in _lines(SRC / name)[1:]]
 
 
 def test_no_row_cites_the_evtxecmd_map():
@@ -1511,7 +1518,9 @@ _ROW = "Security\tMicrosoft-Windows-Security-Auditing\t4697\tservice.type\tServi
 _HEAD = "channel\tprovider\tevent_id\ttarget\tsources\tskip\ttransform\tcite\n"
 
 
-@pytest.mark.parametrize("transform", ["code:service_types", "flags:samr_user_account"])
+@pytest.mark.parametrize(
+    "transform", ["code:service_types", "flags:samr_user_account", "tokens:msobjs"]
+)
 def test_a_row_names_a_constant_table(tmp_path, transform):
     path = tmp_path / "evtx_fields.tsv"
     path.write_text(_HEAD + _ROW.format(transform))
@@ -1519,7 +1528,9 @@ def test_a_row_names_a_constant_table(tmp_path, transform):
 
 
 # holds on the code before this change: a table that isn't there fails the load
-@pytest.mark.parametrize("transform", ["code:no_such_table", "flags:no_such_table", "code:"])
+@pytest.mark.parametrize(
+    "transform", ["code:no_such_table", "flags:no_such_table", "code:", "tokens:no_such_table"]
+)
 def test_a_row_naming_no_constant_table_raises(tmp_path, transform):
     path = tmp_path / "evtx_fields.tsv"
     path.write_text(_HEAD + _ROW.format(transform))
@@ -1598,3 +1609,135 @@ def test_an_index_anywhere_else_raises(tmp_path, cells):
     path.write_text(_HEAD + _n_row(**cells))
     with pytest.raises(ValueError):
         normalize.load_fields_table(path)
+
+
+# A Security field Windows stores as a %%N message token holds the token's
+# text in place (msobjs.dll's message table, the parameter file the
+# Security-Auditing provider names); the token as stored is in <Field>Raw
+_NO, _NEVER, _NOT_SET = ("%%1843", "No"), ("%%1794", "<never>"), ("%%1793", "<value not set>")
+MSOBJS = {
+    4624: {"ElevatedToken": ("%%1842", "Yes"), "VirtualAccount": _NO,
+           "ImpersonationLevel": ("%%1833", "Impersonation")},
+    4625: {"FailureReason": ("%%2313", "Unknown user name or bad password.")},
+    4688: {"TokenElevationType": ("%%1936", "TokenElevationTypeDefault (1)")},
+    4720: {"AccountExpires": _NEVER, "PasswordLastSet": _NEVER, "LogonHours": ("%%1797", "All"),
+           "UserAccountControl": ("%%2080", "Account Disabled"),
+           **dict.fromkeys(["DisplayName", "HomeDirectory", "HomePath", "ProfilePath",
+                            "ScriptPath", "UserParameters", "UserWorkstations"], _NOT_SET)},
+    4738: {"UserAccountControl": ("%%2050", "'Password Not Required' - Disabled")},
+    4826: {**dict.fromkeys(["AdvancedOptions", "RemoteEventLogging", "KernelDebug",
+                            "TestSigning", "FlightSigning", "DisableIntegrityChecks",
+                            "HypervisorDebug"], _NO),
+           "ConfigAccessPolicy": ("%%1846", "Default"), "VsmLaunchType": ("%%1848", "Off"),
+           "HypervisorLaunchType": ("%%1849", "Auto")},
+    5058: {"KeyType": ("%%2499", "Machine key."),
+           "Operation": ("%%2458", "Read persisted key from file.")},
+    5059: {"KeyType": ("%%2500", "User key."),
+           "Operation": ("%%2464", "Export of persistent cryptographic key.")},
+    5061: {"KeyType": ("%%2499", "Machine key."), "Operation": ("%%2480", "Open Key.")},
+    5379: {"ReadOperation": ("%%8100", "Enumerate Credentials")},
+}  # fmt: skip
+_MSOBJS_FIELDS = [(e, f) for e, fields in MSOBJS.items() for f in fields]
+# the dll the table was read from: its path, file version and SHA-256
+MSOBJS_DLL = ("C:\\Windows\\System32\\msobjs.dll", "10.0.26100.9278",
+              "612f99cdd9c9e3a0c3b8104d2df390a9541c6be02c9533a0465bedbfc8492c00")  # fmt: skip
+
+
+@pytest.mark.parametrize(("eid", "field"), _MSOBJS_FIELDS)
+def test_a_message_token_field_holds_its_text_and_keeps_the_token_raw(eid, field):
+    token, text = MSOBJS[eid][field]
+    data = {field: token}
+    doc = normalize_event(_sec(eid, data))
+    assert (doc["winlog.event_data"][field], doc.get(f"winlog.event_data.{field}Raw"), data) == (
+        text, token, {field: token})  # fmt: skip
+
+
+def test_each_token_field_of_an_event_is_rewritten_at_once():
+    data = {f: token for f, (token, _) in MSOBJS[4826].items()}
+    doc = normalize_event(_sec(4826, data))
+    raws = {f: doc.get(f"winlog.event_data.{f}Raw") for f in data}
+    assert ({f: doc["winlog.event_data"][f] for f in data}, raws) == (
+        {f: text for f, (_, text) in MSOBJS[4826].items()}, data)  # fmt: skip
+
+
+# 4720 lists the account's set flags, one token a line (measured shape)
+_UAC = "%%2080\r\n\t\t%%2082\r\n\t\t%%2084"
+
+
+def test_a_value_of_several_tokens_holds_their_texts_in_order():
+    doc = normalize_event(_sec(4720, {"UserAccountControl": _UAC}))
+    assert (doc["winlog.event_data"]["UserAccountControl"],
+            doc.get("winlog.event_data.UserAccountControlRaw")) == (
+        ["Account Disabled", "'Password Not Required' - Enabled", "'Normal Account' - Enabled"],
+        _UAC)  # fmt: skip
+
+
+@pytest.mark.parametrize(
+    ("value", "want"),
+    [("%%9999", "%%9999"), ("%%2080\r\n\t\t%%9999", ["Account Disabled", "%%9999"])],
+    ids=["alone", "beside-a-known-one"],
+)
+def test_a_token_the_table_lacks_stays_as_given(value, want):
+    doc = normalize_event(_sec(4720, {"UserAccountControl": value}))
+    assert (doc["winlog.event_data"]["UserAccountControl"],
+            doc.get("winlog.event_data.UserAccountControlRaw")) == (want, value)  # fmt: skip
+
+
+@pytest.mark.parametrize("value", ["Alice Smith", "-", "", "%%", "%%12a", "50%%1793",
+                                   "%%1793 and more"])  # fmt: skip
+def test_a_value_that_is_not_all_tokens_stays_as_given_with_no_raw_copy(value):
+    doc = normalize_event(_sec(4720, {"DisplayName": value}))
+    got = doc["winlog.event_data"].get("DisplayName")
+    assert (got, doc.get("winlog.event_data.DisplayNameRaw")) == (value, None)
+
+
+# the rows name these fields of these events only: another event's field of
+# the same name keeps its token (4738's other fields, 4624's elsewhere)
+@pytest.mark.parametrize(("eid", "field", "token"),
+                         [(4738, "DisplayName", "%%1793"), (4738, "AccountExpires", "%%1794"),
+                          (4648, "ImpersonationLevel", "%%1833"),
+                          (4634, "ElevatedToken", "%%1842")])  # fmt: skip
+def test_a_field_of_an_event_the_rows_dont_name_keeps_its_token(eid, field, token):
+    doc = normalize_event(_sec(eid, {field: token}))
+    assert (doc["winlog.event_data"][field], doc.get(f"winlog.event_data.{field}Raw")) == (
+        token, None)  # fmt: skip
+
+
+@pytest.mark.parametrize("field", sorted({f for _, f in _MSOBJS_FIELDS}))
+def test_a_raw_token_field_is_a_keyword_kept_out_of_the_raw_catch_all(field):
+    assert _mapping(f"winlog.event_data.{field}Raw") == _COMPANION
+
+
+def test_every_token_row_cites_the_dll_and_its_raw_row_beside_it():
+    rows = [r for r in _tsv("evtx_fields.tsv") if r[6] in ("tokens:msobjs", "tokens_raw")]
+    want = {(str(e), f"winlog.event_data.{f}{raw}", f, form) for e, f in _MSOBJS_FIELDS
+            for raw, form in (("", "tokens:msobjs"), ("Raw", "tokens_raw"))}  # fmt: skip
+    ids = {(i, r[3], r[4], r[6]) for r in rows for i in r[2].split(",")}
+    assert (ids, [r for r in rows if "MSOBJS" not in r[7].split()]) == (want, [])
+
+
+def test_the_msobjs_table_names_its_dll_version_and_hash():
+    lines = (SRC / "evtx_const_msobjs.tsv").read_text().splitlines()
+    head = " ".join(line for line in lines if line.startswith("#"))
+    cite = {r[0]: r[1:] for r in _tsv("evtx_fields_cites.tsv")}.get("MSOBJS", [""])
+    assert ([p in head for p in MSOBJS_DLL], [p in cite[0] for p in MSOBJS_DLL]) == (
+        [True] * 3, [True] * 3)  # fmt: skip
+
+
+def test_the_msobjs_table_cites_the_dll_on_every_row():
+    assert {r[2] for r in _tsv("evtx_const_msobjs.tsv")} == {"MSOBJS"}
+
+
+def test_a_comment_before_a_constant_tables_header_is_read_past(tmp_path):
+    path = tmp_path / "evtx_const_t.tsv"
+    path.write_text("# from a.dll\n# version 1\ncode\ttext\tcite\n1\ta\tX\n")
+    assert normalize.load_constant_table(path, normalize._code) == {1: "a"}
+
+
+@pytest.mark.parametrize("text", ["code\ttext\tcite\n# x\n1\ta\tX\n", "# only a comment\n"],
+                         ids=["after-the-header", "no-header"])  # fmt: skip
+def test_a_comment_anywhere_but_before_the_header_raises(tmp_path, text):
+    path = tmp_path / "evtx_const_t.tsv"
+    path.write_text(text)
+    with pytest.raises(ValueError):
+        normalize.load_constant_table(path, normalize._code)
