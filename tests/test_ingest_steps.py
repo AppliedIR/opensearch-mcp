@@ -400,7 +400,7 @@ def test_a_wintools_call_that_raises_leaves_the_staging_step_in_produced_by(
     assert produced == [step["audit_id"]]
 
 
-# RED: the staging step is in the audit before the Windows
+# the staging step is in the audit before the Windows
 # call starts (the tracer's "earlier" rule), with no back-link to the call; a
 # folder staged as a whole, and one file staged
 @pytest.mark.parametrize("kind", ["folder", "file"])
@@ -435,7 +435,7 @@ def test_r2_the_staging_step_is_written_before_the_wintools_call(
     assert produced == [step["audit_id"], "wintools-steve-20261009-007"]
 
 
-# RED: with no ingest run recording, the staging can't be a step: refused
+# with no ingest run recording, the staging can't be a step: refused
 # before the Windows call, so the tool never runs unrecorded
 def test_r2_the_staging_step_no_run_records_is_refused_before_the_wintools_call(
     case, tmp_path, monkeypatch
