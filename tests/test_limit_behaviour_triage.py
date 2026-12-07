@@ -279,13 +279,42 @@ def test_a_listing_that_fails_at_the_time_limit_is_a_stop_not_a_match(gateway):
     assert res["_cleared"]["status"] == "failed", res["_cleared"]
 
 
-def test_a_listing_that_fails_inside_the_time_limit_is_read_as_before(gateway):
+def _own_case(tmp_path, monkeypatch, case_yaml: str) -> None:
+    """Case c1 in a directory of this row's own, with `case_yaml` as its CASE.yaml: not
+    the session's shared one, which an earlier test's ingest may have given an identity."""
+    case_dir = tmp_path / "c1"
+    case_dir.mkdir()
+    (case_dir / "CASE.yaml").write_text(case_yaml)
+    monkeypatch.setattr(write_context, "case_dir_for", lambda c: case_dir if c == "c1" else None)
+
+
+def test_a_listing_that_fails_inside_the_time_limit_is_read_as_before(
+    gateway, tmp_path, monkeypatch
+):
     """The control: a listing that fails at once, well inside the limit, may
     match: that part is named, as with no limit."""
+    _own_case(tmp_path, monkeypatch, "case_id: c1\n")
     client = MagicMock()
     client.indices.get.side_effect = ConnectionTimeout("TIMEOUT", "timed out", None)
     got = case_scope.case_read_scope("c1", client, "evtx")
     assert got.split(",")[0] == "case-c1-evtx-*", got
+
+
+C1_UUID = "0123456789abcdef0123456789abcdef"
+
+
+def test_a_listing_that_fails_inside_the_time_limit_is_read_as_before_in_a_case_with_its_uuid(
+    gateway, tmp_path, monkeypatch
+):
+    """The control, in a case that has written under its identity (case_uuid), as a
+    real case has: each part's listing fails at once, well inside the limit, so each
+    may match and is named, as with no limit: the current part first, then the part
+    from before 0.6.4."""
+    _own_case(tmp_path, monkeypatch, f"case_id: c1\ncase_uuid: {C1_UUID}\nnaming_version: 1\n")
+    client = MagicMock()
+    client.indices.get.side_effect = ConnectionTimeout("TIMEOUT", "timed out", None)
+    got = case_scope.case_read_scope("c1", client, "evtx")
+    assert got.split(",") == ["case-0123456789ab-evtx-*", "case-c1-evtx-*"], got
 
 
 def test_the_persistence_rules_listing_keeps_to_the_time_limit(gateway):
