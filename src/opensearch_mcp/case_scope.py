@@ -22,7 +22,7 @@ from pathlib import Path
 
 import yaml
 
-from opensearch_mcp.client import REQUEST_TIMEOUT, TimeLeft, cut_by_time_limit
+from opensearch_mcp.client import REQUEST_TIMEOUT, TimeLeft, stopped_by_time_limit
 from opensearch_mcp.paths import sanitize_index_component
 
 
@@ -123,7 +123,7 @@ def _listing(client, pattern: str, deadline: float | None):
     try:
         return client.indices.get(index=pattern, expand_wildcards="open", **kw)
     except Exception as e:
-        if deadline is not None and (cut_by_time_limit(e) or time.monotonic() >= deadline):
+        if stopped_by_time_limit(e, deadline):
             raise ScopeTimeLimit(str(e)) from e
         raise
 
@@ -377,7 +377,9 @@ class Distinct:
                         else f"{failed} shard(s) failed" + (f": {first[:200]}" if first else "")
                     )  # fmt: skip
             except Exception as e:
-                if not self._past():  # one that ran out at the deadline is a stop, not an error
+                if stopped_by_time_limit(e, self.deadline):  # a stop, not an error
+                    self.stopped = True
+                else:
                     self.error = e
                 return
             if after is None and self.track_total:

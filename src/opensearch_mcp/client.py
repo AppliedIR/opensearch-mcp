@@ -124,6 +124,14 @@ def cut_by_time_limit(e: BaseException) -> bool:
     return getattr(e, "time_limit_cut", False) is True
 
 
+def stopped_by_time_limit(e: BaseException, deadline: float | None) -> bool:
+    """Whether a failed request that kept to `deadline` (a time.monotonic() value) was
+    the time limit's stop rather than an error: the client marked it as the deadline's
+    cut, or it failed once the deadline had passed. No deadline: never. Every reader
+    with a deadline decides a failed request this one way."""
+    return deadline is not None and (cut_by_time_limit(e) or time.monotonic() >= deadline)
+
+
 def _retries(transport) -> int:
     """The retries a request may make: none in a watched run (watch_run), else the client's."""
     return 0 if _watch.get() is not None else transport._max_retries
