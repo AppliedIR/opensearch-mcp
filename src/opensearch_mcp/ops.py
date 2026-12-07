@@ -18,6 +18,7 @@ Entries use the field contract the audit's readers share:
 from __future__ import annotations
 
 import contextlib
+import hashlib
 import json
 import os
 import re
@@ -525,7 +526,7 @@ def gate(case_dir, path) -> tuple[list[dict], dict]:
         where = folder["path"]
         if os.path.lexists(where) and not os.path.isdir(where):
             raise Refused(real, f"it is registered as a folder, but {where} isn't one", KIND_FIX)
-        return [{"path": folder["path"], "sha256": folder.get("manifest_sha256", "")}], folder
+        return [{"path": where, "sha256": _folder_manifest(case, real, folder)}], folder
     if not os.path.isdir(real):
         return _gate_file(pv, case, case_dir, real), {}
     from sift_common import file_identity as fi
@@ -579,6 +580,28 @@ REGISTER_FIX = "call evidence_register on its folder again when the job is done,
 
 # a registry row whose path no longer holds the kind of thing it was registered as
 KIND_FIX = "register it again as what it is now: call evidence_register on that file or folder"
+
+# a folder row whose manifest isn't the one its registration recorded
+MANIFEST_FIX = "call evidence_register on the folder again, then ingest again"
+
+
+def _folder_manifest(case, real: str, folder: dict) -> str:
+    """The SHA-256 a folder row recorded for its manifest, once the manifest
+    at manifest_path (a regular file) still has it: the check sift_common
+    provenance makes before it reads the folder's members."""
+    from sift_common.file_identity import read_regular
+
+    where, sha = folder["path"], folder.get("manifest_sha256") or ""
+    of = f"the manifest of the folder {where}"
+    if not sha:
+        raise Refused(real, f"{of} has no hash recorded", MANIFEST_FIX)
+    try:
+        data = read_regular(case.dir / folder["manifest_path"])
+    except (OSError, ValueError, KeyError, TypeError):
+        raise Refused(real, f"{of} is lost or unreadable", MANIFEST_FIX) from None
+    if hashlib.sha256(data).hexdigest() != sha:
+        raise Refused(real, f"{of} doesn't match its recorded hash", MANIFEST_FIX)
+    return sha
 
 
 def _registering(pv, case, real: str, t) -> Refused | None:
