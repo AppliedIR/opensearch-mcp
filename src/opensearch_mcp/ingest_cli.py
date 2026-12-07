@@ -22,7 +22,15 @@ from opensearch_mcp import write_context as wc
 from opensearch_mcp.client import get_client
 from opensearch_mcp.ingest import discover, ingest
 from opensearch_mcp.ingest_counts import describe, stored_counts
-from opensearch_mcp.ingest_status import left_out, write_status
+from opensearch_mcp.ingest_status import (
+    IMAGES_MAX,
+    RUN_ID,
+    env_run_id,
+    left_out,
+    refuse_run_id,
+    set_image_run_id,
+    write_status,
+)
 from opensearch_mcp.memory_tiers import TIERS
 from opensearch_mcp.parse_csv import ingest_csv
 from opensearch_mcp.paths import (
@@ -77,7 +85,7 @@ def _scan_unit(case_id: str, path, hostname: str, source: str, origin: str = "ar
         hostname,
         source=source,
         origin=origin,
-        run_id=os.environ.get("VHIR_INGEST_RUN_ID", ""),
+        run_id=env_run_id(),
         input_path=path,
     )
 
@@ -144,21 +152,12 @@ def _delim_files(input_path: Path, only_files=None) -> list:
     return files
 
 
-# a run id names the run's status and log files, and is listed while the run waits for its hosts:
-# 1 to 64 letters, digits, ".", "_" or "-", the first a letter or digit. Every id the package
-# makes is one: a launcher's uuid4, an archive image's uuid4 and number, the CLI's cli-<pid>
-_RUN_ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,63}")
-_RUN_ID_TAKES = (
-    "VHIR_INGEST_RUN_ID takes 1 to 64 letters, digits, '.', '_' or '-', the first a letter or "
-    "digit; unset, the run takes an id of its own"
-)
-
-
+# Every run id the package makes is within RUN_ID's bounds: a launcher's uuid4, an archive
+# image's id and number, the CLI's cli-<pid>
 def _refuse_run_id(run: str) -> None:
-    """Exit before anything runs when `run` is set and out of _RUN_ID's bounds; never echoed."""
-    if run and not _RUN_ID.fullmatch(run):
-        print(f"Error: {_RUN_ID_TAKES}. Nothing was ingested.", file=sys.stderr)
-        sys.exit(2)
+    """Exit before anything runs when `run` is set and out of RUN_ID's bounds; never echoed."""
+    if run and not RUN_ID.fullmatch(run):
+        refuse_run_id(64)
 
 
 def _gate(case_id: str, units: list[str], run_id: str = "") -> None:
@@ -172,8 +171,8 @@ def _gate(case_id: str, units: list[str], run_id: str = "") -> None:
     from opensearch_mcp import write_context as wc
     from opensearch_mcp.ingest_status import AWAITING, CANCELLED, write_status
 
-    run = run_id or os.environ.get("VHIR_INGEST_RUN_ID", "")
-    _refuse_run_id(run)  # given as an argument, or read by a caller that skips main()
+    run = run_id or env_run_id()
+    _refuse_run_id(run)  # given as an argument: an image's id at most 64
     case_dir = _case_dir_for(case_id)
     if case_dir is None:
         return  # every caller has refused a case with no directory already
@@ -342,6 +341,7 @@ def _run_step(tool: str, input_attr: str):
     def deco(fn):
         @functools.wraps(fn)
         def wrapper(args, *a, **kw):
+            run_id = env_run_id()  # first: one out of bounds is refused before anything
             if getattr(_run, "audit", None) is not None or getattr(args, "dry_run", False):
                 return fn(args, *a, **kw)
             from opensearch_mcp import ops
@@ -356,7 +356,7 @@ def _run_step(tool: str, input_attr: str):
                 "case_id": case_id,
                 "input": str(raw or ""),
                 "hostname": getattr(args, "hostname", "") or "",
-                "run_id": os.environ.get("VHIR_INGEST_RUN_ID", ""),
+                "run_id": run_id,
             }
             # only registered evidence is ingested: the input must trace FULL
             # to it before anything of it is read or sent
@@ -672,7 +672,7 @@ def _resolve_case_id(args_case: str | None) -> str:
         cases_root = Path(os.environ.get("VHIR_CASES_DIR", str(Path.home() / "cases")))
         case_dir = cases_root / args_case
         # Suppress warning in background mode (parent already validated)
-        if not case_dir.is_dir() and not os.environ.get("VHIR_INGEST_RUN_ID"):
+        if not case_dir.is_dir() and not env_run_id():
             print(
                 f"Warning: Case '{args_case}' not found in case system. "
                 f"Ingesting with '{args_case}' as index prefix.",
@@ -960,7 +960,14 @@ def _ingest_each_extracted(command, args, archive: Path, images: list, examiner:
 
     from opensearch_mcp.ingest_status import write_status
 
-    base_run = os.environ.get("VHIR_INGEST_RUN_ID", "") or str(uuid.uuid4())
+    if len(images) > IMAGES_MAX:  # each image's run id holds its number, of at most 7 digits
+        print(
+            f"Error: an archive's images are ingested one run each, at most {IMAGES_MAX:,}; "
+            f"this one holds {len(images):,}. Nothing was ingested.",
+            file=sys.stderr,
+        )
+        sys.exit(2)
+    base_run = env_run_id() or str(uuid.uuid4())
     started = datetime.now(timezone.utc).isoformat()
     failed = []
     outcome = []  # each image's run, for the archive's own status
@@ -968,7 +975,7 @@ def _ingest_each_extracted(command, args, archive: Path, images: list, examiner:
         sub = copy.copy(args)
         sub.path, sub.from_archive, sub.archive_member = str(image), str(archive), image.name
         print(f"\n--- {archive.name}: image {n} of {len(images)}: {image.name} ---")
-        os.environ["VHIR_INGEST_RUN_ID"] = f"{base_run}-{n}"
+        set_image_run_id(f"{base_run}-{n}")
         before = len(failed)
         try:
             command(sub, examiner=examiner)
@@ -1688,7 +1695,7 @@ def cmd_scan(args: argparse.Namespace) -> None:
         import os
         import uuid
 
-        run_id = os.environ.get("VHIR_INGEST_RUN_ID", "") or str(uuid.uuid4())
+        run_id = env_run_id() or str(uuid.uuid4())
 
         # Every host's unit and name recorded, then nothing written until
         # they're confirmed
@@ -2029,7 +2036,7 @@ def cmd_scan(args: argparse.Namespace) -> None:
             from opensearch_mcp.ingest_status import add_notes
 
             mounts = [("mount", f) for f in mount_ctx.failures + mount_ctx.not_mounted]
-            rid = run_id or _os.environ.get("VHIR_INGEST_RUN_ID", "")
+            rid = run_id or env_run_id()
             add_notes(case_id, _os.getpid(), status_notes + mounts, run_id=rid)
         mount_ctx.cleanup()
         if tmpdir:
@@ -2109,7 +2116,7 @@ def cmd_csv(args: argparse.Namespace) -> None:
     audit = _run_writer()
     pipeline_version = f"opensearch-mcp-{__version__}"
 
-    run_id = os.environ.get("VHIR_INGEST_RUN_ID", "") or None
+    run_id = env_run_id() or None
     print(f"Ingesting {csv_path.name} as {tool_name} -> {index_name}")
     entry = f"idx_ingest_csv_{tool_name}"
     aid, why = _file_entry(
@@ -2222,7 +2229,7 @@ def cmd_ingest_json(args: argparse.Namespace, examiner: str = "unknown") -> None
         print(f"Dry run: {input_path}")
         return
 
-    run_id = os.environ.get("VHIR_INGEST_RUN_ID", "") or None
+    run_id = env_run_id() or None
     start_mono = time.monotonic()
     started_ts = datetime.now(timezone.utc).isoformat()
 
@@ -2430,7 +2437,7 @@ def cmd_ingest_delimited(args: argparse.Namespace, examiner: str = "unknown") ->
     # terminal "complete" status before returning. Otherwise the atexit
     # guard stamps `failed: process_died_unexpectedly` on a clean no-op
     # walk (empty subdirs or auto_hosts list): no inner call wrote one.
-    run_id = os.environ.get("VHIR_INGEST_RUN_ID", "") or None
+    run_id = env_run_id() or None
     started_ts = datetime.now(timezone.utc).isoformat()
 
     # Auto-hosts mode: flat directory, iterate detected hostnames sequentially
@@ -2883,7 +2890,7 @@ def cmd_ingest_accesslog(args: argparse.Namespace, examiner: str = "unknown") ->
         print(f"Dry run: {input_path}")
         return
 
-    run_id = os.environ.get("VHIR_INGEST_RUN_ID", "") or None
+    run_id = env_run_id() or None
     start_mono = time.monotonic()
     started_ts = datetime.now(timezone.utc).isoformat()
 
@@ -3054,6 +3061,7 @@ def cmd_enrich_intel(args: argparse.Namespace, examiner: str = "unknown") -> Non
     (`idx_enrich_intel` via `_launch_enrich_background`) can surface
     it through `idx_ingest_status`.
     """
+    env_run_id()  # first: a caller's id out of bounds is refused before anything runs
     case_id = _resolve_case_id(getattr(args, "case", None))
     force = getattr(args, "force", False)
     include_filesystem = getattr(args, "include_filesystem", False)
@@ -3085,7 +3093,7 @@ def cmd_enrich_intel(args: argparse.Namespace, examiner: str = "unknown") -> Non
             print("  (excluding already-enriched documents; use --force to include)")
         return
 
-    run_id = os.environ.get("VHIR_INGEST_RUN_ID", "") or None
+    run_id = env_run_id() or None
     start_mono = time.monotonic()
     started_ts = datetime.now(timezone.utc).isoformat()
 
@@ -3328,7 +3336,7 @@ def cmd_ingest_memory(args: argparse.Namespace, examiner: str = "unknown") -> No
             sys.exit(1)
 
     # Derive run_id BEFORE pre-flight so halt-status has correlation.
-    run_id = os.environ.get("VHIR_INGEST_RUN_ID", "") or str(uuid.uuid4())
+    run_id = env_run_id() or str(uuid.uuid4())
     started_ts = datetime.now(timezone.utc).isoformat()
     start_mono = time.monotonic()
 
@@ -3590,7 +3598,7 @@ def _install_terminal_status_guards() -> None:
 
 
 def main() -> None:
-    _refuse_run_id(os.environ.get("VHIR_INGEST_RUN_ID", ""))  # before anything reads it
+    env_run_id()  # first: a caller's id out of bounds is refused before anything runs
     # Install terminal-status guards before any subcommand runs so
     # that crashes after VHIR_INGEST_RUN_ID is set are captured.
     _install_terminal_status_guards()

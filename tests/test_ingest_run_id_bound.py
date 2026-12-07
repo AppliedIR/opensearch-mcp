@@ -20,6 +20,19 @@ Every id and file name the package derives from a run id, at its longest
 - the Hayabusa staging stem hayabusa-<c12>-<u16>-<run>: 9 + 12 + 1 + 16 + 1 + 64 = 103
 - the server's systemd unit vhir-ingest-<run[:12]>: 24 (the server's ids are uuid4)
 - write_context.doc_id: a sha256 cut to 20, whatever its input
+
+The package takes the variable from the environment only through
+ingest_status.env_run_id. Its call sites: ingest_cli's main() and
+cmd_enrich_intel (each as its first step), _run_step's wrapper (first, so for
+cmd_scan, cmd_csv, cmd_ingest_json, cmd_ingest_delimited, cmd_ingest_accesslog
+and cmd_ingest_memory, and so for each vhir plugin command), _gate, _scan_unit,
+_resolve_case_id, _ingest_each_extracted, cmd_scan (twice), cmd_csv,
+cmd_ingest_json, cmd_ingest_delimited, cmd_ingest_accesslog, cmd_enrich_intel,
+cmd_ingest_memory; ingest.hayabusa_staging_stem; threat_intel.batch_lookup. An
+archive's images set theirs through ingest_status.set_image_run_id.
+ingest_status's liveness checks (_in_archive_run, _in_own_environ,
+_is_process_alive) compare a known id with a process's /proc/<pid>/environ, or
+with os.environ when /proc can't be read: they take no id.
 """
 
 from __future__ import annotations

@@ -627,7 +627,9 @@ def batch_lookup(
     if not gateway_available():
         raise IntelEnrichmentHalted("gateway not configured — no IOC was looked up")
 
-    run_id = os.environ.get("VHIR_INGEST_RUN_ID", "") or f"enrich-{os.getpid()}"
+    from opensearch_mcp.ingest_status import env_run_id
+
+    run_id = env_run_id() or f"enrich-{os.getpid()}"
     coverage_path = _coverage_path_for_run(run_id)
     coverage = _load_coverage(coverage_path)  # resume-aware
     already_done = set(coverage["enriched"]) | set(coverage["skipped"].keys())

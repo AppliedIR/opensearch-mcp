@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import os
 import re
+import sys
 import tempfile
 from datetime import datetime, timezone
 from pathlib import Path
@@ -21,6 +22,45 @@ MAX_RUNNING = 3  # ingests running at once; a run waiting for its hosts takes no
 SLOT_WAIT = (
     f"Its hosts are confirmed. It starts when one of the {MAX_RUNNING} running ingests ends."
 )
+
+# A run id names the run's status and log files, and is listed while the run waits for its
+# hosts: 1 to 64 letters, digits, ".", "_" or "-", the first a letter or digit. A caller's id
+# (the variable as the run starts) takes at most 56: an archive's images run as it, "-" and
+# the image's number, of at most 7 digits
+RUN_ID_VAR = "VHIR_INGEST_RUN_ID"
+RUN_ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,63}")
+CALLER_RUN_ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,55}")
+IMAGES_MAX = 9_999_999  # an archive's images, each numbered in its run id
+_MADE: set[str] = set()  # the ids this process made from its caller's: its archive's images
+
+
+def refuse_run_id(most: int) -> None:
+    """Exit, saying what the variable takes and never echoing it."""
+    print(
+        f"Error: {RUN_ID_VAR} takes 1 to {most} letters, digits, '.', '_' or '-', the first a "
+        "letter or digit; unset, the run takes an id of its own. Nothing was ingested.",
+        file=sys.stderr,
+    )
+    sys.exit(2)
+
+
+def env_run_id() -> str:
+    """VHIR_INGEST_RUN_ID, or "" when unset: the one place the package takes it from the
+    environment. A caller's id out of CALLER_RUN_ID's bounds exits here, before anything
+    is recorded; an id this process made (an archive image's) is held to RUN_ID's."""
+    run = os.environ.get(RUN_ID_VAR, "")
+    if run in _MADE:
+        if not RUN_ID.fullmatch(run):
+            refuse_run_id(64)
+    elif run and not CALLER_RUN_ID.fullmatch(run):
+        refuse_run_id(56)
+    return run
+
+
+def set_image_run_id(run: str) -> None:
+    """Run what follows as `run`, an archive image's id this process made."""
+    _MADE.add(run)
+    os.environ[RUN_ID_VAR] = run
 
 
 def left_out(rows_skipped: int, files_not_read: int) -> str:

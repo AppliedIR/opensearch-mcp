@@ -16,7 +16,7 @@ from opensearch_mcp import __version__, ops
 from opensearch_mcp import write_context as wc
 from opensearch_mcp.discover import DiscoveredHost, scan_triage_directory
 from opensearch_mcp.ingest_counts import stored_counts
-from opensearch_mcp.ingest_status import write_status
+from opensearch_mcp.ingest_status import env_run_id, write_status
 from opensearch_mcp.manifest import sha256_file
 from opensearch_mcp.ops import NO_ENTRY
 from opensearch_mcp.parse_evtx import evtx_truncation, parse_and_index
@@ -390,7 +390,7 @@ def _resolve_hayabusa_rules_dir() -> Path | None:
 def hayabusa_staging_stem(ctx) -> str:
     """One Hayabusa output file per case, evidence unit and run: two runs
     never share one, and neither do two hosts with one name."""
-    run = os.environ.get("VHIR_INGEST_RUN_ID") or str(os.getpid())
+    run = env_run_id() or str(os.getpid())
     return f"hayabusa-{ctx.c12}-{ctx.unit}-{run}"
 
 
