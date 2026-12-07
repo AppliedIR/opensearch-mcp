@@ -767,6 +767,71 @@ ROWS += [(f"sysmon-13-kept-{field}", _sysmon(13, _BASE_DATA), field, want)
 # and an id without rows of its own still takes them from the channel's `*` rows
 ROWS += [(f"sysmon-3-kept-{field}", _sysmon(3, _BASE_DATA), field, want)
          for field, want in _BASE_ROWS.items()]  # fmt: skip
+
+# Ids whose payload has a field a generic row reads, but in another sense
+# (measured records): each id repeats every generic row except the one that
+# misreads it, and maps its own fields. Every source a generic row reads, once:
+_EVERY = {"User": "EXAMPLE\\alice", "SubjectUserName": "bob", "IpAddress": "192.0.2.7",
+          "LogonType": "2", "Image": "C:\\Windows\\System32\\cmd.exe",
+          "CommandLine": "cmd.exe /c whoami", "ParentImage": "C:\\Windows\\explorer.exe",
+          "TargetFilename": "C:\\Temp\\a.txt", "ScriptBlockText": "Get-Date"}  # fmt: skip
+_APPR = "Microsoft-Windows-AppReadiness"
+_WMI = "Microsoft-Windows-WMI-Activity"
+_SHELL = "Microsoft-Windows-Shell-Core"
+_DEF = "Microsoft-Windows-Windows Defender"
+_PERF = "Microsoft-Windows-Perflib"
+_ACCOUNT = "S-1-5-21-1111111111-2222222222-3333333333-1001"
+_EXPLICIT = {"NamespaceName": "//./root/CIMV2", "Query": "SELECT * FROM Win32_Process",
+             "User": "S-1-5-32-544", "Processid": "1234", "Provider": "ExampleProvider",
+             "queryid": "0", "PossibleCause": "Permanent"}  # fmt: skip
+_SCAN = {"Product Name": "Microsoft Defender Antivirus", "Scan ID": "{0}",
+         "Scan Type": "Antimalware", "Domain": "NT AUTHORITY", "User": "SYSTEM",
+         "SID": "S-1-5-18"}  # fmt: skip
+# (id, channel, provider, event id, payload, the sources no row of the id reads,
+# the fields its own rows write, whether the payload is UserData's element)
+OWN = [
+    *[(f"appreadiness-{eid}", f"{_APPR}/Admin", _APPR, eid, {"User": _ACCOUNT}, ("User",),
+       {"user.id": _ACCOUNT}, False) for eid in (209, 211, 240, 241)],
+    *[(f"appreadiness-{eid}", f"{_APPR}/Operational", _APPR, eid, {"User": "S-1-5-18"},
+       ("User",), {"user.id": "S-1-5-18"}, False) for eid in (106, 107)],
+    ("wmi-5859", f"{_WMI}/Operational", _WMI, 5859, _EXPLICIT, ("User",), {}, True),
+    *[(f"shell-core-{eid}", f"{_SHELL}/Operational", _SHELL, eid,
+       {"LogonType": "2100227", "TaskName": "Example"}, ("LogonType",), {}, False)
+      for eid in (62170, 62171)],
+    ("user-profile-67", "Microsoft-Windows-User Profile Service/Operational",
+     "Microsoft-Windows-User Profiles Service", 67,
+     {"LogonType": "Regular", "LocalPath": "C:\\Users\\alice", "ProfileType": "0"},
+     ("LogonType",), {}, False),
+    *[(f"defender-{eid}", f"{_DEF}/Operational", _DEF, eid, _SCAN, (),
+       {"user.domain": "NT AUTHORITY", "user.id": "S-1-5-18"}, False) for eid in (1000, 1001)],
+    ("perflib-0", f"{_PERF}/Operational", _PERF, 0, {"CommandLine": "xx WmiApRpl", "Quiet": "0"},
+     ("Image", "CommandLine", "ParentImage"), {}, False),
+]  # fmt: skip
+
+
+def _own_rec(rec, data, user_data):
+    """`rec` with `data` as its payload: EventData, or UserData's element."""
+    if user_data:
+        rec["Event"]["EventData"] = None
+        rec["Event"]["UserData"] = {"Operation_EssStarted": data}
+    else:
+        rec["Event"]["EventData"] = data
+    return rec
+
+
+def _own_want(data, dropped, new, user_data) -> dict:
+    """What the generic rows write from the payload without the sources the
+    id's rows don't read, with the id's own fields."""
+    kept = {k: v for k, v in data.items() if k not in dropped}
+    doc = normalize_event(_own_rec(_gen(None), kept, user_data))
+    return {**{f: v for f, v in doc.items() if f not in HEADER | CONSTANT | RAW}, **new}
+
+
+OWN_CASES = [(name, _own_rec(_rec(eid, channel, provider, None), {**_EVERY, **data}, ud),
+               _own_want({**_EVERY, **data}, dropped, new, ud))
+              for name, channel, provider, eid, data, dropped, new, ud in OWN]  # fmt: skip
+ROWS += [(f"{name}-{field}", rec, field, want)
+         for name, rec, want in OWN_CASES for field, want in want.items()]  # fmt: skip
 IDS = [r[0] for r in ROWS]
 
 
@@ -782,6 +847,28 @@ def test_a_sysmon_id_given_rows_writes_what_it_wrote_before(eid):
     doc = normalize_event(_sysmon(eid, _BASE_DATA))
     got = {f: v for f, v in doc.items() if f not in HEADER | CONSTANT | RAW}
     assert got == {**_BASE_ROWS, **_BASE_DERIVED}
+
+
+# an id given rows of its own writes what the generic rows wrote, but for the
+# fields the misread source gave, and its own fields: nothing else
+@pytest.mark.parametrize("rec, want", [c[1:] for c in OWN_CASES], ids=[c[0] for c in OWN_CASES])
+def test_an_id_given_rows_drops_only_the_misread_field(rec, want):
+    doc = normalize_event(rec)
+    assert {f: v for f, v in doc.items() if f not in HEADER | CONSTANT | RAW} == want
+
+
+# a nested value in a source an id's own row reads writes no field: it stays
+# raw in the event data only
+@pytest.mark.parametrize("channel, provider, eid, data, fields", [
+    (f"{_APPR}/Admin", _APPR, 209, {"User": {"#text": _ACCOUNT}}, ["user.id"]),
+    (f"{_DEF}/Operational", _DEF, 1001,
+     {**_SCAN, "Domain": {"#text": "NT AUTHORITY"}, "SID": ["S-1-5-18"]},
+     ["user.domain", "user.id"]),
+], ids=["appreadiness", "defender"])  # fmt: skip
+def test_a_nested_value_writes_no_field_from_an_ids_own_row(channel, provider, eid, data, fields):
+    doc = normalize_event(_rec(eid, channel, provider, data))
+    assert [f for f in fields if f in doc] == []
+    assert doc["winlog.event_data"] == data
 
 
 # Windows PowerShell 400, 403 and 600 name no <Data> item (measured), so no

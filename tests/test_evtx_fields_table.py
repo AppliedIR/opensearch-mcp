@@ -148,6 +148,8 @@ RECORDS = {
     "N4776": _record(4776, PAYLOADS["N4776"]),
     "K4770": _record(4770, PAYLOADS["K4770"]),
     "W4673": _record(4673, PAYLOADS["W4673"]),
+    # a domain policy changed: the subject who changed it, nothing acted on
+    "D4739": _record(4739, {**_BY, "DomainPolicyChanged": "Password", "DomainName": "WS01"}),
     **{f"X{eid}": _record(eid, PAYLOADS[f"X{eid}"]) for eid in (4625, 4697, 4720, 4738)},
     **{f"A{eid}": _record(eid, payload) for eid, payload in _ACTED.items()},
     **{f"F{eid}": _record(eid, FULL) for eid in _IDS},
@@ -341,6 +343,15 @@ ROWS += [
     ("a-4781-target-id", "A4781", "user.target.id", f"{DOM}-1005"),
     ("a-4781-new-name", "A4781", "user.changes.name", "asmith2"),
     ("a-4781-related", "A4781", "related.user", ["alice", "asmith", "asmith2"]),
+]
+# a domain policy changed (MSL4739): the subject is who acted, never a run-as
+ROWS += [
+    ("p-4739-name", "D4739", "user.name", "alice"),
+    ("p-4739-domain", "D4739", "user.domain", "WS01"),
+    ("p-4739-id", "D4739", "user.id", f"{DOM}-1001"),
+    ("p-4739-logon", "D4739", "winlog.logon.id", "0x30d5f"),
+    ("p-4739-no-effective", "D4739", ("user.effective.name",), ABSENT),
+    ("p-4739-related", "D4739", "related.user", ["alice"]),
 ]
 
 
