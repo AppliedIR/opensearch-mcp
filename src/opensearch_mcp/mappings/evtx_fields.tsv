@@ -114,6 +114,7 @@ Microsoft-Windows-Sysmon/Operational	Microsoft-Windows-Sysmon	*	registry.path	Ta
 Microsoft-Windows-Sysmon/Operational	Microsoft-Windows-Sysmon	*	dns.question.name	QueryName	-	none	MS-SYSMON ECS817-DNS
 Microsoft-Windows-Sysmon/Operational	Microsoft-Windows-Sysmon	1	process.hash.md5	Hashes	-	hashes:MD5	MS-SYSMON ECS817-H
 Microsoft-Windows-Sysmon/Operational	Microsoft-Windows-Sysmon	1	process.hash.sha256	Hashes	-	hashes:SHA256	MS-SYSMON ECS817-H
+Microsoft-Windows-Sysmon/Operational	Microsoft-Windows-Sysmon	1	process.pe.imphash	Hashes	-	hashes:IMPHASH	MS-SYSMON ECS817-PE
 Microsoft-Windows-Sysmon/Operational	Microsoft-Windows-Sysmon	1	process.entity_id	ProcessGuid	-	none	MS-SYSMON ECS817-P
 Microsoft-Windows-Sysmon/Operational	Microsoft-Windows-Sysmon	1	process.pid	ProcessId	-	int	MS-SYSMON ECS817-P
 Microsoft-Windows-Sysmon/Operational	Microsoft-Windows-Sysmon	1	rule.name	RuleName	-	none	MS-SYSMON ECS817-RULE

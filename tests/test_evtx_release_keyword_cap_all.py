@@ -24,8 +24,8 @@ ADDED = [
     "winlog.event_data.TicketOptionsDescription", "winlog.logon.failure.status",
     "winlog.logon.failure.sub_status", "winlog.logon.id",
     "process.entity_id", "process.hash.md5", "rule.name", "registry.path", "dns.question.name",
-    "process.hash.sha256", "process.title", "powershell.file.script_block_id",
-    "powershell.provider.name",
+    "process.hash.sha256", "process.pe.imphash", "process.title",
+    "powershell.file.script_block_id", "powershell.provider.name",
 ]  # fmt: skip
 
 

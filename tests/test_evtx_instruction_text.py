@@ -58,7 +58,8 @@ EXPLAINED = {
 PLAIN_ECS = {
     "destination.domain", "destination.ip", "destination.port", "dns.question.name",
     "dns.resolved_ip", "event.action", "event.category", "process.entity_id",
-    "process.hash.md5", "process.hash.sha256", "registry.path", "rule.name",
+    "process.hash.md5", "process.hash.sha256", "process.pe.imphash", "registry.path",
+    "rule.name",
     "event.kind", "event.module", "event.outcome", "event.provider", "event.type",
     "file.directory", "file.extension", "file.name", "file.path", "log.level",
     "network.protocol", "network.type", "process.args", "process.args_count",

@@ -287,8 +287,11 @@ ROWS = [
     # Hashes is the process's own in Sysmon 1 only; each algorithm it lists
     ("sha256", _sysmon(1, {"Hashes": "MD5=12BBD805189F0097AC8014343A02BCEF,SHA256=AA"}),
      "process.hash.sha256", "aa"),
+    ("imphash", _sysmon(1, {"Hashes": "MD5=12BBD805189F0097AC8014343A02BCEF,IMPHASH=0C68"}),
+     "process.pe.imphash", "0c68"),
     ("hash-not-process", _sysmon(7, {"Hashes": "MD5=12BBD805189F0097AC8014343A02BCEF"}),
      "process.hash.md5", None),
+    ("imphash-not-process", _sysmon(7, {"Hashes": "IMPHASH=0C68"}), "process.pe.imphash", None),
     # the process a Sysmon event is about, in any of its events
     ("entity-id-network", _sysmon(3, {"ProcessGuid": _PGUID}), "process.entity_id", _PGUID),
     ("pid-network", _sysmon(3, {"ProcessId": "4"}), "process.pid", 4),

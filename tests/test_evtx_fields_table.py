@@ -728,7 +728,8 @@ ECS_NEW = [
     "registry.hive", "registry.key", "network.type", "network.protocol", "dns.resolved_ip",
     "related.hosts", "sysmon.dns.status", "registry.data.type", "registry.data.strings",
     "destination.port", "destination.ip", "process.entity_id", "process.hash.md5", "rule.name",
-    "registry.path", "dns.question.name", "process.hash.sha256", "process.title",
+    "registry.path", "dns.question.name", "process.hash.sha256", "process.pe.imphash",
+    "process.title",
     "powershell.file.script_block_id", "powershell.file.script_block_text", "powershell.sequence",
     "powershell.total", "powershell.provider.name",
 ]  # fmt: skip
