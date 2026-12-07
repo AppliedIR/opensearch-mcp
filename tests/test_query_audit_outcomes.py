@@ -215,6 +215,7 @@ FIRST = {
     "sift_common.content_hash.content_hash": "0.6.4",
     "sift_common.file_identity.NotRegularFile": "0.6.4",
     "sift_common.file_identity.hash_file": "0.6.4",
+    "sift_common.file_identity.read_regular": "0.6.5",
     "sift_common.host_gate.host_list_hint": "0.6.4",
     "sift_common.host_identity.spelling": "0.6.4",
     "sift_common.host_identity.unit_locator": "0.6.4",
