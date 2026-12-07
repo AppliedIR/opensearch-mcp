@@ -258,13 +258,17 @@ def _token_items(value) -> list[str] | None:
 
 
 # A %%N token inside other text: N at most 10 digits, with no letter, digit or
-# underscore right after it
+# underscore right after it. A value with a longer run after %% is kept whole.
 _TOKEN = re.compile(r"%%([0-9]{1,10})(?![0-9A-Za-z_])")
+_TOO_LONG = re.compile(r"%%[0-9]{11}")
 
 
 def _holds_tokens(value) -> bool:
-    """Whether a value is only %%N tokens or a string with one in its text."""
-    return bool(_token_items(value)) or (isinstance(value, str) and bool(_TOKEN.search(value)))
+    """Whether a value is only %%N tokens or a string with one in its text,
+    and no %% digit run longer than a message id."""
+    if bool(_token_items(value)):
+        return True
+    return isinstance(value, str) and not _TOO_LONG.search(value) and bool(_TOKEN.search(value))
 
 
 # What a row's transform makes of a source value; None means no value
