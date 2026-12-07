@@ -88,4 +88,5 @@ ECS817-REG	ECS	https://raw.githubusercontent.com/elastic/ecs/v8.17.0/schemas/reg
 ECS817-DNS	ECS	https://raw.githubusercontent.com/elastic/ecs/v8.17.0/schemas/dns.yml
 REFPARSER	PENDING-REFERENCE-PARSER
 CAPTURE-REG	Measured record: Sysmon 15.22 on Windows 10, a known REG_QWORD value set
+CAPTURE-PS	Measured records: Windows PowerShell 5.1 events 400, 403, 600 and 800, their message texts as Windows formats them
 ECS817-PE	ECS	https://raw.githubusercontent.com/elastic/ecs/v8.17.0/schemas/pe.yml

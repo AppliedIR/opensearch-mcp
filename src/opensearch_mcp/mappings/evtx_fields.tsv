@@ -146,3 +146,10 @@ Windows PowerShell	PowerShell	400,403,600	powershell.runspace_id	param3	-	kv:Run
 Windows PowerShell	PowerShell	600	powershell.pipeline_id	param3	-	kv:PipelineId	REFPARSER
 Windows PowerShell	PowerShell	400,403,600	process.command_line	param3	-	kv:HostApplication	REFPARSER ECS817-P
 Windows PowerShell	PowerShell	400,403,600	process.entity_id	param3	-	kv:HostId	REFPARSER ECS817-P
+Windows PowerShell	PowerShell	800	process.title	param2	-	kvctx:HostName	REFPARSER CAPTURE-PS ECS817-P
+Windows PowerShell	PowerShell	800	powershell.engine.version	param2	-	kvctx:EngineVersion	REFPARSER CAPTURE-PS
+Windows PowerShell	PowerShell	800	powershell.process.executable_version	param2	-	kvctx:HostVersion	REFPARSER CAPTURE-PS
+Windows PowerShell	PowerShell	800	powershell.runspace_id	param2	-	kvctx:RunspaceId	REFPARSER CAPTURE-PS
+Windows PowerShell	PowerShell	800	powershell.pipeline_id	param2	-	kvctx:PipelineId	REFPARSER CAPTURE-PS
+Windows PowerShell	PowerShell	800	process.command_line	param2	-	kvctx:HostApplication	REFPARSER CAPTURE-PS ECS817-P
+Windows PowerShell	PowerShell	800	process.entity_id	param2	-	kvctx:HostId	REFPARSER CAPTURE-PS ECS817-P

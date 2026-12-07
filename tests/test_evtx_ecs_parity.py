@@ -146,6 +146,23 @@ _W400_LINES = _wps(400, _details(_ENGINE, app='powershell.exe -Command "a\r\nb"'
 # a command line whose lines look like the block's own keys: they stay its lines
 _FAKE_APP = 'powershell.exe -c "x\r\n\tEngineVersion=9.9\r\n\tRunspaceId=r-fake\r\n\tFoo=1"'
 _W400_FAKE = _wps(400, _details(_ENGINE, app=_FAKE_APP))
+
+
+# Windows PowerShell 800: the pipeline's command line, then its context block,
+# then its details, as three unnamed items; the context block's keys in the
+# order measured on every 800 record, the pipeline's own command line last
+def _w800(app='powershell.exe -NoProfile -Command "Get-Date"', command="Get-Date"):
+    lines = ["DetailSequence=1", "DetailTotal=1", "", "SequenceNumber=33", "",
+             "UserId=EXAMPLE\\user", "HostName=ConsoleHost", "HostVersion=5.1.19041.1",
+             f"HostId={_HID}", f"HostApplication={app}", "EngineVersion=5.1.19041.1",
+             f"RunspaceId={_RID}", "PipelineId=1", "ScriptName=",
+             f"CommandLine={command}"]  # fmt: skip
+    context = "".join(f"\t{line}\r\n" for line in lines)
+    details = 'CommandInvocation(Get-Date): "Get-Date"\r\n'
+    return _rec(800, WPS_CH, WPS, {"Data": [command, context, details], "Binary": "00"})
+
+
+_W800 = _w800()
 # the Kerberos events' readable companions of TicketOptions, TicketEncryptionType, Status
 _TOPT = "winlog.event_data.TicketOptionsDescription"
 _TENC = "winlog.event_data.TicketEncryptionTypeDescription"
@@ -285,8 +302,12 @@ ROWS = [
     ("level-not-a-number", _sys(_sec(4624, {}), Level="high"), "log.level", None),
     ("level-zero", _sys(_sec(4624, {}), Level="0"), "log.level", "information"),
     # Microsoft's standard keyword bits and opcodes, as the cited pages list them
+    # bit 49 (WdiContext): Windows renders no name for it (its metadata's display
+    # name is empty, measured), so none is written
     ("keyword-wdi-context", _sys(_sec(4624, {}), Keywords="0x2000000000000"),
-     "winlog.keywords", ["WDI Context"]),
+     "winlog.keywords", None),
+    ("keyword-wdi-context-with-success",
+     _sys(_sec(4624, {}), Keywords="0x22000000000000"), "winlog.keywords", ["Audit Success"]),
     # holds on the code before this change: bit 52 is Audit Failure alone
     ("keyword-audit-failure-alone", _sys(_sec(4625, {}), Keywords="0x10000000000000"),
      "winlog.keywords", ["Audit Failure"]),
@@ -447,6 +468,15 @@ ROWS = [
     ("host-command-line-key-like", _W400_FAKE, "process.command_line",
      _FAKE_APP.replace("\r\n", "\n")),
     ("engine-version-key-like", _W400_FAKE, "powershell.engine.version", "5.1.19041.1"),
+    # Windows PowerShell 800's context block: the same keys as 400/403/600's
+    ("host-title-800", _W800, "process.title", "ConsoleHost"),
+    ("host-version-800", _W800, "powershell.process.executable_version", "5.1.19041.1"),
+    ("host-id-800", _W800, "process.entity_id", _HID),
+    ("host-command-line-800", _W800, "process.command_line",
+     'powershell.exe -NoProfile -Command "Get-Date"'),
+    ("engine-version-800", _W800, "powershell.engine.version", "5.1.19041.1"),
+    ("runspace-id-800", _W800, "powershell.runspace_id", _RID),
+    ("pipeline-id-800", _W800, "powershell.pipeline_id", "1"),
     ("runspace-id-key-like", _W400_FAKE, "powershell.runspace_id", _RID),
     ("host-title", _rec(400, WPS_CH, WPS, {"Data": ["Available", "None", _HOST]}),
      "process.title", "ConsoleHost"),
@@ -801,6 +831,46 @@ def test_a_long_key_like_command_line_line_normalizes_in_linear_time():
     doc = normalize_event(record)
     assert time.perf_counter() - start < 0.5
     assert doc["powershell.engine.version"] == "5.1.19041.1"
+
+
+_W800_COMMON = {
+    "process.title": "ConsoleHost",
+    "powershell.process.executable_version": "5.1.19041.1",
+    "process.entity_id": _HID,
+    "powershell.engine.version": "5.1.19041.1",
+    "powershell.runspace_id": _RID,
+    "powershell.pipeline_id": "1",
+    "process.command_line": 'powershell.exe -NoProfile -Command "Get-Date"',
+    "process.args": ["powershell.exe", "-NoProfile", "-Command", "Get-Date"],
+    "process.args_count": 4,
+}
+
+
+# its context block's host and engine lines, as 400/403/600's detail block gives
+# them (the same keys; reasoned, as no 800 output was matched), and nothing else
+def test_a_windows_powershell_800_context_block_writes_each_line_once():
+    doc = normalize_event(_w800())
+    assert {f: v for f, v in doc.items() if f not in HEADER | CONSTANT | RAW} == _W800_COMMON
+
+
+# the pipeline's command line, after PipelineId, can span lines; nothing in it
+# is read as a key, whatever key a line names
+_PLANTED_COMMAND = ("x\r\n\tPipelineId=9\r\n\tEngineVersion=9.9\r\n\tRunspaceId=r-fake\r\n"
+                    "\tHostApplication=evil\r\n\tHostName=evil\r\n\tCommandLine=y")  # fmt: skip
+
+
+def test_a_windows_powershell_800_command_text_names_no_key():
+    doc = normalize_event(_w800(command=_PLANTED_COMMAND))
+    assert {f: v for f, v in doc.items() if f not in HEADER | CONSTANT | RAW} == _W800_COMMON
+
+
+# the host's command line in the context block can span lines too, as in 400
+def test_a_windows_powershell_800_host_command_line_spans_lines():
+    doc = normalize_event(_w800(app='powershell.exe -Command "a\r\n\tEngineVersion=2"'))
+    assert (doc["process.command_line"], doc["powershell.engine.version"]) == (
+        'powershell.exe -Command "a\n\tEngineVersion=2"',
+        "5.1.19041.1",
+    )
 
 
 # a full detail block: each of its lines to its field, and the command line split
@@ -1194,7 +1264,7 @@ FILTERHASH = (
 )
 KEYWORDS = {
     "ResponseTime": (281474976710656, "Response Time"),
-    "WdiContext": (562949953421312, "WDI Context"),
+    # WdiContext (562949953421312): no row, as Windows renders no name for it
     "WdiDiagnostic": (1125899906842624, "WDI Diag"),
     "Sqm": (2251799813685248, "SQM"),
     "AuditFailure": (4503599627370496, "Audit Failure"),

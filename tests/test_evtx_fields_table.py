@@ -568,6 +568,16 @@ TRANSFORMS = [
      "\tEngineVersion=5", "x\n\tHostName=evil"),
     ("kv:HostName", "\tHostName=h\n\tHostApplication=x\n\tHostName=evil\n\tEngineVersion=5",
      "h"),
+    # 800's context block is read up to its own CommandLine line, after PipelineId
+    ("kvctx:HostName", "\tHostName=h\n\tHostApplication=x\n\tEngineVersion=5\n\tRunspaceId=r\n"
+     "\tPipelineId=1\n\tCommandLine=a\n\tHostName=evil", "h"),
+    ("kvctx:PipelineId", "\tHostApplication=x\n\tEngineVersion=5\n\tRunspaceId=r\n"
+     "\tPipelineId=1\n\tCommandLine=a\n\tPipelineId=9", "1"),
+    ("kvctx:HostApplication", "\tHostApplication=x\n\tEngineVersion=5\n\tRunspaceId=r\n"
+     "\tPipelineId=1\n\tCommandLine=a\n\tEngineVersion=9\n\tRunspaceId=q\n\tPipelineId=9", "x"),
+    ("kvctx:CommandLine", "\tPipelineId=1\n\tCommandLine=a", None),
+    # a CommandLine line before any PipelineId ends nothing
+    ("kvctx:HostName", "\tCommandLine=a\n\tHostName=h", "h"),
     ("hashes:md5", "MD5=12BBD805189F0097AC8014343A02BCEF,SHA256=AA",
      "12bbd805189f0097ac8014343a02bcef"),
     ("hashes:SHA256", "MD5=12,SHA256=AB", "ab"), ("hashes:imphash", "SHA1=12,IMPHASH=CD", "cd"),

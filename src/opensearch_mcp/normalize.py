@@ -72,6 +72,10 @@ def _kv_block(text: str) -> dict:
     none of the keys written after it repeats. So a line inside it that looks
     like Key=Value, whatever key it names, stays part of it. Linear in the
     block's size."""
+    # A named limit: in a block that lacks one of the keys written after the
+    # command line, a command line line naming that key ends it and gives that
+    # key's value; in a block whose tail repeats one, the earlier copy joins the
+    # command line. Neither was measured; the event data keeps the text as written
     lines = text.split("\n")
     names = [_kv_name(line) for line in lines]
     span = next((i for i, n in enumerate(names) if n in _KV_SPANS), None)
@@ -98,6 +102,26 @@ def _kv_block(text: str) -> dict:
 def _kv(key: str, value) -> str | None:
     """The value of `key` in a Key=Value block (`_kv_block`)."""
     return _kv_block(str(value)).get(key)
+
+
+def _kv_context(key: str, value) -> str | None:
+    """The value of `key` in Windows PowerShell's pipeline context block (event
+    800), read as `_kv` reads the other events' detail block. This block's last
+    key, after PipelineId, is the pipeline's own command line, whose value can
+    span lines (measured: every 800 record, two Windows hosts); the block is
+    read up to it, so nothing in that command line is read as a key. (A
+    PipelineId and a CommandLine line inside the host's command line, which
+    comes first, would end the block there: a named limit.)"""
+    lines = str(value).split("\n")
+    after_pipeline = False
+    for i, line in enumerate(lines):
+        name = _kv_name(line)
+        if name == "PipelineId":
+            after_pipeline = True
+        elif name == "CommandLine" and after_pipeline:
+            lines = lines[:i]
+            break
+    return _kv_block("\n".join(lines)).get(key)
 
 
 def _hash(algo: str, value) -> str | None:
@@ -234,7 +258,7 @@ _TRANSFORMS = {
 # has. A half that source lacks is absent, never taken from the next source.
 _ONE_SOURCE = (_TRANSFORMS["name"], _TRANSFORMS["domain"])
 # The transforms a row names with a parameter, as name:parameter
-_PARAMETERISED = {"kv": _kv, "hashes": _hash}
+_PARAMETERISED = {"kv": _kv, "kvctx": _kv_context, "hashes": _hash}
 
 
 def _code_text(table: dict, value) -> str | None:
@@ -375,8 +399,12 @@ _FIELDS = load_fields_table(_MAPPINGS / "evtx_fields.tsv")
 # The standard keyword bits, levels and opcodes every provider shares, the
 # Security-Auditing task numbers (the audit subcategory each Microsoft event
 # page names, without its leading "Audit ") and each channel's module. A keyword
-# row's cite lists its bit's value and enum name; its text is the display string
-# Windows shows (Event Viewer), measured, not that page's name
+# row's cite lists its bit's value and enum name; its text is the name Windows
+# renders for the bit (a record's rendered keywords, or a provider's keyword
+# display name), measured, not that page's name. Bit 49 (WdiContext) has no
+# row: Windows' metadata gives it no display name, so Windows renders none.
+# Correlation Hint (bit 54) keeps the page's name, reasoned: no record or
+# provider metadata carrying it was found to measure (a named limit)
 _KEYWORD_NAMES = load_constant_table(_MAPPINGS / "evtx_const_keywords.tsv", _code)
 _LEVEL_NAMES = load_constant_table(_MAPPINGS / "evtx_const_levels.tsv", _code)
 _OPCODE_NAMES = load_constant_table(_MAPPINGS / "evtx_const_opcodes.tsv", _code)
