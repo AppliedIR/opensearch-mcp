@@ -94,3 +94,25 @@ def test_an_ip_field_already_keeping_malformed_values_out_is_sent_nothing(caplog
     """The control: an index the shipped template made."""
     result, sent = _catch_up(_evtx_made_before({}), caplog)
     assert (sent, result["unchanged"]) == ([], [EVTX])
+
+
+@pytest.mark.parametrize("field", IPS)
+def test_a_field_the_index_maps_as_no_ip_is_left_as_it_is(field, caplog):
+    """An ip field of the template that an old index maps as a keyword (its
+    values were indexed as text): ignore_malformed is no keyword parameter,
+    and the catch-up sends nothing for it."""
+    old = {field: {"type": "keyword", "ignore_above": 8191}}
+    result, sent = _catch_up(_evtx_made_before(old), caplog)
+    assert (sent, result["unchanged"], result["failed"]) == ([], [EVTX], [])
+    assert not [m for m in caplog.messages if "ignore_malformed" in m]
+
+
+@pytest.mark.parametrize("field", IPS)
+def test_an_ip_field_given_ignore_malformed_keeps_its_other_parameters(field, caplog):
+    """OpenSearch refuses a put that changes any other parameter of a mapped
+    field, so the put sends the index's own parameters with the one added."""
+    have = {"type": "ip", "store": True, "doc_values": False}
+    result, sent = _catch_up(_evtx_made_before({field: have}), caplog)
+    want = mappings._template_props([field], {field: {**have, "ignore_malformed": True}})
+    assert sent == [(EVTX, {"properties": want})]
+    assert (result["patched"], result["failed"]) == ({EVTX: [field]}, [])
