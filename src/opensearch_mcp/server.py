@@ -468,6 +468,16 @@ def _answered_text(e: Exception) -> str | None:
     )
 
 
+def _tool_client():
+    """A client for a tool call: each work request it sends (a search, count,
+    get, write or by-query request) and that request's retries share one
+    limit, so none runs past the gateway's tool limit. Every client server.py
+    makes comes from here."""
+    client = get_client()
+    client.transport.tool_call = True
+    return client
+
+
 def _get_os(by: float | None = None):
     """Get cached OpenSearch client. Health check on first call only.
 
@@ -482,7 +492,7 @@ def _get_os(by: float | None = None):
     global _client, _client_verified, _install_settled, _install_at, _install_cut
     if _client is None:
         try:
-            _client = get_client()
+            _client = _tool_client()
         except FileNotFoundError as e:
             raise RuntimeError(str(e)) from e
     if not _client_verified:
@@ -4241,7 +4251,7 @@ def idx_ingest(
         check_shard_headroom,
     )
 
-    client = get_client()
+    client = _tool_client()
     ok, reason = check_shard_headroom(
         client,
         expected_new_shards=_estimate_new_shards("evtx"),
@@ -5346,7 +5356,7 @@ def _launch_background(
     )
 
     ok, reason = check_shard_headroom(
-        get_client(),
+        _tool_client(),
         expected_new_shards=_estimate_new_shards(subcommand),
         min_headroom_pct=10.0,
     )
@@ -5652,7 +5662,7 @@ def idx_ingest_memory(
     )
 
     ok, reason = check_shard_headroom(
-        get_client(),
+        _tool_client(),
         expected_new_shards=_estimate_new_shards("memory"),
         min_headroom_pct=10.0,
     )

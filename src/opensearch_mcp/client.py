@@ -135,6 +135,11 @@ class _Transport(Transport):
         lambda self, n: setattr(self, "_max_retries", n),
     )
 
+    # A tool call's client (the server's): a work request it sends is given its
+    # limit as a TimeLeft, so its retries share it and end inside the tool
+    # call's. Any other client's (an ingest's) each keep the whole limit.
+    tool_call = False
+
     def perform_request(self, method, url, params=None, body=None, timeout=None, **kw):
         run = _watch.get()
         if run is not None and run.unanswered is not None:
@@ -142,10 +147,13 @@ class _Transport(Transport):
         params = dict(params or {})
         if timeout:  # handed on as the public request_timeout, never as a positional
             params["request_timeout"] = timeout
+        work = any(w in url for w in _WORK)
         if not params.get("request_timeout"):
-            params["request_timeout"] = REQUEST_TIMEOUT if any(w in url for w in _WORK) else 10
+            params["request_timeout"] = REQUEST_TIMEOUT if work else 10
         limit = params["request_timeout"]
         try:
+            if self.tool_call and work and not isinstance(limit, TimeLeft):
+                return self._within(TimeLeft(limit), method, url, params, body, **kw)
             if isinstance(limit, TimeLeft):
                 return self._within(limit, method, url, params, body, **kw)
             return super().perform_request(method, url, params=params, body=body, **kw)
