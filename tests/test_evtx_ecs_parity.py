@@ -1699,12 +1699,38 @@ def test_a_token_the_table_lacks_stays_as_given(value, want):
             doc.get("winlog.event_data.UserAccountControlRaw")) == (want, value)  # fmt: skip
 
 
-@pytest.mark.parametrize("value", ["Alice Smith", "-", "", "%%", "%%12a", "50%%1793",
-                                   "%%1793 and more"])  # fmt: skip
-def test_a_value_that_is_not_all_tokens_stays_as_given_with_no_raw_copy(value):
+@pytest.mark.parametrize("value", ["Alice Smith", "-", "", "%%", "%%12a", "x%%12_ y",
+                                   "%%12345678901 x"])  # fmt: skip
+def test_a_value_with_no_token_stays_as_given_with_no_raw_copy(value):
     doc = normalize_event(_sec(4720, {"DisplayName": value}))
     got = doc["winlog.event_data"].get("DisplayName")
     assert (got, doc.get("winlog.event_data.DisplayNameRaw")) == (value, None)
+
+
+# A value that mixes tokens with other text holds each token's text, the text
+# around them kept exactly as it is, and the value as stored in <Field>Raw
+# (made-up values)
+_MIXED, _MIXED_TEXT = "%%1538: %%1804 x", "READ_CONTROL: Granted by Ownership x"
+
+
+@pytest.mark.parametrize(("eid", "field", "value", "text"), [
+    (4720, "DisplayName", _MIXED, _MIXED_TEXT),
+    (4663, "SampleNote", _MIXED, _MIXED_TEXT),
+    (4663, "SampleNote", "50%%1793\t(%%9999)", "50<value not set>\t(%%9999)"),
+    (4720, "UserAccountControl", "%%2080 x", ["Account Disabled x"]),
+], ids=["a-rows-field", "any-other-field", "around-and-unknown", "flag-list"])  # fmt: skip
+def test_a_value_mixing_tokens_and_text_holds_each_tokens_text(eid, field, value, text):
+    data = {field: value}
+    doc = normalize_event(_sec(eid, data))
+    assert (doc["winlog.event_data"][field], doc.get(f"winlog.event_data.{field}Raw"), data) == (
+        text, value, {field: value})  # fmt: skip
+
+
+def test_a_failure_reason_mixing_tokens_and_text_holds_each_tokens_text():
+    doc = normalize_event(_sec(4625, {"FailureReason": _MIXED}))
+    assert (doc.get("winlog.logon.failure.reason"), doc["winlog.event_data"]["FailureReason"],
+            doc.get("winlog.event_data.FailureReasonRaw")) == (
+        _MIXED_TEXT, _MIXED_TEXT, _MIXED)  # fmt: skip
 
 
 # every %%N token of a Security-Auditing record holds its text, as Winlogbeat
