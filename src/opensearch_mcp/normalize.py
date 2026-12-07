@@ -247,9 +247,12 @@ _APP_HIVE = "\\REGISTRY\\A\\"
 def _token_items(value) -> list[str] | None:
     """A value's %%N message tokens (Windows stores some Security fields as
     the id of a text in the provider's parameter file), split by white space,
-    if the value is only such tokens; else None."""
+    if the value is only such tokens, each N at most 10 digits (a message id
+    is 32-bit); else None."""
     items = str(value).split()
-    ok = all(i[:2] == "%%" and i[2:].isascii() and i[2:].isdigit() for i in items)
+    ok = all(
+        i[:2] == "%%" and 2 < len(i) <= 12 and i[2:].isascii() and i[2:].isdigit() for i in items
+    )
     return items if items and ok else None
 
 
