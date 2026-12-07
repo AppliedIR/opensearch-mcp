@@ -25,7 +25,7 @@ def run(tmp_path, monkeypatch):
     the status (and keeps the exit code in `run.exit`)."""
     monkeypatch.setattr(ingest_status, "_STATUS_DIR", tmp_path / "status")
     monkeypatch.setenv("VHIR_INGEST_RUN_ID", "run-al")
-    monkeypatch.setattr(ingest_status, "_is_process_alive", lambda pid, run_id: True)
+    monkeypatch.setattr(ingest_status, "_is_process_alive", lambda pid, run_id, start=None: True)
     for name in ("_ensure_case_active", "_preflight_shard_capacity", "AuditWriter",
                  "get_client"):  # fmt: skip
         monkeypatch.setattr(cli, name, MagicMock())

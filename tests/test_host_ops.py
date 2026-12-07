@@ -218,7 +218,7 @@ def test_a_count_with_failed_shards_refuses_before_the_journal(case):
 
 def test_a_busy_case_names_the_runs_writing_into_it(case, tmp_path, monkeypatch):
     monkeypatch.setattr(ingest_status, "_STATUS_DIR", tmp_path / "status")
-    monkeypatch.setattr(ingest_status, "_is_process_alive", lambda pid, run_id: True)
+    monkeypatch.setattr(ingest_status, "_is_process_alive", lambda pid, run_id, start=None: True)
     ingest_status.write_status(case.name, os.getpid(), "run-77", "running", [], {}, "t0")
     a = machine(case, "WKS01")
     with hi.case_lock(case, shared=True):
@@ -240,7 +240,7 @@ def test_a_busy_case_names_the_runs_writing_into_it(case, tmp_path, monkeypatch)
 def test_a_busy_case_says_to_ask_again_when_it_is_free(case, tmp_path, monkeypatch, op,
                                                        again, writing):  # fmt: skip
     monkeypatch.setattr(ingest_status, "_STATUS_DIR", tmp_path / "status")
-    monkeypatch.setattr(ingest_status, "_is_process_alive", lambda pid, run_id: True)
+    monkeypatch.setattr(ingest_status, "_is_process_alive", lambda pid, run_id, start=None: True)
     if writing:
         ingest_status.write_status(case.name, os.getpid(), "run-77", "running", [], {}, "t0")
     with hi.case_lock(case, shared=True):

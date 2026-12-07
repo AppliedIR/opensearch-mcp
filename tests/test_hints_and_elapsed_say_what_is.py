@@ -88,7 +88,7 @@ def test_a_case_with_none_of_them_gets_no_hint(fake_os):
 @pytest.fixture
 def status(tmp_path, monkeypatch):
     monkeypatch.setattr(ingest_status, "_STATUS_DIR", tmp_path / "status")
-    monkeypatch.setattr(ingest_status, "_is_process_alive", lambda pid, run_id: True)
+    monkeypatch.setattr(ingest_status, "_is_process_alive", lambda pid, run_id, start=None: True)
 
     def write(state: str, started: str, elapsed: float = 0.0) -> dict:
         done = int(state == "complete")

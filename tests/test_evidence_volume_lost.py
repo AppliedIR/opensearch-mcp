@@ -50,7 +50,7 @@ def scan(tmp_path, monkeypatch, other_device):
     M/dev01/C."""
     monkeypatch.setattr(ingest_status, "_STATUS_DIR", tmp_path / "status")
     monkeypatch.setenv("VHIR_INGEST_RUN_ID", "run-vol")
-    monkeypatch.setattr(ingest_status, "_is_process_alive", lambda pid, run_id: True)
+    monkeypatch.setattr(ingest_status, "_is_process_alive", lambda pid, run_id, start=None: True)
     for name in ("_preflight_shard_capacity", "_ensure_case_active", "AuditWriter", "get_client"):
         monkeypatch.setattr(cli, name, MagicMock())
     monkeypatch.setattr(cli, "_resolve_case_id", lambda c: "c1")

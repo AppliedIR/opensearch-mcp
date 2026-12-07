@@ -39,7 +39,15 @@ def stubs(monkeypatch, tmp_path):
         return proc
 
     monkeypatch.setattr(mappings, "ensure_winlog_pipeline", install)
+    real_run = subprocess.run
+
+    def run(cmd, *a, **k):  # the launch's scope check: no user manager here
+        if cmd[:1] == ["systemd-run"]:
+            return subprocess.CompletedProcess(cmd, 1, b"", b"")
+        return real_run(cmd, *a, **k)
+
     monkeypatch.setattr(subprocess, "Popen", popen)
+    monkeypatch.setattr(subprocess, "run", run)
     monkeypatch.setattr(shard_capacity, "check_shard_headroom", lambda *a, **k: (True, ""))
     case = tmp_path / "cases" / "CASE-T"
     case.mkdir(parents=True)

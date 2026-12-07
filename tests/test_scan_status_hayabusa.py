@@ -41,7 +41,7 @@ def scan(tmp_path, monkeypatch):
     monkeypatch.setenv("VHIR_INGEST_RUN_ID", "run-hb")
     # A real worker is spawned with the run id in its environ, which is how
     # the status sweep knows it's alive; this process got it too late.
-    monkeypatch.setattr(ingest_status, "_is_process_alive", lambda pid, run_id: True)
+    monkeypatch.setattr(ingest_status, "_is_process_alive", lambda pid, run_id, start=None: True)
     evtx = tmp_path / "ev" / "evtx"
     evtx.mkdir(parents=True)
     (evtx / "Security.evtx").write_bytes(b"\0" * 70000)
@@ -233,9 +233,22 @@ def test_a_worker_with_an_inherited_run_id_that_died_is_failed(tmp_path, monkeyp
     assert status["status"] == "failed", status
 
 
-def test_a_live_pid_without_its_inherited_run_id_is_still_failed(tmp_path, monkeypatch):
-    """PID reuse: the pid is alive (this process), but it isn't the worker
-    whose inherited run id the status names."""
+def _recorded_as(start):
+    """The one status record, rewritten as recorded with `start` as its
+    process's start time (None: an earlier version's, with none)."""
+    (path,) = ingest_status._STATUS_DIR.glob("*.json")
+    data = json.loads(path.read_text())
+    data.pop("pid_start", None)
+    if start is not None:
+        data["pid_start"] = start
+    path.write_text(json.dumps(data))
+
+
+@pytest.mark.parametrize("recorded", ["an earlier process's start", "no start (earlier version)"])
+def test_a_live_pid_without_its_inherited_run_id_is_still_failed(tmp_path, monkeypatch, recorded):
+    """PID reuse: the pid is alive (this process), but it isn't the worker the
+    status names: its recorded start time is an earlier process's, or, in an
+    earlier version's record with none, its inherited run id isn't there."""
     monkeypatch.setattr(ingest_status, "_STATUS_DIR", tmp_path / "status")
     monkeypatch.setenv("VHIR_INGEST_RUN_ID", "run-y")
     # recorded as inherited: the run id this process started with
@@ -243,13 +256,19 @@ def test_a_live_pid_without_its_inherited_run_id_is_still_failed(tmp_path, monke
     ingest_status.write_status(
         "c1", os.getpid(), "run-y", "running", [], {}, "2026-10-02T00:00:00Z"
     )
+    own = ingest_status._start_time(os.getpid())
+    _recorded_as(own - 1 if recorded.startswith("an earlier") else None)
     (status,) = srv.idx_ingest_status(case_id="c1")["ingests"]
     assert status["status"] == "failed", status
 
 
-def test_a_launcher_record_keeps_the_run_id_check(tmp_path, monkeypatch):
+@pytest.mark.parametrize("recorded", ["an earlier process's start", "no start (earlier version)"])
+def test_a_launcher_record_for_a_pid_that_isnt_the_worker_is_failed(
+    tmp_path, monkeypatch, recorded
+):
     """Written by another process (the launcher) for a live pid that isn't
-    the worker: the run id check still applies, so it's failed."""
+    the worker: its recorded start time is an earlier process's, or, in an
+    earlier version's record with none, the run id check still applies."""
     import subprocess
 
     monkeypatch.setattr(ingest_status, "_STATUS_DIR", tmp_path / "status")
@@ -259,6 +278,8 @@ def test_a_launcher_record_keeps_the_run_id_check(tmp_path, monkeypatch):
         ingest_status.write_status(
             "c1", other.pid, "run-z", "running", [], {}, "2026-10-02T00:00:00Z"
         )
+        started = ingest_status._start_time(other.pid)
+        _recorded_as(started - 1 if recorded.startswith("an earlier") else None)
         (status,) = srv.idx_ingest_status(case_id="c1")["ingests"]
         assert status["status"] == "failed", status
     finally:

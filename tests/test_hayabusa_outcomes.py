@@ -48,7 +48,7 @@ def scan(tmp_path, monkeypatch):
     returns (status, console)."""
     monkeypatch.setattr(ingest_status, "_STATUS_DIR", tmp_path / "status")
     monkeypatch.setenv("VHIR_INGEST_RUN_ID", "run-hb")
-    monkeypatch.setattr(ingest_status, "_is_process_alive", lambda pid, run_id: True)
+    monkeypatch.setattr(ingest_status, "_is_process_alive", lambda pid, run_id, start=None: True)
     evtx = tmp_path / "ev" / "evtx"
     evtx.mkdir(parents=True)
     (evtx / "Security.evtx").write_bytes(b"\0" * 70000)

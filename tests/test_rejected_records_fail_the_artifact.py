@@ -31,7 +31,7 @@ def scan(tmp_path, monkeypatch):
     detection phase); returns its status."""
     monkeypatch.setattr(ingest_status, "_STATUS_DIR", tmp_path / "status")
     monkeypatch.setenv("VHIR_INGEST_RUN_ID", "run-a6")
-    monkeypatch.setattr(ingest_status, "_is_process_alive", lambda pid, run_id: True)
+    monkeypatch.setattr(ingest_status, "_is_process_alive", lambda pid, run_id, start=None: True)
     root = tmp_path / "ev"
     srum = root / "Windows/System32/sru/SRUDB.dat"
     srum.parent.mkdir(parents=True)

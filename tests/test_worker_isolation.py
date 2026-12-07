@@ -22,7 +22,7 @@ def _spawn_lists():
 
 def test_every_worker_spawn_passes_dash_i_first():
     spawns = list(_spawn_lists())
-    assert len(spawns) == 4  # scan, ingest, enrich-intel, memory
+    assert len(spawns) == 5  # scan, ingest, enrich-intel, memory, the scope starter
     missing = [
         n.lineno
         for n in spawns

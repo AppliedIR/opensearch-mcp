@@ -212,7 +212,7 @@ def scan(tmp_path, monkeypatch):
     monkeypatch.setenv("VHIR_CASES_DIR", str(cases))
     monkeypatch.setattr(ingest_status, "_STATUS_DIR", tmp_path / "status")
     monkeypatch.setenv("VHIR_INGEST_RUN_ID", "run-ez")
-    monkeypatch.setattr(ingest_status, "_is_process_alive", lambda pid, run_id: True)
+    monkeypatch.setattr(ingest_status, "_is_process_alive", lambda pid, run_id, start=None: True)
     for name in ("_preflight_shard_capacity", "_ensure_case_active"):
         monkeypatch.setattr(cli, name, MagicMock())
     (tmp_path / "audit").mkdir()
