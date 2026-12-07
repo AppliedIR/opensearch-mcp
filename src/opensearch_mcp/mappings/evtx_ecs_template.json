@@ -326,7 +326,14 @@
         "related.hosts": {"type": "keyword", "ignore_above": 8191},
         "sysmon.dns.status": {"type": "keyword", "ignore_above": 8191},
         "registry.data.type": {"type": "keyword", "ignore_above": 8191},
-        "registry.data.strings": {"type": "keyword", "ignore_above": 8191}
+        "registry.data.strings": {"type": "keyword", "ignore_above": 8191},
+        "destination.port": {"type": "long"},
+        "destination.ip": {"type": "ip"},
+        "process.entity_id": {"type": "keyword", "ignore_above": 8191},
+        "process.hash.md5": {"type": "keyword", "ignore_above": 8191},
+        "rule.name": {"type": "keyword", "ignore_above": 8191},
+        "registry.path": {"type": "keyword", "ignore_above": 8191},
+        "dns.question.name": {"type": "keyword", "ignore_above": 8191}
       }
     }
   },

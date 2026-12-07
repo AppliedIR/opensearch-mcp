@@ -727,6 +727,8 @@ ECS_NEW = [
     "process.args", "process.args_count", "process.parent.args", "process.parent.args_count",
     "registry.hive", "registry.key", "network.type", "network.protocol", "dns.resolved_ip",
     "related.hosts", "sysmon.dns.status", "registry.data.type", "registry.data.strings",
+    "destination.port", "destination.ip", "process.entity_id", "process.hash.md5", "rule.name",
+    "registry.path", "dns.question.name",
 ]  # fmt: skip
 
 

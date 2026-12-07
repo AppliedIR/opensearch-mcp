@@ -23,6 +23,7 @@ ADDED = [
     "winlog.event_data.TicketEncryptionTypeDescription",
     "winlog.event_data.TicketOptionsDescription", "winlog.logon.failure.status",
     "winlog.logon.failure.sub_status", "winlog.logon.id",
+    "process.entity_id", "process.hash.md5", "rule.name", "registry.path", "dns.question.name",
 ]  # fmt: skip
 
 
