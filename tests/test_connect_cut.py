@@ -110,7 +110,7 @@ def test_a_watched_run_whose_connection_the_deadline_stopped_ends_at_the_time_li
     monkeypatch.setattr(Transport, "perform_request", spy)
     unopened.indices.refresh = lambda **kw: {}  # answered
     monkeypatch.setattr(triage_remote, "gateway_available", lambda: False)
-    monkeypatch.setattr(triage_remote, "_index", lambda ix, at="": f"case-c1-{at}*")
+    monkeypatch.setattr(triage_remote, "_index", lambda ix, at="", deadline=None: f"case-c1-{at}*")
     start = time.monotonic()
     res = triage_remote.enrich_remote(unopened, "c1", deadline=start + LEFT)
     assert LEFT - STEP <= time.monotonic() - start <= LEFT + STEP

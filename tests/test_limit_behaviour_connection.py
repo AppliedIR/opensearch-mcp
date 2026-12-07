@@ -323,7 +323,7 @@ def test_a_name_whose_lookup_fails_raises_what_urllib3_raises(tmp_path, monkeypa
 def _before_the_clear(monkeypatch):
     """The run up to its clear and persistence steps, which answer at once."""
     monkeypatch.setattr(triage_remote, "gateway_available", lambda: False)
-    monkeypatch.setattr(triage_remote, "_index", lambda ix, at="": f"case-c1-{at}*")
+    monkeypatch.setattr(triage_remote, "_index", lambda ix, at="", deadline=None: f"case-c1-{at}*")
     monkeypatch.setattr(triage_remote, "_clear_stamps", lambda *a, **k: {"status": "complete"})
     monkeypatch.setattr(
         triage_remote, "_enrich_registry_persistence", lambda *a, **k: {"status": "complete"}

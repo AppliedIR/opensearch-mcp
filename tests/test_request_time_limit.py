@@ -216,7 +216,9 @@ def test_a_silent_cluster_ends_the_run_at_the_refresh(silent_cluster, sent, monk
     The cluster didn't answer it, so the run ends there: the clear (the real one) and
     every later step are named not started, and nothing more is sent."""
     monkeypatch.setattr(triage_remote, "gateway_available", lambda: False)
-    monkeypatch.setattr(triage_remote, "_index", lambda ix, at="": f"case-c1-{at}*")  # names only
+    monkeypatch.setattr(
+        triage_remote, "_index", lambda ix, at="", deadline=None: f"case-c1-{at}*"
+    )  # names only
     start = time.monotonic()
     res = triage_remote.enrich_remote(srv.get_client(), "c1")
     assert PROBE_LIMIT - STEP <= time.monotonic() - start <= PROBE_LIMIT + STEP
@@ -246,7 +248,7 @@ def test_a_step_the_cluster_does_not_answer_ends_the_run_there(silent_cluster, s
     client = srv.get_client()
     client.indices.refresh = lambda **kw: {}
     monkeypatch.setattr(triage_remote, "gateway_available", lambda: False)
-    monkeypatch.setattr(triage_remote, "_index", lambda ix, at="": f"case-c1-{at}*")
+    monkeypatch.setattr(triage_remote, "_index", lambda ix, at="", deadline=None: f"case-c1-{at}*")
     monkeypatch.setattr(triage_remote, "_clear_stamps", lambda *a: {"status": "complete"})
     start = time.monotonic()
     res = triage_remote.enrich_remote(client, "c1")
@@ -273,7 +275,7 @@ def test_an_unanswered_index_listing_is_named_as_that_step(silent_cluster, sent,
     client.indices.refresh = lambda **kw: {}  # answered
     calls = []
 
-    def index(ix, at=""):
+    def index(ix, at="", deadline=None):
         calls.append(ix)
         if len(calls) == 2 and not isinstance(ix, str):  # the case's names, after the refresh
             case_scope._any_index(ix.client, "case-c1-*")  # its indices.get, as case_read_scope
@@ -309,7 +311,7 @@ def test_a_refused_connection_ends_the_run_and_says_so(refused_cluster, sent, mo
     """A lost or refused connection has no seconds to name: the reason and the refresh's
     entry say the connection failed, with the error, and the run ends there."""
     monkeypatch.setattr(triage_remote, "gateway_available", lambda: False)
-    monkeypatch.setattr(triage_remote, "_index", lambda ix, at="": f"case-c1-{at}*")
+    monkeypatch.setattr(triage_remote, "_index", lambda ix, at="", deadline=None: f"case-c1-{at}*")
     start = time.monotonic()
     res = triage_remote.enrich_remote(srv.get_client(), "c1")
     assert time.monotonic() - start < PROBE_LIMIT - STEP  # refused at once: no limit waited
@@ -334,7 +336,7 @@ def test_a_tool_call_the_cluster_stopped_answering_is_incomplete(silent_cluster,
     client = srv.get_client()
     monkeypatch.setattr(srv, "_get_os", lambda by=None: client)
     monkeypatch.setattr(triage_remote, "gateway_available", lambda: False)
-    monkeypatch.setattr(triage_remote, "_index", lambda ix, at="": f"case-c1-{at}*")
+    monkeypatch.setattr(triage_remote, "_index", lambda ix, at="", deadline=None: f"case-c1-{at}*")
     start = time.monotonic()
     resp = srv.idx_enrich_triage(case_id="c1")
     assert PROBE_LIMIT - STEP <= time.monotonic() - start <= PROBE_LIMIT + STEP
@@ -395,7 +397,7 @@ def test_a_silent_cluster_ends_persistence_at_the_tool_limit(silent_cluster, mon
     monkeypatch.setattr(srv, "_get_os", lambda by=None: client)
     monkeypatch.setattr(srv, "_ENRICH_DEADLINE", TOOL_LIMIT)
     monkeypatch.setattr(triage_remote, "gateway_available", lambda: False)
-    monkeypatch.setattr(triage_remote, "_index", lambda ix, at="": f"case-c1-{at}*")
+    monkeypatch.setattr(triage_remote, "_index", lambda ix, at="", deadline=None: f"case-c1-{at}*")
     monkeypatch.setattr(triage_remote, "_clear_stamps", lambda *a: {"status": "complete"})
     start = time.monotonic()
     res = srv.idx_enrich_triage(case_id="c1")["details"]["registry_persistence"]
@@ -504,7 +506,7 @@ def test_the_persistence_probe_and_rules_reach_the_connection_within_the_deadlin
     wire, monkeypatch
 ):
     os_client, timeouts, extra = wire
-    monkeypatch.setattr(triage_remote, "_index", lambda ix, at="": f"case-c1-{at}*")
+    monkeypatch.setattr(triage_remote, "_index", lambda ix, at="", deadline=None: f"case-c1-{at}*")
     triage_remote._enrich_registry_persistence(os_client, "c1", deadline=time.monotonic() + 5)
     assert "/_search" in timeouts[0][0] and timeouts[0][1] <= 5, timeouts  # the probe, not 10
     assert len(timeouts) > 1 and all(t is not None and t <= 5 for _, t in timeouts), timeouts
@@ -624,7 +626,7 @@ def test_a_persistence_rule_retried_after_a_late_503_ends_at_the_time_limit(
 ):
     client, seen = unavailable(LATE)
     client.search = lambda **kw: {"hits": {"total": {"value": 1}, "hits": []}}  # the probe
-    monkeypatch.setattr(triage_remote, "_index", lambda ix, at="": f"case-c1-{at}*")
+    monkeypatch.setattr(triage_remote, "_index", lambda ix, at="", deadline=None: f"case-c1-{at}*")
     start = time.monotonic()
     res = triage_remote._enrich_registry_persistence(client, "c1", deadline=start + LEFT)
     assert LEFT - STEP <= time.monotonic() - start <= LEFT + STEP
@@ -697,7 +699,7 @@ def test_a_connection_lost_once_ends_the_run_though_a_retry_would_be_answered(
     """A lost connection is unanswered even when the node would answer a retry: the
     refresh is sent once, the run ends there, and nothing more is sent."""
     monkeypatch.setattr(triage_remote, "gateway_available", lambda: False)
-    monkeypatch.setattr(triage_remote, "_index", lambda ix, at="": f"case-c1-{at}*")
+    monkeypatch.setattr(triage_remote, "_index", lambda ix, at="", deadline=None: f"case-c1-{at}*")
     res = triage_remote.enrich_remote(srv.get_client(), "c1")
     assert len(lost_once) == 1 and b"/_refresh" in lost_once[0], lost_once  # sent once
     reason = res["_not_answering"]["reason"]
@@ -731,7 +733,7 @@ def test_a_metadata_timeout_between_the_deadlines_ends_the_run(silent_cluster, s
     """The refresh keeps its own 10 s, a limit not cut to either deadline: its timeout is
     the cluster's, though it comes after the read deadline and before the write deadline."""
     monkeypatch.setattr(triage_remote, "gateway_available", lambda: False)
-    monkeypatch.setattr(triage_remote, "_index", lambda ix, at="": f"case-c1-{at}*")
+    monkeypatch.setattr(triage_remote, "_index", lambda ix, at="", deadline=None: f"case-c1-{at}*")
     start = time.monotonic()
     res = triage_remote.enrich_remote(
         srv.get_client(), "c1", deadline=start + LEFT, write_deadline=start + 60
@@ -752,7 +754,7 @@ def test_a_timeout_cut_to_the_deadline_is_the_time_limit(silent_cluster, sent, m
     client = srv.get_client()
     client.indices.refresh = lambda **kw: {}  # answered
     monkeypatch.setattr(triage_remote, "gateway_available", lambda: False)
-    monkeypatch.setattr(triage_remote, "_index", lambda ix, at="": f"case-c1-{at}*")
+    monkeypatch.setattr(triage_remote, "_index", lambda ix, at="", deadline=None: f"case-c1-{at}*")
     start = time.monotonic()
     res = triage_remote.enrich_remote(client, "c1", deadline=start + LEFT)
     assert LEFT - STEP <= time.monotonic() - start <= LEFT + STEP
