@@ -79,14 +79,17 @@ def scope_of(case_id: str = "") -> CaseScope:
     )
 
 
-def legacy_expression(scope: CaseScope, artifact_type: str = "", client=None) -> str:
+def legacy_expression(
+    scope: CaseScope, artifact_type: str = "", client=None, deadline: float | None = None
+) -> str:
     """The case's pre-0.6.4 indices (of one type), as an expression: "" when it
     has none to read.
 
     With a client, the indices are listed in this call, and a longer case id
     is excluded only when it has pre-0.6.4 indices: an exclusion that matches
     nothing fails a request made with allow_no_indices=False. When they
-    can't be listed, every longer case id is excluded.
+    can't be listed, every longer case id is excluded. `deadline`: as in
+    case_read_scope.
     """
     if scope.naming_version != 1 or not scope.legacy_id:
         return ""
@@ -95,33 +98,64 @@ def legacy_expression(scope: CaseScope, artifact_type: str = "", client=None) ->
     token = f"{sanitize_index_component(artifact_type)}-" if artifact_type else ""
     include = f"{scope.legacy_prefix}{token}*"
     longer = sorted(_longer_prefixes(scope))
-    names = _index_names(client, include) if client is not None else None
+    names = _index_names(client, include, deadline) if client is not None else None
     if names is not None:
         longer = [p for p in longer if any(n.startswith(p) for n in names)]
     return ",".join([include, *(f"-{p}*" for p in longer)])
 
 
-def _index_names(client, pattern: str) -> list[str] | None:
+class ScopeTimeLimit(TimeoutError):
+    """The time limit passed before the case's indices were listed."""
+
+
+def _listing(client, pattern: str, deadline: float | None):
+    """The open indices matching `pattern`. With a deadline (a time.monotonic()
+    value), the listing waits only for what is left of it, none starts with
+    under a second left, and one that fails once it has passed is a stop: both
+    raise ScopeTimeLimit."""
+    kw = {}
+    if deadline is not None:
+        left = deadline - time.monotonic()
+        if left < 1:
+            raise ScopeTimeLimit("the time limit passed before the case's indices were listed")
+        kw["request_timeout"] = TimeLeft(min(10.0, left), deadline)
+    try:
+        return client.indices.get(index=pattern, expand_wildcards="open", **kw)
+    except Exception as e:
+        if deadline is not None and time.monotonic() >= deadline:
+            raise ScopeTimeLimit(str(e)) from e
+        raise
+
+
+def _index_names(client, pattern: str, deadline: float | None = None) -> list[str] | None:
     """Open indices matching `pattern`; None when they can't be listed."""
     try:
-        return list(client.indices.get(index=pattern, expand_wildcards="open"))
+        return list(_listing(client, pattern, deadline))
+    except ScopeTimeLimit:
+        raise
     except Exception:
         return None
 
 
-def case_read_scope(case_id: str = "", client=None, artifact_type: str = "") -> str:
+def case_read_scope(
+    case_id: str = "", client=None, artifact_type: str = "", deadline: float | None = None
+) -> str:
     """The index expression of a case (or of one artifact type in it):
-    `case-<c12>-*`, plus its pre-0.6.4 indices for a case from before 0.6.4."""
+    `case-<c12>-*`, plus its pre-0.6.4 indices for a case from before 0.6.4.
+
+    deadline (a time.monotonic() value): each listing of the indices waits only
+    for what is left of it, and one it stops raises ScopeTimeLimit; none, and
+    each keeps the client's own limit."""
     scope = scope_of(case_id)
     token = f"{sanitize_index_component(artifact_type)}-" if artifact_type else ""
     new = f"{scope.prefix}{token}*" if scope.c12 else ""
-    old = legacy_expression(scope, artifact_type, client)
+    old = legacy_expression(scope, artifact_type, client, deadline)
     # A wildcard that matches nothing fails a request made with
     # allow_no_indices=False: name each part only when it matches something,
     # and the case's own when neither does.
     if client is not None:
-        new_ok = bool(new) and _any_index(client, new)
-        old_ok = bool(old) and _any_index(client, old)
+        new_ok = bool(new) and _any_index(client, new, deadline)
+        old_ok = bool(old) and _any_index(client, old, deadline)
         if new_ok or old_ok:
             new, old = (new if new_ok else ""), (old if old_ok else "")
     parts = [p for p in (new, old) if p]
@@ -130,11 +164,13 @@ def case_read_scope(case_id: str = "", client=None, artifact_type: str = "") -> 
     return ",".join(parts)
 
 
-def _any_index(client, pattern: str) -> bool:
+def _any_index(client, pattern: str, deadline: float | None = None) -> bool:
     """Whether `pattern` matches an open index (exists() answers true for a
     wildcard that matches none)."""
     try:
-        found = client.indices.get(index=pattern, expand_wildcards="open")
+        found = _listing(client, pattern, deadline)
+    except ScopeTimeLimit:
+        raise
     except Exception:
         return True
     return bool(found) if isinstance(found, dict) else True

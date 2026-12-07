@@ -218,14 +218,37 @@ class _CaseIndices:
         self.case_id, self.client = case_id, client
 
 
-def _index(case_ix: _CaseIndices | str, artifact_type: str = "") -> str:
+def _index(
+    case_ix: _CaseIndices | str, artifact_type: str = "", deadline: float | None = None
+) -> str:
     """The case's indices of `artifact_type` (all of them when empty); a
-    bare case id reads without the client, so no pre-0.6.4 alias members."""
+    bare case id reads without the client, so no pre-0.6.4 alias members.
+    deadline: each listing keeps to it (case_scope.case_read_scope)."""
     from opensearch_mcp.case_scope import case_read_scope
 
     if isinstance(case_ix, str):
         return case_read_scope(case_ix, None, artifact_type=artifact_type)
-    return case_read_scope(case_ix.case_id, case_ix.client, artifact_type=artifact_type)
+    return case_read_scope(
+        case_ix.case_id, case_ix.client, artifact_type=artifact_type, deadline=deadline
+    )
+
+
+_LIMIT_PASSED = (
+    "not started: the tool call's time limit had passed. Tell the examiner; "
+    "the stamps come from the post-ingest background enrichment, if it ran"
+)
+
+
+def _listing_stop(before: str) -> dict:
+    """A step the tool call's time limit stopped while it listed the case's indices."""
+    return {
+        "status": "failed",
+        "reason": (
+            f"stopped at the tool call's time limit while listing the case's indices, {before}. "
+            "Tell the examiner; the stamps come from the post-ingest background enrichment, "
+            "if it ran"
+        ),
+    }
 
 
 _NOT_ANSWERING = "not started: cluster not answering"
@@ -326,7 +349,7 @@ def unfinished(results: dict) -> tuple[dict[str, str], dict[str, str]]:
 def _enrich(client, case_id, on_progress, audit, deadline, write_deadline, run) -> dict:
     """enrich_remote's run, watched by `run`."""
     from opensearch_mcp import ops
-    from opensearch_mcp.case_scope import CaseScopeError, scope_of
+    from opensearch_mcp.case_scope import CaseScopeError, ScopeTimeLimit, scope_of
 
     try:
         scope_of(case_id)
@@ -346,23 +369,42 @@ def _enrich(client, case_id, on_progress, audit, deadline, write_deadline, run) 
     case_ix = _CaseIndices(case_id, client)
     results: dict = {"_reference_op": ref}
 
-    # Refresh indices so aggregations see all recently ingested docs
+    # Refresh indices so aggregations see all recently ingested docs. The listings
+    # that name them keep to the limit too: one it stops ends the call there.
+    def listing_stopped(before: str) -> dict:
+        results["_mapped"] = [{"index": _index(case_id), "error": _NOT_STARTED}]
+        results["_stopped"] = _listing_stop(before)
+        return results
+
     try:
-        client.indices.refresh(index=_index(case_ix), request_timeout=10)  # best effort
+        pattern = _index(case_ix, deadline=deadline)
+    except ScopeTimeLimit:
+        return listing_stopped("before any value was checked")
+    try:
+        client.indices.refresh(index=pattern, request_timeout=10)  # best effort
     except Exception:
         pass
     # best effort, but one the cluster didn't answer ends the run
     if _ended(results, run, case_id, "the index refresh before the checks", "_refresh"):
         return results
 
-    every = _index(case_ix)  # the case's indices, mapped below
+    try:
+        every = _index(case_ix, deadline=deadline)  # the case's indices, mapped below
+    except ScopeTimeLimit:
+        return listing_stopped("before any value was checked")
     if _ended(results, run, case_id, "reading the case's index names"):  # its listings
         return results
 
     # Stamps this version no longer writes are removed (events other than process
     # creation and 7045, and values of a service key other than ImagePath);
     # everything else is re-stamped below.
-    results["_cleared"] = _clear_stamps(client, case_ix, deadline)
+    try:
+        results["_cleared"] = _clear_stamps(client, case_ix, deadline)
+    except ScopeTimeLimit:  # its listings come before its first clear: nothing was cleared
+        results["_mapped"] = [{"index": every, "error": _NOT_STARTED}]  # named, not done
+        before = "before clearing retired stamps or checking any value"
+        results["_cleared"] = _listing_stop(before)
+        return results
     if _ended(results, run, case_id, "clearing retired stamps"):
         return results
     if deadline is not None and time.monotonic() >= deadline:  # nothing after it can start
@@ -428,10 +470,17 @@ def _enrich(client, case_id, on_progress, audit, deadline, write_deadline, run) 
         ("tasks", "tasks", "task.command", "*"),
         ("vol_dlls", "vol-dlllist", "Path.keyword", "*"),
     ]:
+        try:  # the listing that names its indices keeps to the limit too
+            index_pattern = _index(case_ix, suffix, deadline=deadline)
+        except ScopeTimeLimit:  # the reply its check gives when stopped before a page
+            results[name] = _unread(
+                _loop_result(0, False, **_file_counts(name == "tasks"), enriched=0), _NoPage
+            )
+            continue
         results[name] = _enrich_file_artifact(
             client,
             case_ix,
-            index_pattern=_index(case_ix, suffix),
+            index_pattern=index_pattern,
             path_field=field,
             artifact_name=name,
             query=query,
@@ -446,14 +495,15 @@ def _enrich(client, case_id, on_progress, audit, deadline, write_deadline, run) 
             return results
 
     # Service enrichment (check_service): name plus executable, each doc's own pair.
-    # None starts after the time limit; one running at it reads no further page and
-    # asks no further service, and each stamp write starts and ends before the write limit.
-    for name, index, query, extract in [
-        ("evtx_svc", _index(case_ix, "evtx"), {"term": {"event.code": 7045}}, _svc_from_7045),
-        ("vol_svcs", _index(case_ix, "vol-svcscan"), {"match_all": {}}, _svc_from_svcscan),
+    # None starts, nor lists its indices, after the time limit; one running at it reads
+    # no further page and asks no further service, and each stamp write starts and ends
+    # before the write limit.
+    for name, suffix, query, extract in [
+        ("evtx_svc", "evtx", {"term": {"event.code": 7045}}, _svc_from_7045),
+        ("vol_svcs", "vol-svcscan", {"match_all": {}}, _svc_from_svcscan),
         (
             "registry_svcs",
-            _index(case_ix, "registry"),
+            "registry",
             {
                 "bool": {
                     "must": [
@@ -466,13 +516,12 @@ def _enrich(client, case_id, on_progress, audit, deadline, write_deadline, run) 
         ),
     ]:
         if deadline is not None and time.monotonic() >= deadline:
-            results[name] = {
-                "status": "failed",
-                "reason": (
-                    "not started: the tool call's time limit had passed. Tell the examiner; "
-                    "the stamps come from the post-ingest background enrichment, if it ran"
-                ),
-            }
+            results[name] = {"status": "failed", "reason": _LIMIT_PASSED}
+            continue
+        try:
+            index = _index(case_ix, suffix, deadline=deadline)
+        except ScopeTimeLimit:
+            results[name] = {"status": "failed", "reason": _LIMIT_PASSED}
             continue
         results[name] = _enrich_services(
             client,
@@ -611,7 +660,7 @@ def _enrich_file_artifact(
     verdicts: dict = {}
     consecutive_failures = 0
     succeeded = False
-    counts = {"checked": 0, **({"not_checked": 0} if command_line else {})}
+    counts = _file_counts(command_line)
     last = None
     docs, read_all = 0, True
     for bucket in pages:
@@ -854,6 +903,17 @@ def _unread(result: dict, pages) -> dict:
     return {**result, "status": "failed", "reason": reason}
 
 
+def _file_counts(command_line: bool) -> dict:
+    """A file artifact's counts before its first value."""
+    return {"checked": 0, **({"not_checked": 0} if command_line else {})}
+
+
+class _NoPage:
+    """The pages of a read the time limit stopped before the first."""
+
+    error, stopped = None, True
+
+
 def _batch_stamp_verdicts(
     client: OpenSearch,
     index_pattern: str,
@@ -993,6 +1053,9 @@ _AMCACHE_HASH_LIMIT = 31457280  # Amcache's SHA1 covers only the first 30 MiB of
 
 
 def _clear_stamps(client, case_ix, deadline=None):
+    """Remove the stamps this version no longer writes. Its listings keep to
+    `deadline` and come before the first clear: one the limit stops raises
+    ScopeTimeLimit with nothing cleared."""
     script = {
         "source": "for (f in params.f) { ctx._source.remove(f) }",
         "lang": "painless",
@@ -1001,7 +1064,7 @@ def _clear_stamps(client, case_ix, deadline=None):
     stamped = {"exists": {"field": "triage.checked"}}
     scopes = [
         (
-            _index(case_ix, "evtx"),
+            _index(case_ix, "evtx", deadline=deadline),
             {
                 "bool": {
                     "filter": [stamped],
@@ -1010,7 +1073,7 @@ def _clear_stamps(client, case_ix, deadline=None):
             },
         ),
         (
-            _index(case_ix, "registry"),
+            _index(case_ix, "registry", deadline=deadline),
             {
                 "bool": {
                     "filter": [stamped, {"wildcard": {"KeyPath.keyword": "*\\\\Services\\\\*"}}],
@@ -1512,14 +1575,17 @@ def _enrich_registry_run_keys(
     RunServicesOnce) with check_file: each value, and the executable it starts.
     A value over 256 characters has no keyword term, so the aggregation can't
     read it: those are counted (`too_long`) and fail the step."""
-    index = _index(case_ix, "registry")
+    from opensearch_mcp.case_scope import Distinct, ScopeTimeLimit
+
+    try:  # a listing the limit stopped is a read stopped before its first page
+        index = _index(case_ix, "registry", deadline=deadline)
+    except ScopeTimeLimit:
+        return _unread(_loop_result(0, False, checked=0, enriched=0), _NoPage)
     run_keys = [
         {"wildcard": {"KeyPath.keyword": f"*\\\\{key}"}}
         for key in ("Run\\\\*", "Run", "RunOnce", "RunOnce\\\\*", "RunOnceEx\\\\*",
                     "RunServices", "RunServicesOnce")
     ]  # fmt: skip
-    from opensearch_mcp.case_scope import Distinct
-
     query = {
         "bool": {
             "should": run_keys,
@@ -1666,9 +1732,12 @@ def _enrich_registry_check_file(
 
     Used for R15 (Active Setup StubPath) and R17 (NetSh helper DLLs).
     """
-    from opensearch_mcp.case_scope import Distinct
+    from opensearch_mcp.case_scope import Distinct, ScopeTimeLimit
 
-    index = _index(case_ix, "registry")
+    try:  # a listing the limit stopped is a read stopped before its first page
+        index = _index(case_ix, "registry", deadline=deadline)
+    except ScopeTimeLimit:
+        return _unread(_loop_result(0, False, checked=0, enriched=0), _NoPage)
     query = {"bool": {"must": [query_body, {"exists": {"field": value_field}}]}}
     sources = [{"v": {"terms": {"field": f"{value_field}.keyword"}}}]
     pages = Distinct(client, index, sources, query, deadline=deadline, allow_no_indices=False)
@@ -1791,9 +1860,14 @@ def _enrich_registry_persistence(client, case_ix, on_progress=None, deadline=Non
 
     No gateway calls — queries OpenSearch directly. Runs even when
     gateway is unavailable. With a deadline (a time.monotonic() value), no
-    rule starts after it and none runs past it.
+    rule starts after it and none runs past it; a listing it stopped starts none.
     """
-    index = _index(case_ix, "registry")
+    from opensearch_mcp.case_scope import ScopeTimeLimit
+
+    try:
+        index = _index(case_ix, "registry", deadline=deadline)
+    except ScopeTimeLimit:
+        return {"status": "failed", "reason": _LIMIT_PASSED}
     total_updated = 0
     rules_failed = 0
     no_data: list[str] = []
