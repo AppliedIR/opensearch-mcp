@@ -3,6 +3,8 @@
 import contextlib
 import contextvars
 import http.client
+import socket
+import sys
 import time
 from pathlib import Path
 
@@ -15,8 +17,15 @@ from opensearchpy import (
     TransportError,
     Urllib3HttpConnection,
 )
-from urllib3 import Timeout
-from urllib3.exceptions import ConnectTimeoutError, NewConnectionError
+from urllib3 import HTTPSConnectionPool, Timeout
+from urllib3.connection import HTTPConnection, HTTPSConnection
+from urllib3.exceptions import ConnectTimeoutError, LocationParseError, NewConnectionError
+from urllib3.util.connection import allowed_gai_family
+
+try:  # urllib3 2 says a failed lookup as its own error; 1.26 as NewConnectionError
+    from urllib3.exceptions import NameResolutionError
+except ImportError:
+    NameResolutionError = None
 
 from opensearch_mcp.paths import vhir_dir
 
@@ -33,8 +42,8 @@ http.client._MAXHEADERS = max(http.client._MAXHEADERS, 100_000)
 REQUEST_TIMEOUT = 120
 _WORK = "/_search /_count /_doc/ /_mget /_bulk _by_query /_tasks/ /_field_caps".split()
 
-# Seconds opening a connection to the cluster may take, within the request's own limit.
-# Named limit: a host name with several addresses may take up to 10 s per address.
+# Seconds opening a connection to the cluster may take, within the request's own limit:
+# one limit for every address of the host's name and the TLS handshake together.
 CONNECT_TIMEOUT = 10
 
 
@@ -184,21 +193,160 @@ class _Transport(Transport):
             _one_attempt.reset(token)
 
 
+# The monotonic time the request attempt being sent on this thread must end by: set by
+# _Connection.perform_request around its one urllib3 call, None outside it.
+_attempt_end: contextvars.ContextVar = contextvars.ContextVar("attempt_end", default=None)
+
+# A socket timeout of 0 makes the socket non-blocking: with nothing left, this one ends a step.
+_NOTHING_LEFT = 0.001
+
+
+def _attempt_left() -> float | None:
+    """What is left of the request attempt being sent on this thread; None outside one."""
+    end = _attempt_end.get()
+    return None if end is None else max(end - time.monotonic(), _NOTHING_LEFT)
+
+
+class _ConnectsWithin:
+    """Inside a request attempt (_attempt_end), CONNECT_TIMEOUT limits only establishing
+    the connection: the TCP connect and, for HTTPS, the TLS handshake. It is one limit,
+    within the attempt's, from the first address tried to the end of the handshake: each
+    address, and the handshake, gets only what is left of it. Once established, sending
+    the body has what is left of the attempt's limit, on a new connection or one used
+    again; urllib3 then gives the reply what is left (its Timeout total). A connection not
+    established in time, TCP or TLS, is a host that is unreachable: urllib3's
+    ConnectTimeoutError, which opensearch-py raises as its ConnectionError and retries,
+    never a reply that came late, since no request was sent. Outside an attempt (urllib3
+    called directly) the connection is urllib3's own, with the Timeout it is given."""
+
+    def connect(self):
+        left = _attempt_left()
+        if left is None:
+            return super().connect()
+        whole = self.timeout
+        self.timeout = min(CONNECT_TIMEOUT, left)  # read now: the limit in force
+        try:
+            super().connect()
+        except socket.timeout as e:  # the TLS handshake: a TCP connect raises its own
+            raise ConnectTimeoutError(
+                self, f"Connection to {self.host} timed out. (connect timeout={self.timeout})"
+            ) from e
+        finally:
+            self.timeout = whole
+        self.sock.settimeout(_attempt_left())  # a send started in http.client has this
+
+    def request(self, *args, **kw):
+        left = _attempt_left()
+        if left is not None:
+            self.timeout = left  # urllib3 gives the socket this for the send
+        return super().request(*args, **kw)
+
+    def _new_conn(self):
+        """Each address in turn, tried as urllib3's create_connection tries it,
+        but given only what is left of the one limit; the socket returned keeps
+        what is then left, for the TLS handshake. Past the limit, no address is
+        tried: the host is unreachable. The name is looked up once: a lookup
+        that fails raises what urllib3 raises for it, and is never retried."""
+        if _attempt_end.get() is None:
+            return super()._new_conn()
+        limit = self.timeout
+        host = self._dns_host
+        if host.startswith("["):
+            host = host.strip("[]")
+        try:
+            host.encode("idna")
+        except UnicodeError:
+            raise LocationParseError(f"'{host}', label empty or too long") from None
+        try:
+            found = socket.getaddrinfo(host, self.port, allowed_gai_family(), socket.SOCK_STREAM)
+        except socket.gaierror as e:
+            if NameResolutionError is not None:
+                raise NameResolutionError(self.host, self, e) from e
+            raise NewConnectionError(self, f"Failed to establish a new connection: {e}") from e
+        except OSError as e:
+            raise NewConnectionError(self, f"Failed to establish a new connection: {e}") from e
+        end = time.monotonic() + limit
+        failed = None
+        for family, kind, proto, _, address in found:
+            left = end - time.monotonic()
+            if left <= 0:
+                failed = None
+                break
+            sock = None
+            try:
+                sock = socket.socket(family, kind, proto)
+                for option in self.socket_options or ():
+                    sock.setsockopt(*option)
+                sock.settimeout(left)
+                if self.source_address:
+                    sock.bind(self.source_address)
+                sock.connect(address)
+                left = end - time.monotonic()
+                if left <= 0:
+                    raise socket.timeout("connected after the limit")
+            except OSError as e:
+                if sock is not None:
+                    sock.close()
+                failed = e
+                continue
+            sock.settimeout(left)  # the TLS handshake has what is left
+            sys.audit("http.client.connect", self, self.host, self.port)
+            return sock
+        if found and (failed is None or isinstance(failed, socket.timeout)):
+            raise ConnectTimeoutError(
+                self, f"Connection to {self.host} timed out. (connect timeout={limit})"
+            ) from failed
+        raise NewConnectionError(
+            self, f"Failed to establish a new connection: {failed or 'no address found'}"
+        ) from failed
+
+
+class _HTTP(_ConnectsWithin, HTTPConnection):
+    pass
+
+
+class _HTTPS(_ConnectsWithin, HTTPSConnection):
+    pass
+
+
 class _Connection(Urllib3HttpConnection):
     """The connection the client sends through. A request's limit is the whole of each
-    attempt, handed to urllib3 as its public Timeout `total`: opening the connection may
-    take CONNECT_TIMEOUT of it at most, and the wait for the answer gets what is left, so
-    neither runs past the limit (a TimeLeft's deadline). A connection not opened in time
-    is a lost connection: the cluster isn't answering (RunWatch)."""
+    attempt, handed to urllib3 as its public Timeout `total`, and kept for the attempt
+    (_attempt_end) on this thread while urllib3 sends it: opening the connection may take
+    CONNECT_TIMEOUT of it at most, sending the body and waiting for the answer get what is
+    left, so none runs past the limit (a TimeLeft's deadline). A connection not opened in
+    time, TCP or TLS, is a lost connection: the cluster isn't answering (RunWatch). Each
+    pool opensearch-py makes, at the start or after a close, connects through
+    _ConnectsWithin."""
+
+    @property
+    def pool(self):
+        return self.__dict__.get("_connects_within_pool")
+
+    @pool.setter
+    def pool(self, pool):
+        if pool is not None:
+            pool.ConnectionCls = _HTTPS if isinstance(pool, HTTPSConnectionPool) else _HTTP
+        self.__dict__["_connects_within_pool"] = pool
 
     def perform_request(self, method, url, params=None, body=None, timeout=None, **kw):
-        if isinstance(timeout, (int, float)) and not isinstance(timeout, bool):
-            # Named limit: a stalled TLS handshake ends as a late reply, not a lost connection.
-            connect = min(CONNECT_TIMEOUT, timeout)
-            timeout = Timeout(total=timeout, connect=connect, read=timeout)
-        return super().perform_request(
-            method, url, params=params, body=body, timeout=timeout, **kw
-        )
+        if not isinstance(timeout, (int, float)) or isinstance(timeout, bool):
+            return super().perform_request(
+                method, url, params=params, body=body, timeout=timeout, **kw
+            )
+        connect = min(CONNECT_TIMEOUT, timeout)
+        token = _attempt_end.set(time.monotonic() + timeout)
+        try:
+            return super().perform_request(
+                method,
+                url,
+                params=params,
+                body=body,
+                timeout=Timeout(total=timeout, connect=connect, read=timeout),
+                **kw,
+            )
+        finally:
+            _attempt_end.reset(token)
 
 
 def get_client(config_path: Path | None = None) -> OpenSearch:
