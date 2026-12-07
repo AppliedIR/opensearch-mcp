@@ -286,7 +286,7 @@ _TRANSFORMS = {
     "registry_type": _registry_type,
     "registry_dword": _registry_dword,
     "sacl": _sacl,
-    # a value of %%N message tokens as stored (a tokens row's text beside it)
+    # a value holding %%N message tokens, as stored (a tokens row's text beside it)
     "tokens_raw": lambda v: v if _holds_tokens(v) else None,
     "const": None,  # the row's sources are the value, always a list
 }
