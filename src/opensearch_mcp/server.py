@@ -1992,6 +1992,9 @@ _HIT_IDS = frozenset({"_id", "_index"})  # a hit's, in each entry of idx_search:
 _AGAIN = "this tool returns them from its offset parameter set to this reply's next_offset"
 _NARROW = ("ask this tool for fewer, by the parameters its description gives for how much "
            "it returns")  # fmt: skip
+_ONE_CUT = "the entry returned is cut deeper to fit, the rest of each value or name cut left out"
+_ONE_HELD = "this reply's _note says where each value cut is whole, or that no place holds it"
+_HIT_HELD = "its _index and _id are whole: idx_get_event returns it whole by them"
 _OWN_KEYS = ("next_offset returned page_note too_large audit_id _cut _cut_names _note "
              "_as_json_text").split()  # fmt: skip
 
@@ -2132,12 +2135,14 @@ def _fit_pages(
     listed="",
     one=True,
     named=False,
+    held="",
 ) -> tuple[dict, int | None]:
     """build(n), n of its most entries, cut to REPLY_BYTES by the steps below while over, by size;
     with the entries kept (None: not cut). `how` names or counts them; `narrow`: ask for less;
     `listed`: the key of the list a page's returned counts, when not its n entries; `one`: no page
-    is empty while one entry, cut, fits; `named`: an entry left out is named in the reply, so
-    that one entry is cut deeper only in its own lists, never the reply's own fields."""
+    is empty while one entry, cut, fits, its page_note saying so and `held`, where it is whole
+    (else _ONE_HELD); `named`: an entry left out is named in the reply, so that one entry is cut
+    deeper only in its own lists, never the reply's own fields."""
 
     def page(n: int) -> dict:
         if n == most or how is None:  # None: build(n) says itself what it cut
@@ -2168,12 +2173,15 @@ def _fit_pages(
         return out, kept
     if one and most:  # one entry cut deeper, the rest from its next_offset, before none
         first, none = page(1), page(0) if named else {}
-        held = [k for k, x in first.items() if isinstance(x, list) and x != none.get(k)]
+        lists = [k for k, x in first.items() if isinstance(x, list) and x != none.get(k)]
+        said = f"{_ONE_CUT}; {held or _ONE_HELD}"  # after the page's own note, if any
+        first = {**first, "page_note": f"{first['page_note']}; {said}" if "page_note" in first
+                 else said}  # fmt: skip
 
         def deeper(k: int) -> dict:  # named: the reply's own fields stay as cut to top
             if not named:  # nothing names it if left out: the whole page cut deeper
                 return cut(first, _CUT_FLOOR + k)
-            return cut(first, top, deep=dict.fromkeys(held, _CUT_FLOOR + k))
+            return cut(first, top, deep=dict.fromkeys(lists, _CUT_FLOOR + k))
 
         got, _ = fit_reply(deeper, top - _CUT_FLOOR, size)
         if size(got) <= REPLY_BYTES:
@@ -2243,8 +2251,8 @@ def _logged_query(
 
     def fit(say, build=build) -> tuple[dict, int | None]:  # cut with say's words, then those whole
         out, kept = _fit_pages(build, most, offset, *how, size=lambda r: _reply_bytes(say({**r})),
-                               cut=cut, narrow=narrow, one=bare in (None, build),
-                               named=bool(hits))  # fmt: skip
+                               cut=cut, narrow=narrow, one=bare in (None, build), named=bool(hits),
+                               held=_HIT_HELD * bool(hits and items))  # fmt: skip
         if kept == 0 and most and bare not in (None, build):  # no entry fits with the hosts
             return fit(say, bare)
         if kept == 0 and hits:  # each hit not returned, by what idx_get_event takes
