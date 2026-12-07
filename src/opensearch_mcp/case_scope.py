@@ -22,7 +22,7 @@ from pathlib import Path
 
 import yaml
 
-from opensearch_mcp.client import REQUEST_TIMEOUT, TimeLeft
+from opensearch_mcp.client import REQUEST_TIMEOUT, TimeLeft, cut_by_time_limit
 from opensearch_mcp.paths import sanitize_index_component
 
 
@@ -111,8 +111,9 @@ class ScopeTimeLimit(TimeoutError):
 def _listing(client, pattern: str, deadline: float | None):
     """The open indices matching `pattern`. With a deadline (a time.monotonic()
     value), the listing waits only for what is left of it, none starts with
-    under a second left, and one that fails once it has passed is a stop: both
-    raise ScopeTimeLimit."""
+    under a second left, and one that fails once it has passed, or that the
+    client marked as the deadline's cut (it ended under a second before it), is
+    a stop: each raises ScopeTimeLimit."""
     kw = {}
     if deadline is not None:
         left = deadline - time.monotonic()
@@ -122,7 +123,7 @@ def _listing(client, pattern: str, deadline: float | None):
     try:
         return client.indices.get(index=pattern, expand_wildcards="open", **kw)
     except Exception as e:
-        if deadline is not None and time.monotonic() >= deadline:
+        if deadline is not None and (cut_by_time_limit(e) or time.monotonic() >= deadline):
             raise ScopeTimeLimit(str(e)) from e
         raise
 
