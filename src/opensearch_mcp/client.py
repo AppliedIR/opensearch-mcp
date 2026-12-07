@@ -185,7 +185,7 @@ class _Transport(Transport):
             for tries_left in range(_retries(self), -1, -1):
                 left = end - time.monotonic()
                 try:
-                    attempt = {**params, "request_timeout": left}
+                    attempt = {**params, "request_timeout": TimeLeft(left, by)}
                     return super().perform_request(method, url, params=attempt, body=body, **kw)
                 except TransportError as e:
                     if isinstance(e, ConnectionTimeout):
