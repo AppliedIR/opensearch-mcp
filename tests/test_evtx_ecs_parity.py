@@ -1699,8 +1699,11 @@ def test_a_token_the_table_lacks_stays_as_given(value, want):
             doc.get("winlog.event_data.UserAccountControlRaw")) == (want, value)  # fmt: skip
 
 
+# A letter or digit right after a token's digits, as Python's \w reads one (any
+# script), means it is no token: "%%1842é" is kept as "%%1842e" is
 @pytest.mark.parametrize("value", ["Alice Smith", "-", "", "%%", "%%12a", "x%%12_ y",
-                                   "%%12345678901 x"])  # fmt: skip
+                                   "%%12345678901 x", "%%1842é", "%%1842١",
+                                   "x%%12ß y"])  # fmt: skip
 def test_a_value_with_no_token_stays_as_given_with_no_raw_copy(value):
     doc = normalize_event(_sec(4720, {"DisplayName": value}))
     got = doc["winlog.event_data"].get("DisplayName")
@@ -1719,8 +1722,9 @@ _MIXED, _MIXED_TEXT = "%%1538: %%1804 x", "READ_CONTROL: Granted by Ownership x"
     (4663, "SampleNote", "50%%1793\t(%%9999)", "50<value not set>\t(%%9999)"),
     (4720, "UserAccountControl", "%%2080 x", ["Account Disabled x"]),
     (4663, "SampleNote", "%%0000001538: x", "READ_CONTROL: x"),
+    (4663, "SampleNote", "%%000000153٨ %%1538", "%%000000153٨ READ_CONTROL"),
 ], ids=["a-rows-field", "any-other-field", "around-and-unknown", "flag-list",
-        "ten-digits"])  # fmt: skip
+        "ten-digits", "ten-digits-one-not-ascii"])  # fmt: skip
 def test_a_value_mixing_tokens_and_text_holds_each_tokens_text(eid, field, value, text):
     data = {field: value}
     doc = normalize_event(_sec(eid, data))
@@ -1729,9 +1733,13 @@ def test_a_value_mixing_tokens_and_text_holds_each_tokens_text(eid, field, value
 
 
 # A value holding a %% digit run longer than a message id (10 digits) is kept
-# whole, a token beside it too, with no Raw copy
+# whole, a token beside it too, with no Raw copy. Any decimal digit counts toward
+# the run, as Python's \d reads one
 @pytest.mark.parametrize("value", ["%%00000001538: x", "%%1538: %%00000001538",
-                                   "%%00000001538\r\n\t\t%%1538"])  # fmt: skip
+                                   "%%00000001538\r\n\t\t%%1538",
+                                   "%%1538 %%1234567890١٢",
+                                   "%%1538: %%000000153٨٨",
+                                   "%%" + "１" * 11 + " %%1538"])  # fmt: skip
 def test_a_value_with_a_run_too_long_for_a_message_id_stays_whole(value):
     doc = normalize_event(_sec(4720, {"DisplayName": value}))
     got = doc["winlog.event_data"].get("DisplayName")
