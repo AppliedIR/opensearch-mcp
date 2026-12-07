@@ -71,18 +71,20 @@ def write_status(
     if status == "starting" and path.exists():
         return  # the launcher's record never replaces one the worker wrote
     confirmed = False
-    start = None
+    # Read from /proc each write: a record an earlier process with this pid
+    # left at this path never lends this one its start time. The record's own
+    # is kept only when /proc can't be read.
+    start = _start_time(pid)
     if path.exists():
         try:
             existing = json.loads(path.read_text())
             if status in _LIVE and existing.get("status") in ("complete", "failed", CANCELLED):
                 return
             confirmed = existing.get("hosts_confirmed") is True
-            start = existing.get("pid_start")
+            if start is None and existing.get("pid") == pid:
+                start = existing.get("pid_start")
         except (json.JSONDecodeError, OSError):
             pass  # Unreadable existing file — fall through to write
-    if start is None:
-        start = _start_time(pid)
     data = {
         "run_id": run_id,
         "pid": pid,
@@ -139,8 +141,8 @@ def mark_hosts_confirmed(case_id: str, pid: int, run_id: str) -> None:
     except (OSError, json.JSONDecodeError):
         data = {"run_id": run_id, "pid": pid, "status": "running", "case_id": case_id,
                 "hosts": [], "totals": {}}  # fmt: skip
-        if (start := _start_time(pid)) is not None:
-            data["pid_start"] = start
+    if (start := _start_time(pid)) is not None:  # as write_status: from /proc
+        data["pid_start"] = start
     if data.get("status") == AWAITING:
         data["status"] = "running"
     data["hosts_confirmed"] = True
@@ -410,6 +412,11 @@ def _is_process_alive(pid: int, run_id: str, start: int | None = None) -> bool:
     crashed-but-not-yet-reaped workers. Now parses /proc/{pid}/status
     and returns False on `State: Z` so sweep correctly flags them.
     """
+    # First, whoever owns the pid (/proc/<pid>/stat is world-readable): a
+    # different start time is another process.
+    now = _start_time(pid) if start is not None else None
+    if now is not None and now != start:
+        return False
     try:
         os.kill(pid, 0)
     except ProcessLookupError:
@@ -432,9 +439,8 @@ def _is_process_alive(pid: int, run_id: str, start: int | None = None) -> bool:
     except OSError:
         # /proc not readable — fall through to existing run_id/PID logic.
         pass
-    if start is not None:  # the PID exists and isn't a zombie: is it the run's?
-        now = _start_time(pid)
-        return now is None or now == start  # None: /proc not readable, PID-only
+    if start is not None:  # its start time matched, or /proc/<pid>/stat was unreadable: PID-only
+        return True
     # PID exists (and isn't zombie) — verify it's our process via
     # /proc environ to guard against PID reuse.
     if run_id:

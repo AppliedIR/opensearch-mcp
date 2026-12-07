@@ -102,6 +102,66 @@ def test_a_stale_record_whose_pid_an_exec_with_this_environ_took_is_not_live(sta
         other.wait()
 
 
+def test_a_write_takes_its_processs_start_time_not_a_stale_records(status_dir):
+    """An earlier process with this pid left a live record at the same path
+    (no run id, killed before its last write, never swept): this process's
+    writes carry its own start time, and the sweep keeps its run live."""
+    pid = os.getpid()
+    path = ingest_status._status_path_safe("c1", pid, "")
+
+    def stale():
+        path.parent.mkdir(parents=True, exist_ok=True)
+        record = {"run_id": "", "pid": pid, "pid_start": _started(pid) - 1000,
+                  "status": "running", "case_id": "c1", "hosts": [], "totals": {}}  # fmt: skip
+        path.write_text(json.dumps(record))
+
+    stale()
+    ingest_status.write_status("c1", pid, "", "running", [], {}, "t0")
+    assert json.loads(path.read_text())["pid_start"] == _started(pid)
+    assert _status_of(pid) == "running"
+    stale()
+    ingest_status.mark_hosts_confirmed("c1", pid, "")
+    assert json.loads(path.read_text())["pid_start"] == _started(pid)
+    assert _status_of(pid) == "running"
+
+
+def test_a_later_write_keeps_the_recorded_start_time(status_dir):
+    pid, w = _launchers_child()
+    try:
+        ingest_status.write_status("c1", pid, "run-later", "starting", [], {}, "t0")
+        ingest_status.write_status("c1", pid, "run-later", "running", [], {"indexed": 5}, "t0")
+        ingest_status.mark_hosts_confirmed("c1", pid, "run-later")
+        [record] = ingest_status._STATUS_DIR.glob("*.json")
+        assert json.loads(record.read_text())["pid_start"] == _started(pid)
+        assert _status_of(pid) == "running"
+    finally:
+        os.close(w)
+        os.waitpid(pid, 0)
+
+
+def test_a_pid_another_user_owns_with_another_start_time_is_not_the_run(monkeypatch):
+    """Signalling it is refused (as for any pid another user owns), but its
+    /proc/<pid>/stat is world-readable: another start time is another process."""
+
+    def refused(pid, sig):
+        raise PermissionError(1, "Operation not permitted")
+
+    monkeypatch.setattr(ingest_status.os, "kill", refused)
+    assert not ingest_status._is_process_alive(1, "run-x", _started(1) + 1)
+    assert ingest_status._is_process_alive(1, "run-x", _started(1))
+
+
+def test_with_its_stat_unreadable_a_record_falls_back_to_the_pid(monkeypatch):
+    monkeypatch.setattr(ingest_status, "_start_time", lambda pid: None)
+    pid, w = _launchers_child()
+    try:
+        assert ingest_status._is_process_alive(pid, "run-x", 12345)
+    finally:
+        os.close(w)
+        os.waitpid(pid, 0)
+    assert not ingest_status._is_process_alive(pid, "run-x", 12345)  # reaped
+
+
 def test_a_process_that_only_reused_the_pid_is_not_an_earlier_versions_run():
     """A record with no start time (an earlier version's) is matched by the run
     id in the environ. Another program's "ready" line comes once it runs as

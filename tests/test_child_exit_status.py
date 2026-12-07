@@ -187,6 +187,60 @@ def test_a_worker_that_fails_fast_is_launched_once_in_its_scope(tmp_path):
     assert all(r["worker"] == [str(n) for n in r["launched"]] for r in runs["runs"]), runs
 
 
+# A real systemd-run whose scope starts a child that stays, then waits 5 s
+# before it runs the starter: past a 2 s bound, with the scope still active.
+_SLOW_REAL_SCOPE = """for a; do last=$a; done
+[ "$last" = true ] && exec /usr/bin/systemd-run "$@"
+opts=
+while [ "${1#--}" != "$1" ]; do opts="$opts $1"; shift; done
+exec /usr/bin/systemd-run $opts /bin/sh -c 'sleep 60 & sleep 5; exec "$@"' sh "$@"
+"""
+
+
+@pytest.mark.skipif(not _user_scopes_start(), reason="no user systemd scopes here")
+def test_a_real_scope_given_up_on_is_stopped(tmp_path):
+    """On a real user manager: a scope that doesn't run the worker within the
+    bound is stopped once given up on, and the worker runs once, bare."""
+    bindir = tmp_path / "bin"
+    bindir.mkdir()
+    _stub(bindir, "systemd-run", _SLOW_REAL_SCOPE)
+    env = {
+        "PATH": f"{bindir}:/usr/bin:/bin",
+        "DBUS_SESSION_BUS_ADDRESS": f"unix:path=/run/user/{os.getuid()}/bus",
+        "XDG_RUNTIME_DIR": f"/run/user/{os.getuid()}",
+    }
+    r = _run(
+        tmp_path,
+        f"""
+        import logging, threading, uuid
+        said = []
+        handler = logging.Handler()
+        handler.emit = lambda record: said.append(record.getMessage())
+        logging.getLogger("opensearch_mcp.server").addHandler(handler)
+        server._SCOPE_LIMIT = 2
+        env = {env!r}
+        run_id = str(uuid.uuid4())
+        log = {str(tmp_path)!r} + "/launches"
+        open(log, "w").close()
+        cmd = ["/bin/sh", "-c", f"/usr/bin/tail -1 /proc/self/cgroup >> {{log}}"]
+        proc = server._spawn_ingest(cmd, dict(env), subprocess.DEVNULL, run_id)
+        proc.wait()
+        for t in threading.enumerate():
+            if t is not threading.main_thread():
+                t.join(15)
+        unit = f"vhir-ingest-{{run_id[:12]}}.scope"
+        state = subprocess.run(["systemctl", "--user", "is-active", unit], env=env,
+                               capture_output=True, text=True).stdout.strip()
+        print(json.dumps({{"unit": unit, "state": state, "said": said,
+                          "cgroup": open(log).read().splitlines()}}))
+        """,
+        bindir,
+    )
+    assert r["state"] == "inactive", r
+    assert len(r["cgroup"]) == 1 and not r["cgroup"][0].endswith(r["unit"]), r
+    assert any("runs outside a scope" in s for s in r["said"]), r
+
+
 def test_with_no_systemd_run_the_worker_is_launched_once(tmp_path):
     bindir = tmp_path / "empty"
     bindir.mkdir()
