@@ -90,11 +90,15 @@ def test_a_stale_record_whose_pid_an_exec_with_this_environ_took_is_not_live(sta
     env = dict(e.split(b"=", 1) for e in raw.split(b"\0") if b"=" in e)
     other = subprocess.Popen(["/usr/bin/sleep", "30"], env=env)
     try:
+        # Until its exec is through: the new program's name shows before its
+        # environ does (that reads empty until the new stack is set up).
         deadline = time.monotonic() + 10
-        while Path(f"/proc/{other.pid}/exe").resolve().name != "sleep":
-            assert time.monotonic() < deadline
+        while not (
+            Path(f"/proc/{other.pid}/exe").resolve().name == "sleep"
+            and Path(f"/proc/{other.pid}/environ").read_bytes() == raw
+        ):
+            assert time.monotonic() < deadline, Path(f"/proc/{other.pid}/environ").read_bytes()
             time.sleep(0.01)
-        assert Path(f"/proc/{other.pid}/environ").read_bytes() == raw
         _stale_record(other.pid)
         assert _status_of(other.pid) == "failed"
     finally:
@@ -216,15 +220,54 @@ def test_a_run_recorded_in_this_boot_is_live(status_dir):
         os.waitpid(pid, 0)
 
 
-def test_a_record_from_another_boot_is_not_live_though_its_pid_and_start_match(status_dir):
+@pytest.mark.parametrize("status", ["running", "starting", ingest_status.AWAITING])
+def test_a_record_from_another_boot_is_not_live_though_its_pid_and_start_match(status_dir, status):
     pid, w = _launchers_child()
     try:
-        ingest_status.write_status("c1", pid, "run-boot", "running", [], {}, "t0")
+        ingest_status.write_status("c1", pid, "run-boot", status, [], {}, "t0")
         _rewrite(boot_id=ANOTHER_BOOT)
         assert _status_of(pid) == "failed"
     finally:
         os.close(w)
         os.waitpid(pid, 0)
+
+
+@pytest.mark.parametrize("start, live", [("its own", True), ("an earlier process's", False)])
+def test_with_the_boot_id_unreadable_a_record_is_judged_by_its_start_time(
+    status_dir, monkeypatch, start, live
+):
+    pid, w = _launchers_child()
+    try:
+        ingest_status.write_status("c1", pid, "run-boot", "running", [], {}, "t0")
+        own = _started(pid)
+        _rewrite(boot_id=ANOTHER_BOOT, pid_start=own if live else own - 1)
+        monkeypatch.setattr(ingest_status, "_boot_id", lambda: None)
+        assert _status_of(pid) == ("running" if live else "failed")
+        ingest_status.write_status("c1", pid, "run-boot2", "running", [], {}, "t0")
+        [later] = ingest_status._STATUS_DIR.glob("*run-boot2.json")
+        data = json.loads(later.read_text())
+        assert data["pid_start"] == own and "boot_id" not in data, data
+    finally:
+        os.close(w)
+        os.waitpid(pid, 0)
+
+
+def test_a_records_start_time_and_boot_id_are_kept_or_replaced_together(status_dir, monkeypatch):
+    """Read fresh, both are this process's; with /proc unreadable, both are
+    kept from its own record: never a fresh boot id beside a kept start time."""
+    pid = os.getpid()
+    ingest_status.write_status("c1", pid, "run-pair", "running", [], {}, "t0")
+    _rewrite(pid_start=_started(pid) - 1, boot_id=ANOTHER_BOOT)
+    ingest_status.write_status("c1", pid, "run-pair", "running", [], {"n": 1}, "t0")
+    [record] = ingest_status._STATUS_DIR.glob("*.json")
+    data = json.loads(record.read_text())
+    assert (data["pid_start"], data["boot_id"]) == (_started(pid), _this_boot())
+    _rewrite(pid_start=_started(pid) - 1, boot_id=ANOTHER_BOOT)
+    monkeypatch.setattr(ingest_status, "_start_time", lambda pid: None)
+    ingest_status.write_status("c1", pid, "run-pair", "running", [], {"n": 2}, "t0")
+    ingest_status.mark_hosts_confirmed("c1", pid, "run-pair")
+    data = json.loads(record.read_text())
+    assert (data["pid_start"], data["boot_id"]) == (_started(pid) - 1, ANOTHER_BOOT)
 
 
 @pytest.mark.parametrize("start, live", [("its own", True), ("an earlier process's", False)])
