@@ -5190,7 +5190,7 @@ def _spawn_ingest(cmd, env, stdout, run_id):
         )
         scoped = probe.returncode == 0
     except _sp.TimeoutExpired:  # run() has killed it
-        _forget_units(env, check)
+        _forget_units(env, f"{check}.scope")
         logger.warning("Ingest %s runs outside a scope: no scope check answer", unit)
         scoped = False
     except OSError:
@@ -5225,7 +5225,9 @@ def _spawn_ingest(cmd, env, stdout, run_id):
     os.close(go_r)
     try:
         left = max(0.0, deadline - time.monotonic())
-        answered, _, _ = select.select([ready_r], [], [], left)
+        waiting = select.poll()  # poll(), not select(): any descriptor number
+        waiting.register(ready_r, select.POLLIN)
+        answered = waiting.poll(left * 1000)
         said = os.read(ready_r, 1) if answered else None
     finally:
         os.close(ready_r)
@@ -5247,7 +5249,7 @@ def _spawn_ingest(cmd, env, stdout, run_id):
         else:
             why = "systemd-run ended without starting it"
     proc.wait()
-    _forget_units(env, unit)
+    _forget_units(env, f"{unit}.scope")
     logger.warning("Ingest %s runs outside a scope: %s", unit, why)
     return bare()
 
@@ -5267,8 +5269,11 @@ _STARTER = (
 
 
 def _forget_units(env, *units):
-    """Stop the given scope units and clear their failed state, in the
-    background: a user manager that doesn't answer can't hold the launch."""
+    """Stop the given scope units (full names, "<name>.scope") and clear their
+    failed state, in the background: a user manager that doesn't answer can't
+    hold the launch. Named limit: these calls have no time limit, so while a
+    user manager doesn't answer, each give-up leaves one daemon thread waiting
+    on it."""
     import subprocess as _sp
     import threading
 
@@ -5276,7 +5281,7 @@ def _forget_units(env, *units):
         for name in units:
             for verb in ("stop", "reset-failed"):
                 try:
-                    _sp.run(
+                    done = _sp.run(
                         ["systemctl", "--user", verb, name],
                         env=env,
                         stdin=_sp.DEVNULL,
@@ -5284,6 +5289,14 @@ def _forget_units(env, *units):
                     )
                 except OSError:
                     return
+                if done.returncode:  # e.g. 5: the unit was already gone
+                    logger.debug(
+                        "systemctl --user %s %s: rc %d %s",
+                        verb,
+                        name,
+                        done.returncode,
+                        done.stderr.decode(errors="replace").strip()[:200],
+                    )
 
     threading.Thread(target=forget, daemon=True).start()
 

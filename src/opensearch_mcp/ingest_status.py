@@ -71,14 +71,18 @@ def write_status(
     if status == "starting" and path.exists():
         return  # the launcher's record never replaces one the worker wrote
     confirmed = False
+    start = None
     if path.exists():
         try:
             existing = json.loads(path.read_text())
             if status in _LIVE and existing.get("status") in ("complete", "failed", CANCELLED):
                 return
             confirmed = existing.get("hosts_confirmed") is True
+            start = existing.get("pid_start")
         except (json.JSONDecodeError, OSError):
             pass  # Unreadable existing file — fall through to write
+    if start is None:
+        start = _start_time(pid)
     data = {
         "run_id": run_id,
         "pid": pid,
@@ -93,6 +97,8 @@ def write_status(
         "bulk_failed_reason": bulk_failed_reason,
         "elapsed_seconds": round(elapsed_seconds, 1),
     }
+    if start is not None:  # the process's identity: see _is_process_alive
+        data["pid_start"] = start
     if run_id and pid == os.getpid() and not _in_own_environ(run_id):
         # A run id the worker made itself (a CLI run, or one image of an
         # archive) isn't in its /proc/<pid>/environ, so the sweep can't
@@ -133,6 +139,8 @@ def mark_hosts_confirmed(case_id: str, pid: int, run_id: str) -> None:
     except (OSError, json.JSONDecodeError):
         data = {"run_id": run_id, "pid": pid, "status": "running", "case_id": case_id,
                 "hosts": [], "totals": {}}  # fmt: skip
+        if (start := _start_time(pid)) is not None:
+            data["pid_start"] = start
     if data.get("status") == AWAITING:
         data["status"] = "running"
     data["hosts_confirmed"] = True
@@ -308,7 +316,7 @@ def read_active_ingests() -> list[dict]:
             pid = data.get("pid", 0)
             # A self-made run id gets the PID-only check (alive, not a zombie).
             run_id = data.get("run_id", "") if data.get("run_id_from_env", True) else ""
-            if pid and not _is_process_alive(pid, run_id):
+            if pid and not _is_process_alive(pid, run_id, data.get("pid_start")):
                 data["status"] = "failed"
                 prev_error = data.get("error") or ""
                 data["error"] = "process_died_unexpectedly: " + (
@@ -378,8 +386,24 @@ def _status_path_safe(case_id: str, pid: int, run_id: str = "") -> Path:
     return _STATUS_DIR / (f"{safe_id}-{pid}-{run}.json" if run else f"{safe_id}-{pid}.json")
 
 
-def _is_process_alive(pid: int, run_id: str) -> bool:
+def _start_time(pid: int) -> int | None:
+    """When `pid` started, in clock ticks since boot (field 22 of
+    /proc/<pid>/stat). It stays the same through the process's execs, and a
+    later process that reuses the pid has its own. None if unreadable."""
+    try:
+        stat = Path(f"/proc/{pid}/stat").read_bytes()
+        return int(stat[stat.rindex(b")") + 2 :].split()[19])  # fields 3.. follow "comm) "
+    except (OSError, ValueError, IndexError):
+        return None
+
+
+def _is_process_alive(pid: int, run_id: str, start: int | None = None) -> bool:
     """Check if a process is alive AND is our ingest process (not PID reuse).
+
+    The run's process is the one with the start time its record holds
+    (`start`): from its fork on, whatever program it is running yet, and no
+    process that later takes the pid. A record written before start times
+    were kept is matched by the run id in the process's environ instead.
 
     UAT 2026-04-22: `os.kill(pid, 0)` succeeds for zombies (reparented
     processes awaiting reap), so the prior check returned True for
@@ -408,6 +432,9 @@ def _is_process_alive(pid: int, run_id: str) -> bool:
     except OSError:
         # /proc not readable — fall through to existing run_id/PID logic.
         pass
+    if start is not None:  # the PID exists and isn't a zombie: is it the run's?
+        now = _start_time(pid)
+        return now is None or now == start  # None: /proc not readable, PID-only
     # PID exists (and isn't zombie) — verify it's our process via
     # /proc environ to guard against PID reuse.
     if run_id:
@@ -415,26 +442,11 @@ def _is_process_alive(pid: int, run_id: str) -> bool:
             environ = Path(f"/proc/{pid}/environ").read_bytes()
             if not environ:  # mid-execve: nothing to check yet, not a sign of death
                 return True
-            expected = f"VHIR_INGEST_RUN_ID={run_id}".encode()
-            return expected in environ or _in_launchers_image(pid, environ)
+            return f"VHIR_INGEST_RUN_ID={run_id}".encode() in environ
         except OSError:
             # /proc not readable — fall back to PID-only check
             pass
     return True
-
-
-def _in_launchers_image(pid: int, environ: bytes) -> bool:
-    """Whether `pid` still shows its parent's environ, byte for byte: a worker
-    just launched that hasn't yet become its own program (it reads as its
-    launcher until its exec is through), not a process that reused the pid.
-    Named limit: a stale record whose pid a fork that never execs took (a
-    shell's subshell) reads as live while that fork runs."""
-    try:
-        with open(f"/proc/{pid}/status") as status_f:
-            ppid = next((int(line.split()[1]) for line in status_f if line.startswith("PPid:")), 0)
-        return ppid > 0 and Path(f"/proc/{ppid}/environ").read_bytes() == environ
-    except (OSError, ValueError, IndexError):
-        return False
 
 
 def cleanup_old(max_age_hours: int = 24) -> None:
