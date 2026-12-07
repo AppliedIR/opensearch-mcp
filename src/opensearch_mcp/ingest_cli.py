@@ -144,6 +144,23 @@ def _delim_files(input_path: Path, only_files=None) -> list:
     return files
 
 
+# a run id names the run's status and log files, and is listed while the run waits for its hosts:
+# 1 to 64 letters, digits, ".", "_" or "-", the first a letter or digit. Every id the package
+# makes is one: a launcher's uuid4, an archive image's uuid4 and number, the CLI's cli-<pid>
+_RUN_ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,63}")
+_RUN_ID_TAKES = (
+    "VHIR_INGEST_RUN_ID takes 1 to 64 letters, digits, '.', '_' or '-', the first a letter or "
+    "digit; unset, the run takes an id of its own"
+)
+
+
+def _refuse_run_id(run: str) -> None:
+    """Exit before anything runs when `run` is set and out of _RUN_ID's bounds; never echoed."""
+    if run and not _RUN_ID.fullmatch(run):
+        print(f"Error: {_RUN_ID_TAKES}. Nothing was ingested.", file=sys.stderr)
+        sys.exit(2)
+
+
 def _gate(case_id: str, units: list[str], run_id: str = "") -> None:
     """Hold the run, writing nothing, until every unit's host names belong to
     a machine the examiner confirmed (or chose Start now for) in the Hosts
@@ -155,10 +172,11 @@ def _gate(case_id: str, units: list[str], run_id: str = "") -> None:
     from opensearch_mcp import write_context as wc
     from opensearch_mcp.ingest_status import AWAITING, CANCELLED, write_status
 
+    run = run_id or os.environ.get("VHIR_INGEST_RUN_ID", "")
+    _refuse_run_id(run)  # given as an argument, or read by a caller that skips main()
     case_dir = _case_dir_for(case_id)
     if case_dir is None:
         return  # every caller has refused a case with no directory already
-    run = run_id or os.environ.get("VHIR_INGEST_RUN_ID", "")
     started = datetime.now(timezone.utc).isoformat()
 
     def refused(why: str):
@@ -3572,6 +3590,7 @@ def _install_terminal_status_guards() -> None:
 
 
 def main() -> None:
+    _refuse_run_id(os.environ.get("VHIR_INGEST_RUN_ID", ""))  # before anything reads it
     # Install terminal-status guards before any subcommand runs so
     # that crashes after VHIR_INGEST_RUN_ID is set are captured.
     _install_terminal_status_guards()
