@@ -728,7 +728,9 @@ ECS_NEW = [
     "registry.hive", "registry.key", "network.type", "network.protocol", "dns.resolved_ip",
     "related.hosts", "sysmon.dns.status", "registry.data.type", "registry.data.strings",
     "destination.port", "destination.ip", "process.entity_id", "process.hash.md5", "rule.name",
-    "registry.path", "dns.question.name",
+    "registry.path", "dns.question.name", "process.hash.sha256", "process.title",
+    "powershell.file.script_block_id", "powershell.file.script_block_text", "powershell.sequence",
+    "powershell.total", "powershell.provider.name",
 ]  # fmt: skip
 
 
@@ -1016,8 +1018,9 @@ UNNAMED_ROWS = [
 
 @pytest.mark.parametrize("eid, data, want", [r[1:] for r in UNNAMED_ROWS],
                          ids=[r[0] for r in UNNAMED_ROWS])  # fmt: skip
-def test_a_row_reads_an_unnamed_data_item_by_its_param_name(eid, data, want, tmp_path,
-                                                            monkeypatch):
+def test_a_row_reads_an_unnamed_data_item_by_its_param_name(
+    eid, data, want, tmp_path, monkeypatch
+):
     _use_table(UNNAMED, tmp_path, monkeypatch)
     rec = _record(eid, data, channel=CLASSIC, provider="PowerShell")
     assert normalize_event(rec).get("process.title", ABSENT) == want
@@ -1027,4 +1030,6 @@ def test_reading_params_leaves_the_stored_event_data_as_it_was():
     data = {"param1": "named", "Data": ["unnamed", "", "third"]}
     stored = normalize_event(_record(600, data, channel=CLASSIC, provider="PowerShell"))
     assert {k: v for k, v in stored["winlog.event_data"].items() if k != "Data"} == {
-        "param1": "named", "param3": "third"}
+        "param1": "named",
+        "param3": "third",
+    }

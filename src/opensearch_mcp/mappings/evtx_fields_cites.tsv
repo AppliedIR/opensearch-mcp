@@ -78,3 +78,12 @@ MS-SDDL	Microsoft Learn	https://learn.microsoft.com/en-us/windows/win32/secauthz
 ECS-REG	ECS	https://www.elastic.co/guide/en/ecs/current/ecs-registry.html
 MS-DTYP	Microsoft Open Specifications	https://winprotocoldoc.z19.web.core.windows.net/MS-DTYP/%5bMS-DTYP%5d-241119.docx
 MS-ERREF-NTSTATUS	Microsoft Learn	https://learn.microsoft.com/en-us/openspecs/windows_protocols/ms-erref/596a1078-e883-4972-9bbc-49e60bebca55
+MS-SYSMON	Microsoft Learn	https://learn.microsoft.com/en-us/sysinternals/downloads/sysmon
+ECS817-P	ECS	https://raw.githubusercontent.com/elastic/ecs/v8.17.0/schemas/process.yml
+ECS817-H	ECS	https://raw.githubusercontent.com/elastic/ecs/v8.17.0/schemas/hash.yml
+ECS817-RULE	ECS	https://raw.githubusercontent.com/elastic/ecs/v8.17.0/schemas/rule.yml
+ECS817-SRC	ECS	https://raw.githubusercontent.com/elastic/ecs/v8.17.0/schemas/source.yml
+ECS817-DST	ECS	https://raw.githubusercontent.com/elastic/ecs/v8.17.0/schemas/destination.yml
+ECS817-REG	ECS	https://raw.githubusercontent.com/elastic/ecs/v8.17.0/schemas/registry.yml
+ECS817-DNS	ECS	https://raw.githubusercontent.com/elastic/ecs/v8.17.0/schemas/dns.yml
+REFPARSER	PENDING-REFERENCE-PARSER

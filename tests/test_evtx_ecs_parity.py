@@ -74,7 +74,8 @@ RAW = {"winlog.event_data", "winlog.user_data"}
 TYPES = {"source.ip": "ip", "destination.ip": "ip", "destination.port": "long",
          "source.port": "long", "process.args_count": "long",
          "process.parent.args_count": "long", "related.ip": "ip", "dns.resolved_ip": "ip",
-         "process.pid": "long", "powershell.sequence": "long", "script_block_text": "text",
+         "process.pid": "long", "powershell.sequence": "long", "powershell.total": "long",
+         "script_block_text": "text",
          "powershell.file.script_block_text": "text",
          # declared before 0.6.6.3; pins the template as is
          "process.command_line": "text", "process.parent.pid": "long"}  # fmt: skip
@@ -282,6 +283,22 @@ ROWS = [
      "Get-Date"),
     ("script-block-text-kept", _rec(4104, PS_CH, PS, _SB), "script_block_text", "Get-Date"),
     ("sequence", _rec(4104, PS_CH, PS, _SB), "powershell.sequence", 1),
+    ("total", _rec(4104, PS_CH, PS, _SB), "powershell.total", 3),
+    # Hashes is the process's own in Sysmon 1 only; each algorithm it lists
+    ("sha256", _sysmon(1, {"Hashes": "MD5=12BBD805189F0097AC8014343A02BCEF,SHA256=AA"}),
+     "process.hash.sha256", "aa"),
+    ("hash-not-process", _sysmon(7, {"Hashes": "MD5=12BBD805189F0097AC8014343A02BCEF"}),
+     "process.hash.md5", None),
+    # the process a Sysmon event is about, in any of its events
+    ("entity-id-network", _sysmon(3, {"ProcessGuid": _PGUID}), "process.entity_id", _PGUID),
+    ("pid-network", _sysmon(3, {"ProcessId": "4"}), "process.pid", 4),
+    ("rule-name-registry", _sysmon(13, {"RuleName": "technique_id=T1112"}), "rule.name",
+     "technique_id=T1112"),
+    ("source-ip-generic-kept", _sysmon(3, {"IpAddress": "192.0.2.7"}), "source.ip", "192.0.2.7"),
+    ("host-title-stop", _rec(403, WPS_CH, WPS, {"Data": ["Stopped", "Available", _HOST]}),
+     "process.title", "ConsoleHost"),
+    ("host-title-provider", _rec(600, WPS_CH, WPS, {"Data": ["Registry", "Started", _HOST]}),
+     "process.title", "ConsoleHost"),
     ("host-title", _rec(400, WPS_CH, WPS, {"Data": ["Available", "None", _HOST]}),
      "process.title", "ConsoleHost"),
     ("provider-name", _rec(600, WPS_CH, WPS, {"Data": ["Registry", "Started", _HOST]}),
@@ -532,9 +549,10 @@ ROWS = [
 ]  # fmt: skip
 
 # every source a Sysmon id without rows of its own reads (its channel's `*` rows
-# and the generic rows), once
+# and the generic rows), once; no Sysmon event has a LogonType, so Sysmon 1's rows
+# leave out the generic row that reads it
 _BASE_DATA = {"QueryStatus": "0", "Details": "DWORD (0x00000001)", "User": "EXAMPLE\\alice",
-              "SubjectUserName": "bob", "IpAddress": "192.0.2.7", "LogonType": "3",
+              "SubjectUserName": "bob", "IpAddress": "192.0.2.7",
               "Image": "C:\\Windows\\System32\\cmd.exe", "CommandLine": "cmd.exe /c whoami",
               "ParentImage": "C:\\Windows\\explorer.exe", "TargetFilename": "C:\\Temp\\a.txt",
               "ScriptBlockText": "Get-Date"}  # fmt: skip
@@ -542,7 +560,7 @@ _BASE_DATA = {"QueryStatus": "0", "Details": "DWORD (0x00000001)", "User": "EXAM
 # written before any Sysmon id had rows of its own
 _BASE_ROWS = {"sysmon.dns.status": "ERROR_SUCCESS", "registry.data.type": "REG_DWORD",
               "registry.data.strings": ["1"], "user.name": "alice", "user.domain": "EXAMPLE",
-              "user.effective.name": "bob", "source.ip": "192.0.2.7", "winlog.logon.type": "3",
+              "user.effective.name": "bob", "source.ip": "192.0.2.7",
               "process.executable": "C:\\Windows\\System32\\cmd.exe",
               "process.command_line": "cmd.exe /c whoami",
               "process.parent.executable": "C:\\Windows\\explorer.exe",
@@ -570,6 +588,19 @@ def test_a_sysmon_id_given_rows_writes_what_it_wrote_before(eid):
     doc = normalize_event(_sysmon(eid, _BASE_DATA))
     got = {f: v for f, v in doc.items() if f not in HEADER | CONSTANT | RAW}
     assert got == {**_BASE_ROWS, **_BASE_DERIVED}
+
+
+# Windows PowerShell 400, 403 and 600 name no <Data> item (measured), so no
+# generic row, each of which reads a named field, wrote any field from them:
+# their own rows are all they write
+@pytest.mark.parametrize("eid, first, want", [
+    (400, "Available", {"process.title": "ConsoleHost"}),
+    (403, "Stopped", {"process.title": "ConsoleHost"}),
+    (600, "Registry", {"process.title": "ConsoleHost", "powershell.provider.name": "Registry"}),
+])  # fmt: skip
+def test_a_windows_powershell_id_given_rows_writes_only_them(eid, first, want):
+    doc = normalize_event(_rec(eid, WPS_CH, WPS, {"Data": [first, "None", _HOST], "Binary": "00"}))
+    assert {f: v for f, v in doc.items() if f not in HEADER | CONSTANT | RAW} == want
 
 
 # holds on the code before this change: an element child's scalar, non-empty values

@@ -46,13 +46,19 @@ EXPLAINED = {
     "winlog.logon.failure.sub_status": "winlog.logon.failure.sub_status",
     "script_block_text": "script_block_text",
     "sysmon.dns.status": "sysmon.dns.status",
+    "powershell.file.script_block_id": "powershell.file.script_block_id",
+    "powershell.file.script_block_text": "powershell.file.script_block_text",
+    "powershell.sequence": "powershell.sequence",
+    "powershell.total": "powershell.total",
+    "powershell.provider.name": "powershell.provider.name",
+    "process.title": "process.title",
 }
 
 # a field with its ECS meaning, in its ECS place: the one sentence covers it
 PLAIN_ECS = {
     "destination.domain", "destination.ip", "destination.port", "dns.question.name",
     "dns.resolved_ip", "event.action", "event.category", "process.entity_id",
-    "process.hash.md5", "registry.path", "rule.name",
+    "process.hash.md5", "process.hash.sha256", "registry.path", "rule.name",
     "event.kind", "event.module", "event.outcome", "event.provider", "event.type",
     "file.directory", "file.extension", "file.name", "file.path", "log.level",
     "network.protocol", "network.type", "process.args", "process.args_count",

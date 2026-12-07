@@ -48,7 +48,8 @@ NEW = {
         "registry.hive", "registry.key", "network.type", "network.protocol", "related.hosts",
         "sysmon.dns.status", "registry.data.type", "registry.data.strings",
         "process.entity_id", "process.hash.md5", "rule.name", "registry.path",
-        "dns.question.name",
+        "dns.question.name", "process.hash.sha256", "process.title",
+        "powershell.file.script_block_id", "powershell.provider.name",
     ],
     "csv_template.json": [
         "file.path", "file.name", "file.extension", "file.hash.sha1", "registry.key",
