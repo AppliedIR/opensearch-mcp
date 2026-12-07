@@ -4,7 +4,9 @@ The node here never takes the connection: its accept queue is full, so the conne
 until urllib3's connect limit, which for a request cut to a deadline is what is left of it.
 With under a second of that deadline left, the failure is the time limit's: named a cut and
 marked to be tried again. A connection that fails with time left is a lost connection, and a
-connection refused is never a cut.
+connection refused is never a cut. The deadline is the one the request was cut to, not the
+end of its own shorter limit. A count, the registry probe and the persistence rules say such
+a cut is the time limit's.
 """
 
 import socket
@@ -151,3 +153,107 @@ def test_a_connection_refused_in_the_last_second_is_never_cut(tmp_path, monkeypa
     assert by - time.monotonic() < 1  # it came in the last second
     assert not getattr(refused.value, "time_limit_cut", False), refused.value
     assert triage_remote._cut(by, refused.value) is None
+
+
+def _watched(client, limit: float, by: float):
+    """A search with its own `limit`, cut to the deadline `by`, in a watched run: the
+    error it raised, and the run."""
+    with client_mod.watch_run() as run, pytest.raises(OSConnectionError) as failed:
+        client.search(index="i", body={}, request_timeout=client_mod.TimeLeft(limit, by))
+    return failed.value, run
+
+
+@pytest.mark.timeout(STEP + 10)
+def test_a_connection_its_own_limit_stopped_far_from_the_deadline_is_not_the_time_limit(
+    unopened,
+):
+    """A request's own limit can end well before the deadline it was cut to (a probe's
+    10 s, the 120 s cap): a connection not opened in it, with the deadline far off, is the
+    cluster not answering, and the watched run ends as such."""
+    by = time.monotonic() + 60
+    e, run = _watched(unopened, STEP, by)
+    assert by - time.monotonic() > 50  # its own limit, not the deadline, ended it
+    assert not getattr(e, "time_limit_cut", False), e
+    assert run.unanswered is e
+
+
+@pytest.mark.timeout(STEP + 10)
+def test_a_connection_its_deadline_stopped_leaves_the_watched_run_going(unopened):
+    by = time.monotonic() + STEP
+    e, run = _watched(unopened, STEP, by)
+    assert getattr(e, "time_limit_cut", False) is True, e
+    assert run.unanswered is None
+
+
+@pytest.mark.timeout(LEFT + STEP + 10)
+def test_a_count_whose_connection_the_deadline_stopped_timed_out(unopened):
+    start = time.monotonic()
+    found = triage_remote._count(unopened, "case-c1-tasks", {"match_all": {}}, start + LEFT)
+    assert LEFT - STEP <= time.monotonic() - start <= LEFT + STEP
+    assert found == (0, "timed out")
+
+
+@pytest.mark.timeout(20)
+def test_a_count_whose_connection_failed_with_time_left_gives_its_error(unopened, monkeypatch):
+    monkeypatch.setattr(client_mod, "CONNECT_TIMEOUT", 1)
+    unopened.transport._max_retries = 0  # one attempt: its own 1 s connect limit
+    by = time.monotonic() + 8
+    n, why = triage_remote._count(unopened, "case-c1-tasks", {"match_all": {}}, by)
+    assert by - time.monotonic() > 5
+    assert n == 0 and why not in ("timed out", "no time left") and why, why
+
+
+def _persistence(client, left: float):
+    """The registry persistence step, watched as the enrichment run watches it, with
+    `left` seconds of the tool call's time limit: its result, the run, and the time it
+    took."""
+    start = time.monotonic()
+    with client_mod.watch_run() as run:
+        res = triage_remote._enrich_registry_persistence(client, "c1", deadline=start + left)
+    return res, run, time.monotonic() - start
+
+
+@pytest.mark.timeout(LEFT + STEP + 10)
+def test_a_registry_probe_whose_connection_the_deadline_stopped_is_not_started(unopened):
+    res, run, took = _persistence(unopened, LEFT)
+    assert LEFT - STEP <= took <= LEFT + STEP
+    assert res["status"] == "failed", res
+    assert res["reason"].startswith(triage_remote._NOT_STARTED), res
+    assert run.unanswered is None
+
+
+@pytest.mark.timeout(20)
+def test_a_registry_probe_whose_connection_failed_with_time_left_failed(unopened, monkeypatch):
+    monkeypatch.setattr(client_mod, "CONNECT_TIMEOUT", 1)
+    res, run, took = _persistence(unopened, 8)
+    assert took < 3
+    assert res["status"] == "failed" and res["reason"].startswith("search failed: "), res
+    assert run.unanswered is not None
+
+
+@pytest.mark.timeout(LEFT + STEP + 10)
+def test_persistence_rules_the_deadline_stopped_are_each_named_the_time_limit_s(
+    unopened, monkeypatch
+):
+    """The probe is answered; the first rule's connection is stopped by the deadline, and
+    the rules after it can't start: every rule that failed is named the time limit's."""
+    monkeypatch.setattr(unopened, "search", lambda **kw: {"hits": {"total": {"value": 1}}})
+    res, run, took = _persistence(unopened, LEFT)
+    assert LEFT - STEP <= took <= LEFT + STEP
+    n = res.get("rules_failed")
+    assert res["status"] == "failed" and n and n > 1, res
+    assert f"; {n} of them were stopped by the tool call's time limit" in res["reason"], res
+    assert run.unanswered is None
+
+
+@pytest.mark.timeout(20)
+def test_persistence_rules_whose_connection_failed_with_time_left_are_not_the_time_limit_s(
+    unopened, monkeypatch
+):
+    monkeypatch.setattr(unopened, "search", lambda **kw: {"hits": {"total": {"value": 1}}})
+    monkeypatch.setattr(client_mod, "CONNECT_TIMEOUT", 1)
+    res, run, took = _persistence(unopened, 8)
+    assert took < 3  # one connect, then nothing more sent to a cluster not answering
+    assert res["status"] == "failed" and res.get("rules_failed"), res
+    assert "time limit" not in res["reason"], res
+    assert run.unanswered is not None
