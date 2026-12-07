@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import json
 import re
+import time
 from fnmatch import fnmatchcase
 from pathlib import Path
 
@@ -142,6 +143,9 @@ _W600 = _wps(600, _details(_PROVIDER, pipeline="7"))
 _W600_EMPTY = _wps(600, _details(_PROVIDER, engine="", runspace=""))
 # a HostApplication that spans lines: its value runs on to the next key's line
 _W400_LINES = _wps(400, _details(_ENGINE, app='powershell.exe -Command "a\r\nb"'))
+# a command line whose lines look like the block's own keys: they stay its lines
+_FAKE_APP = 'powershell.exe -c "x\r\n\tEngineVersion=9.9\r\n\tRunspaceId=r-fake\r\n\tFoo=1"'
+_W400_FAKE = _wps(400, _details(_ENGINE, app=_FAKE_APP))
 # the Kerberos events' readable companions of TicketOptions, TicketEncryptionType, Status
 _TOPT = "winlog.event_data.TicketOptionsDescription"
 _TENC = "winlog.event_data.TicketEncryptionTypeDescription"
@@ -309,14 +313,27 @@ ROWS = [
     ("source-ip", _sysmon(3, _NET), "source.ip", "192.0.2.15"),
     ("registry-path", _sysmon(13, {"TargetObject": "HKLM\\Software\\Example\\v"}),
      "registry.path", "HKLM\\Software\\Example\\v"),
-    # Sysmon 13 sets a value (MS-SYSMON): its path ends in the value's name,
-    # which is registry.value, and registry.key is the key's path without it
+    # a Sysmon registry event (12, 13; 14 by the same rule, reasoned): registry.value
+    # is the path's last part, and registry.key the path after its hive with that
+    # last part kept, as measured on captured records (Sysmon 13: HKLM and HKU)
     ("registry-value", _sysmon(13, {"TargetObject": "HKLM\\Software\\Example\\Run\\v"}),
      "registry.value", "v"),
     ("registry-key-value-set", _sysmon(13, {"TargetObject": "HKLM\\Software\\Example\\Run\\v"}),
-     "registry.key", "Software\\Example\\Run"),
+     "registry.key", "Software\\Example\\Run\\v"),
+    ("registry-key-value-set-hku",
+     _sysmon(13, {"TargetObject": "HKU\\S-1-5-18\\Software\\Run\\v"}), "registry.key",
+     "S-1-5-18\\Software\\Run\\v"),
+    # HKCR: not measured, the same rule (reasoned)
+    ("registry-key-value-set-hkcr", _sysmon(13, {"TargetObject": "HKCR\\.example\\v"}),
+     "registry.key", ".example\\v"),
+    ("registry-hive-value-set-hkcr", _sysmon(13, {"TargetObject": "HKCR\\.example\\v"}),
+     "registry.hive", "HKCR"),
     ("registry-hive-value-set", _sysmon(13, {"TargetObject": "HKLM\\Software\\Example\\Run\\v"}),
      "registry.hive", "HKLM"),
+    ("registry-value-app-hive",
+     _sysmon(13, {"TargetObject": "\\REGISTRY\\A\\{0f1e2d3c}\\Root\\v"}), "registry.value", "v"),
+    ("registry-key-app-hive-value-set",
+     _sysmon(13, {"TargetObject": "\\REGISTRY\\A\\{0f1e2d3c}\\Root\\v"}), "registry.key", None),
     ("entity-id-value-set", _sysmon(13, {"ProcessGuid": _PGUID}), "process.entity_id", _PGUID),
     ("pid-value-set", _sysmon(13, {"ProcessId": "4242"}), "process.pid", 4242),
     ("rule-name-value-set", _sysmon(13, {"RuleName": "technique_id=T1547"}), "rule.name",
@@ -324,13 +341,48 @@ ROWS = [
     ("rule-name-placeholder-value-set", _sysmon(13, {"RuleName": "-"}), "rule.name", None),
     ("rule-name-file", _sysmon(11, {"RuleName": "technique_id=T1105"}), "rule.name",
      "technique_id=T1105"),
-    # a key event's path is the key's (Sysmon 12 names keys and values alike)
+    # Sysmon 12 names keys and values alike and isn't split by EventType (the
+    # reference parser: DeleteKey and DeleteValue the same)
     ("registry-path-object", _sysmon(12, {"TargetObject": "HKLM\\Software\\Example"}),
      "registry.path", "HKLM\\Software\\Example"),
     ("registry-key-object", _sysmon(12, {"TargetObject": "HKLM\\Software\\Example"}),
      "registry.key", "Software\\Example"),
     ("registry-value-object", _sysmon(12, {"TargetObject": "HKLM\\Software\\Example"}),
-     "registry.value", None),
+     "registry.value", "Example"),
+    ("registry-key-delete-value",
+     _sysmon(12, {"EventType": "DeleteValue", "TargetObject": "HKLM\\Software\\Example\\Run\\v"}),
+     "registry.key", "Software\\Example\\Run\\v"),
+    ("registry-value-delete-value",
+     _sysmon(12, {"EventType": "DeleteValue", "TargetObject": "HKLM\\Software\\Example\\Run\\v"}),
+     "registry.value", "v"),
+    ("registry-key-delete-key",
+     _sysmon(12, {"EventType": "DeleteKey", "TargetObject": "HKU\\S-1-5-18\\Software\\k"}),
+     "registry.key", "S-1-5-18\\Software\\k"),
+    ("registry-value-delete-key",
+     _sysmon(12, {"EventType": "DeleteKey", "TargetObject": "HKU\\S-1-5-18\\Software\\k"}),
+     "registry.value", "k"),
+    # Sysmon 14 (a rename): no reference parser output; the same rule (reasoned). Its
+    # NewName is not mapped (a named limit)
+    ("registry-key-rename", _sysmon(14, {"TargetObject": "HKLM\\Software\\Example\\v",
+                                          "NewName": "HKLM\\Software\\Example\\w"}),
+     "registry.key", "Software\\Example\\v"),
+    ("registry-value-rename", _sysmon(14, {"TargetObject": "HKLM\\Software\\Example\\v",
+                                            "NewName": "HKLM\\Software\\Example\\w"}),
+     "registry.value", "v"),
+    # every row of the Sysmon and PowerShell channels skips a nested value
+    ("nested-script-block-text", _rec(4104, PS_CH, PS, {"ScriptBlockText": {"Inner": "x"}}),
+     "powershell.file.script_block_text", None),
+    ("nested-script-block-id", _rec(4104, PS_CH, PS, {"ScriptBlockId": ["a", "b"]}),
+     "powershell.file.script_block_id", None),
+    ("nested-dns-question", _sysmon(22, {"QueryName": {"Inner": "x"}}), "dns.question.name",
+     None),
+    ("nested-entity-id", _sysmon(3, {"ProcessGuid": {"Inner": "x"}}), "process.entity_id",
+     None),
+    ("nested-registry-path", _sysmon(13, {"TargetObject": {"Inner": "x"}}), "registry.path",
+     None),
+    ("nested-rule-name", _sysmon(11, {"RuleName": ["a"]}), "rule.name", None),
+    ("nested-pid", _sysmon(3, {"ProcessId": {"Inner": "1"}}), "process.pid", None),
+    ("number-sequence", _rec(4104, PS_CH, PS, {"MessageNumber": 2}), "powershell.sequence", 2),
     # a Sysmon id's copy of a generic row copies a scalar, as text, and skips anything else
     ("keyed-generic-nested", _sysmon(1, {"Image": {"Inner": "x"}}), "process.executable", None),
     ("keyed-generic-nested-value-set", _sysmon(13, {"Image": ["a", "b"]}), "process.executable",
@@ -392,6 +444,10 @@ ROWS = [
     ("host-args-lines", _W400_LINES, "process.args", ["powershell.exe", "-Command", "a\nb"]),
     ("host-args-count-lines", _W400_LINES, "process.args_count", 3),
     ("engine-version-after-lines", _W400_LINES, "powershell.engine.version", "5.1.19041.1"),
+    ("host-command-line-key-like", _W400_FAKE, "process.command_line",
+     _FAKE_APP.replace("\r\n", "\n")),
+    ("engine-version-key-like", _W400_FAKE, "powershell.engine.version", "5.1.19041.1"),
+    ("runspace-id-key-like", _W400_FAKE, "powershell.runspace_id", _RID),
     ("host-title", _rec(400, WPS_CH, WPS, {"Data": ["Available", "None", _HOST]}),
      "process.title", "ConsoleHost"),
     ("provider-name", _rec(600, WPS_CH, WPS, {"Data": ["Registry", "Started", _HOST]}),
@@ -566,9 +622,16 @@ ROWS = [
      "registry.data.strings", ["DWORD (0xZZ)"]),
     ("registry-type-qword", _sysmon(13, {"Details": "QWORD (0x00000001-0x00000002)"}),
      "registry.data.type", "REG_QWORD"),
-    # stays RED until a measured Windows record shows how the two halves are written
-    ("registry-strings-qword", _sysmon(13, {"Details": "QWORD (0x00000001-0x00000002)"}),
-     "registry.data.strings", ["4294967298"]),
+    # measured (a captured Sysmon 15.22 record): REG_QWORD 0x100000001 is
+    # written "QWORD (0x00000001-0x00000001)". Its halves are equal, so the
+    # half order stays unmeasured
+    ("registry-strings-qword", _sysmon(13, {"Details": "QWORD (0x00000001-0x00000001)"}),
+     "registry.data.strings", ["4294967297"]),
+    ("registry-strings-qword-one-half", _sysmon(13, {"Details": "QWORD (0x00000001)"}),
+     "registry.data.strings", ["QWORD (0x00000001)"]),
+    ("registry-strings-qword-wide-half",
+     _sysmon(13, {"Details": "QWORD (0x100000000-0x00000001)"}), "registry.data.strings",
+     ["QWORD (0x100000000-0x00000001)"]),
     # holds on the code before this change: a string value names no number type
     ("registry-type-string", _sysmon(13, {"Details": "C:\\Example\\a.exe"}),
      "registry.data.type", None),
@@ -704,6 +767,17 @@ def test_a_windows_powershell_id_given_rows_writes_only_them(eid, first, want):
     assert {f: v for f, v in doc.items() if f not in HEADER | CONSTANT | RAW} == want
 
 
+# a command line is the record's writer's text: a 30 KB line of a letter and
+# spaces with no "=" costs the detail rows linear time, not quadratic
+def test_a_long_key_like_command_line_line_normalizes_in_linear_time():
+    app = "powershell.exe -c x\r\nA" + " " * 30000 + "!"
+    record = _wps(400, _details(_ENGINE, app=app))
+    start = time.perf_counter()
+    doc = normalize_event(record)
+    assert time.perf_counter() - start < 0.5
+    assert doc["powershell.engine.version"] == "5.1.19041.1"
+
+
 # a full detail block: each of its lines to its field, and the command line split
 @pytest.mark.parametrize("record, want", [
     (_W400, {"powershell.engine.new_state": "Available",
@@ -836,14 +910,28 @@ DERIVE_ROWS = [
      "process.parent.args", ["C:\\p.exe", "-x", "a b"]),
     ("parent-args-count", {"process.parent.command_line": "C:\\p.exe -x \"a b\""},
      "process.parent.args_count", 3),
-    # a registry path is the hive, then the key, then the value it names, if any
+    # a registry path is the hive, then the key: the rest, a value's name kept
+    # (a reference parser's form, Sysmon 12 and 13; ECS 8.17's wording drops it)
     ("registry-hive", {"registry.path": "HKLM\\Software\\Example"}, "registry.hive", "HKLM"),
     ("registry-key", {"registry.path": "HKLM\\Software\\Example"}, "registry.key",
      "Software\\Example"),
     ("registry-key-of-a-value", {"registry.path": "HKU\\S-1-5-18\\Run\\v", "registry.value": "v"},
-     "registry.key", "S-1-5-18\\Run"),
+     "registry.key", "S-1-5-18\\Run\\v"),
     # holds on the code before this change: a path that is only a hive names no key
     ("registry-key-hive-only", {"registry.path": "HKLM"}, "registry.key", None),
+    # an application hive's path (\REGISTRY\A\...) has no abbreviated hive: it
+    # keeps its path and value, with no hive and no key
+    ("registry-key-app-hive", {"registry.path": "\\REGISTRY\\A\\{0f1e2d3c}\\Root\\k\\v",
+                               "registry.value": "v"}, "registry.key", None),
+    ("registry-hive-app-hive", {"registry.path": "\\REGISTRY\\A\\{0f1e2d3c}\\Root\\k\\v",
+                                "registry.value": "v"}, "registry.hive", None),
+    # holds on the code before this change: any other path that starts with a
+    # backslash is split as before (an unmeasured form: it changes only after
+    # its own reference-parser check)
+    ("registry-key-native-path", {"registry.path": "\\REGISTRY\\MACHINE\\SOFTWARE\\Example"},
+     "registry.key", "REGISTRY\\MACHINE\\SOFTWARE\\Example"),
+    ("registry-hive-native-path", {"registry.path": "\\REGISTRY\\MACHINE\\SOFTWARE\\Example"},
+     "registry.hive", None),
     # a connection's network layer is its addresses' IP version
     ("network-type-ipv4", {"network.transport": "tcp", "source.ip": "192.0.2.15",
                            "destination.ip": "198.51.100.10"}, "network.type", "ipv4"),

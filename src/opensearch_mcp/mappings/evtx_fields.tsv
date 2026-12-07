@@ -103,7 +103,7 @@ Security	Microsoft-Windows-Security-Auditing	4907	winlog.event_data.NewSdSacl{n}
 Security	Microsoft-Windows-Security-Auditing	4907	winlog.event_data.OldSdSacl{n}Description	OldSd	-	sacl	MSL4907 MS-SDDL MS-ACE MS-SIDSTR
 Microsoft-Windows-Sysmon/Operational	Microsoft-Windows-Sysmon	*	sysmon.dns.status	QueryStatus	-	code:dns_status	MS-SEC-0-499 MS-SEC-1300-1699 MS-SEC-9000-11999
 Microsoft-Windows-Sysmon/Operational	Microsoft-Windows-Sysmon	*	registry.data.type	Details	-	registry_type	MS-REGTYPES
-Microsoft-Windows-Sysmon/Operational	Microsoft-Windows-Sysmon	*	registry.data.strings	Details	-	registry_dword	ECS-REG
+Microsoft-Windows-Sysmon/Operational	Microsoft-Windows-Sysmon	*	registry.data.strings	Details	-	registry_dword	ECS-REG CAPTURE-REG
 Microsoft-Windows-Sysmon/Operational	Microsoft-Windows-Sysmon	*	process.entity_id	ProcessGuid	-	none	MS-SYSMON ECS817-P
 Microsoft-Windows-Sysmon/Operational	Microsoft-Windows-Sysmon	*	process.pid	ProcessId	-	int	MS-SYSMON ECS817-P
 Microsoft-Windows-Sysmon/Operational	Microsoft-Windows-Sysmon	*	rule.name	RuleName	-	none	MS-SYSMON ECS817-RULE
@@ -111,6 +111,7 @@ Microsoft-Windows-Sysmon/Operational	Microsoft-Windows-Sysmon	*	source.ip	Source
 Microsoft-Windows-Sysmon/Operational	Microsoft-Windows-Sysmon	*	destination.ip	DestinationIp	-	ip	MS-SYSMON ECS817-DST
 Microsoft-Windows-Sysmon/Operational	Microsoft-Windows-Sysmon	*	destination.port	DestinationPort	-	int	MS-SYSMON ECS817-DST
 Microsoft-Windows-Sysmon/Operational	Microsoft-Windows-Sysmon	*	registry.path	TargetObject	-	none	MS-SYSMON ECS817-REG
+Microsoft-Windows-Sysmon/Operational	Microsoft-Windows-Sysmon	*	registry.value	TargetObject	-	leaf	MS-SYSMON REFPARSER ECS817-REG
 Microsoft-Windows-Sysmon/Operational	Microsoft-Windows-Sysmon	*	dns.question.name	QueryName	-	none	MS-SYSMON ECS817-DNS
 Microsoft-Windows-Sysmon/Operational	Microsoft-Windows-Sysmon	1	process.hash.md5	Hashes	-	hashes:MD5	MS-SYSMON ECS817-H
 Microsoft-Windows-Sysmon/Operational	Microsoft-Windows-Sysmon	1	process.hash.sha256	Hashes	-	hashes:SHA256	MS-SYSMON ECS817-H
@@ -120,7 +121,7 @@ Microsoft-Windows-Sysmon/Operational	Microsoft-Windows-Sysmon	1	process.pid	Proc
 Microsoft-Windows-Sysmon/Operational	Microsoft-Windows-Sysmon	1	rule.name	RuleName	-	none	MS-SYSMON ECS817-RULE
 Microsoft-Windows-Sysmon/Operational	Microsoft-Windows-Sysmon	1	sysmon.dns.status	QueryStatus	-	code:dns_status	MS-SEC-0-499 MS-SEC-1300-1699 MS-SEC-9000-11999
 Microsoft-Windows-Sysmon/Operational	Microsoft-Windows-Sysmon	1	registry.data.type	Details	-	registry_type	MS-REGTYPES
-Microsoft-Windows-Sysmon/Operational	Microsoft-Windows-Sysmon	1	registry.data.strings	Details	-	registry_dword	ECS-REG
+Microsoft-Windows-Sysmon/Operational	Microsoft-Windows-Sysmon	1	registry.data.strings	Details	-	registry_dword	ECS-REG CAPTURE-REG
 Microsoft-Windows-Sysmon/Operational	Microsoft-Windows-Sysmon	1	user.name	TargetUserName,User	-	name	ECS-U
 Microsoft-Windows-Sysmon/Operational	Microsoft-Windows-Sysmon	1	user.domain	TargetUserName,User	-	domain	ECS-U
 Microsoft-Windows-Sysmon/Operational	Microsoft-Windows-Sysmon	1	user.effective.name	SubjectUserName	-	none	ECS-UU
@@ -130,23 +131,6 @@ Microsoft-Windows-Sysmon/Operational	Microsoft-Windows-Sysmon	1	process.command_
 Microsoft-Windows-Sysmon/Operational	Microsoft-Windows-Sysmon	1	process.parent.executable	ParentImage,ParentProcessName	-	none	ECS-P
 Microsoft-Windows-Sysmon/Operational	Microsoft-Windows-Sysmon	1	file.path	TargetFilename	-	none	ECS-F
 Microsoft-Windows-Sysmon/Operational	Microsoft-Windows-Sysmon	1	script_block_text	ScriptBlockText	-	none	PS4104
-Microsoft-Windows-Sysmon/Operational	Microsoft-Windows-Sysmon	13	sysmon.dns.status	QueryStatus	-	code:dns_status	MS-SEC-0-499 MS-SEC-1300-1699 MS-SEC-9000-11999
-Microsoft-Windows-Sysmon/Operational	Microsoft-Windows-Sysmon	13	registry.data.type	Details	-	registry_type	MS-REGTYPES
-Microsoft-Windows-Sysmon/Operational	Microsoft-Windows-Sysmon	13	registry.data.strings	Details	-	registry_dword	ECS-REG
-Microsoft-Windows-Sysmon/Operational	Microsoft-Windows-Sysmon	13	process.entity_id	ProcessGuid	-	none	MS-SYSMON ECS817-P
-Microsoft-Windows-Sysmon/Operational	Microsoft-Windows-Sysmon	13	process.pid	ProcessId	-	int	MS-SYSMON ECS817-P
-Microsoft-Windows-Sysmon/Operational	Microsoft-Windows-Sysmon	13	rule.name	RuleName	-	none	MS-SYSMON ECS817-RULE
-Microsoft-Windows-Sysmon/Operational	Microsoft-Windows-Sysmon	13	registry.path	TargetObject	-	none	MS-SYSMON ECS817-REG
-Microsoft-Windows-Sysmon/Operational	Microsoft-Windows-Sysmon	13	registry.value	TargetObject	-	leaf	MS-SYSMON ECS817-REG
-Microsoft-Windows-Sysmon/Operational	Microsoft-Windows-Sysmon	13	source.ip	IpAddress,Address	-	ip	ECS-SRC
-Microsoft-Windows-Sysmon/Operational	Microsoft-Windows-Sysmon	13	user.name	TargetUserName,User	-	name	ECS-U
-Microsoft-Windows-Sysmon/Operational	Microsoft-Windows-Sysmon	13	user.domain	TargetUserName,User	-	domain	ECS-U
-Microsoft-Windows-Sysmon/Operational	Microsoft-Windows-Sysmon	13	user.effective.name	SubjectUserName	-	none	ECS-UU
-Microsoft-Windows-Sysmon/Operational	Microsoft-Windows-Sysmon	13	process.executable	Image,NewProcessName	-	none	ECS-P
-Microsoft-Windows-Sysmon/Operational	Microsoft-Windows-Sysmon	13	process.command_line	CommandLine	-	none	ECS-P
-Microsoft-Windows-Sysmon/Operational	Microsoft-Windows-Sysmon	13	process.parent.executable	ParentImage,ParentProcessName	-	none	ECS-P
-Microsoft-Windows-Sysmon/Operational	Microsoft-Windows-Sysmon	13	file.path	TargetFilename	-	none	ECS-F
-Microsoft-Windows-Sysmon/Operational	Microsoft-Windows-Sysmon	13	script_block_text	ScriptBlockText	-	none	PS4104
 Microsoft-Windows-PowerShell/Operational	Microsoft-Windows-PowerShell	*	powershell.file.script_block_id	ScriptBlockId	-	none	REFPARSER PS4104
 Microsoft-Windows-PowerShell/Operational	Microsoft-Windows-PowerShell	*	powershell.file.script_block_text	ScriptBlockText	-	none	REFPARSER PS4104
 Microsoft-Windows-PowerShell/Operational	Microsoft-Windows-PowerShell	*	powershell.sequence	MessageNumber	-	int	REFPARSER PS4104

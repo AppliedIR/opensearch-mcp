@@ -87,4 +87,5 @@ ECS817-DST	ECS	https://raw.githubusercontent.com/elastic/ecs/v8.17.0/schemas/des
 ECS817-REG	ECS	https://raw.githubusercontent.com/elastic/ecs/v8.17.0/schemas/registry.yml
 ECS817-DNS	ECS	https://raw.githubusercontent.com/elastic/ecs/v8.17.0/schemas/dns.yml
 REFPARSER	PENDING-REFERENCE-PARSER
+CAPTURE-REG	Measured record: Sysmon 15.22 on Windows 10, a known REG_QWORD value set
 ECS817-PE	ECS	https://raw.githubusercontent.com/elastic/ecs/v8.17.0/schemas/pe.yml

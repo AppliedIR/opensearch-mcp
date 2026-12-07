@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import ipaddress
 import ntpath
-import re
 import uuid
 from pathlib import Path
 
@@ -52,21 +51,54 @@ def _guid(value) -> str | None:
         return text or None
 
 
-# a key's line in a Key=Value block: the key is letters and spaces
-_KV_KEY = re.compile(r"^[ \t]*([A-Za-z][A-Za-z ]*?)[ \t]*=", re.MULTILINE)
+# The keys of the Windows PowerShell engine and provider events' detail block
+# that a reference parser names a field for, and the one whose value can span lines
+# (the host application's whole command line)
+_KV_KEYS = frozenset({
+    "NewEngineState", "PreviousEngineState", "NewProviderState", "ProviderName", "HostName",
+    "HostVersion", "HostId", "HostApplication", "EngineVersion", "RunspaceId", "PipelineId",
+})  # fmt: skip
+_KV_SPANS = frozenset({"HostApplication"})
+
+
+def _kv_name(line: str) -> str | None:
+    name, sep, _ = line.partition("=")
+    return name.strip() if sep else None
+
+
+def _kv_block(text: str) -> dict:
+    """Each key of a block of Key=Value lines, the shape PowerShell writes its
+    host and context details in, to its value: the first line whose name,
+    before its first "=", is the key. The value of a key that can span lines
+    (the command line) runs on to the block's tail: the last lines from which
+    no known key repeats, so a line inside it that looks like Key=Value, even
+    one naming a known key, stays part of it. Linear in the block's size."""
+    lines = text.split("\n")
+    names = [_kv_name(line) for line in lines]
+    span = next((i for i, n in enumerate(names) if n in _KV_SPANS), None)
+    end = len(lines)
+    if span is not None:
+        seen = {n for n in names[:span] if n in _KV_KEYS}
+        for i in range(len(lines) - 1, span, -1):
+            if names[i] in _KV_KEYS:
+                if names[i] in seen:
+                    break
+                seen.add(names[i])
+                end = i
+    out: dict = {}
+    for i, name in enumerate(names):
+        if name is None or name in out or (span is not None and span < i < end):
+            continue
+        found = lines[i].partition("=")[2]
+        if i == span:
+            found = "\n".join([found, *lines[span + 1 : end]])
+        out[name] = found.strip() or None
+    return out
 
 
 def _kv(key: str, value) -> str | None:
-    """The value of `key` in a block of Key=Value lines, the shape PowerShell
-    writes its host and context details in. A value that spans lines runs on
-    to the next key's line, its line breaks kept as written."""
-    text = str(value)
-    keys = list(_KV_KEY.finditer(text))
-    for i, found in enumerate(keys):
-        if found[1] == key:
-            end = keys[i + 1].start() if i + 1 < len(keys) else len(text)
-            return text[found.end() : end].strip() or None
-    return None
+    """The value of `key` in a Key=Value block (`_kv_block`)."""
+    return _kv_block(str(value)).get(key)
 
 
 def _hash(algo: str, value) -> str | None:
@@ -93,16 +125,28 @@ def _registry_type(value) -> str | None:
 
 
 def _registry_dword(value) -> list[str] | None:
-    """A DWORD's data as its decimal string, as ECS writes a number in
-    registry.data.strings; DWORD data it can't read (more than 16 hex digits,
-    or no number) as its raw text; else None (a QWORD's two halves are not
-    read). The digit limit keeps the decimal string short."""
+    """A DWORD's or QWORD's data as its decimal string, as ECS writes a number
+    in registry.data.strings; data it can't read (more than 16 hex digits, or
+    no number) as its raw text; else None. Sysmon writes a QWORD as its two
+    32-bit halves (measured: 0x100000001 written as "QWORD (0x00000001-
+    0x00000001)"), read here high half first; that order is unmeasured, as
+    the measured halves are equal. The digit limit keeps the string short."""
     text = str(value)
-    if not (text.startswith("DWORD (") and text.endswith(")")):
+    for kind in ("DWORD", "QWORD"):
+        if text.startswith(f"{kind} (") and text.endswith(")"):
+            break
+    else:
         return None
-    data = text[len("DWORD (") : -1].strip()
-    number = _num(data) if len(data) <= len("0x") + 16 else None
-    return [str(number) if number is not None else text]
+    data = text[len(kind) + 2 : -1].strip()
+    parts = [p.strip() for p in data.split("-")] if kind == "QWORD" else [data]
+    numbers = [_num(p) if len(p) <= len("0x") + 16 else None for p in parts]
+    if None in numbers:
+        return [text]
+    if kind == "DWORD":
+        return [str(numbers[0])]
+    if len(numbers) != 2 or not all(0 <= n < 2**32 for n in numbers):
+        return [text]
+    return [str(numbers[0] << 32 | numbers[1])]
 
 
 def _sacl_aces(descriptor: str) -> list[str]:
@@ -159,6 +203,12 @@ def _sacl(value) -> list[str] | None:
 
 def _value(text: str) -> str | None:
     return None if text in ("", "-") else text
+
+
+# An application hive's registry path (measured: Sysmon 13 against a reference parser)
+# names no abbreviated hive: it keeps its path and value, with no hive or key.
+# Any other path that starts with a backslash is split as before (unmeasured).
+_APP_HIVE = "\\REGISTRY\\A\\"
 
 
 # What a row's transform makes of a source value; None means no value
@@ -353,6 +403,13 @@ def _row_key(row) -> tuple:
 # the rows every record without rows of its own takes; a keyed row the same as
 # one (a keyed id's copy of a generic row) is handled as that row is
 _GENERIC_ROWS = {_row_key(row) for row in _FIELDS.get(("*", "*", "*"), [])}
+# the channels whose rows the Sysmon and PowerShell parity writes: each of
+# their rows skips a nested value, as a generic row does (Security's keyed
+# rows don't: a named limit)
+_GUARDED_CHANNELS = frozenset({
+    "Microsoft-Windows-Sysmon/Operational", "Microsoft-Windows-PowerShell/Operational",
+    "Windows PowerShell",
+})  # fmt: skip
 
 
 def _rows_for(channel, provider, eid) -> tuple[list, list]:
@@ -497,11 +554,11 @@ def _derive(doc: dict) -> None:
         if isinstance(line, str) and line.strip():
             args = _argv(line)
             doc[f"{prefix}.args"], doc[f"{prefix}.args_count"] = args, len(args)
-    if isinstance(doc.get("registry.path"), str):
-        hive, _, key = doc["registry.path"].partition("\\")
-        value = doc.get("registry.value")
-        if isinstance(value, str) and value and key.endswith(f"\\{value}"):
-            key = key.removesuffix(f"\\{value}")
+    # registry.key is the path after its hive, its last part kept, value or not
+    # (a reference parser: Sysmon 12 and 13, DeleteKey, DeleteValue and a value set)
+    path = doc.get("registry.path")
+    if isinstance(path, str) and not path.startswith(_APP_HIVE):
+        hive, _, key = path.partition("\\")
         doc.update({k: v for k, v in (("registry.hive", hive), ("registry.key", key)) if v})
     if doc.get("network.transport"):
         for address in (doc.get("source.ip"), doc.get("destination.ip")):
@@ -648,8 +705,11 @@ def normalize_event(data: dict) -> dict:
         if function is None:
             doc[target] = list(sources)
             continue
-        # a generic row copies a scalar, as text; a nested value stays raw only
-        generic = function is not None and _row_key(row) in _GENERIC_ROWS
+        # a generic row, and every row of a channel 211 maps, copies a scalar,
+        # as text; a nested value stays raw only
+        generic = function is not None and (
+            _row_key(row) in _GENERIC_ROWS or system.get("Channel") in _GUARDED_CHANNELS
+        )
         for source in sources:
             value = payload.get(source)
             if generic and isinstance(value, (dict, list)):

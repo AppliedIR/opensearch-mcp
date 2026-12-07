@@ -547,12 +547,27 @@ TRANSFORMS = [
     ("kv:HostName", "\tHostName=ConsoleHost\r\n\tHostVersion=5.1\r\n", "ConsoleHost"),
     ("kv:Host Name", "        Host Name = ConsoleHost\r\n        Host ID = 7\r\n", "ConsoleHost"),
     ("kv:HostName", "\tHostVersion=5.1\r\n", None), ("kv:HostName", "\tHostName=\r\n", None),
-    # a value that spans lines runs on to the next key's line, its breaks as written
+    # the command line spans lines up to the block's tail, its breaks as written
     ("kv:HostApplication", "\tHostApplication=a \"b\r\nc\"\r\n\tEngineVersion=5.1\r\n",
      "a \"b\r\nc\""),
     ("kv:EngineVersion", "\tHostApplication=a\r\nb\r\n\tEngineVersion=5.1\r\n", "5.1"),
     ("kv:HostApplication", "\tHostApplication=a\nb", "a\nb"),
-    ("kv:Host Name", "        Host Name = a\r\n  b\r\n        Host ID = 7\r\n", "a\r\n  b"),
+    # any other value is its own line
+    ("kv:Host Name", "        Host Name = a\r\n  b\r\n        Host ID = 7\r\n", "a"),
+    # a line inside the command line that looks like a key, known or not, is the
+    # command line's; the real key's line after it gives that key's value
+    ("kv:HostApplication", "\tHostApplication=x\n\tFoo=1\n\tEngineVersion=2\n"
+     "\tRunspaceId=r1\n\tEngineVersion=5\n\tRunspaceId=r2\n\tPipelineId=",
+     "x\n\tFoo=1\n\tEngineVersion=2\n\tRunspaceId=r1"),
+    ("kv:EngineVersion", "\tHostApplication=x\n\tEngineVersion=2\n\tRunspaceId=r1\n"
+     "\tEngineVersion=5\n\tRunspaceId=r2", "5"),
+    ("kv:RunspaceId", "\tHostApplication=x\n\tEngineVersion=2\n\tRunspaceId=r1\n"
+     "\tEngineVersion=5\n\tRunspaceId=r2", "r2"),
+    # a known key the block already named before the command line ends nothing
+    ("kv:HostApplication", "\tHostName=h\n\tHostApplication=x\n\tHostName=evil\n"
+     "\tEngineVersion=5", "x\n\tHostName=evil"),
+    ("kv:HostName", "\tHostName=h\n\tHostApplication=x\n\tHostName=evil\n\tEngineVersion=5",
+     "h"),
     ("hashes:md5", "MD5=12BBD805189F0097AC8014343A02BCEF,SHA256=AA",
      "12bbd805189f0097ac8014343a02bcef"),
     ("hashes:SHA256", "MD5=12,SHA256=AB", "ab"), ("hashes:imphash", "SHA1=12,IMPHASH=CD", "cd"),
