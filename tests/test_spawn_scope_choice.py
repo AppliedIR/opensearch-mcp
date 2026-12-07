@@ -14,7 +14,7 @@ import sys
 import time
 
 import pytest
-from test_child_exit_status import _SCOPE_STUB, _launches, _stub
+from test_child_exit_status import _SCOPE_STUB, _launches, _run, _stub
 from test_failed_ingest_status import FAKE_WORKER, case  # noqa: F401
 
 from opensearch_mcp import server as srv
@@ -59,6 +59,68 @@ def test_a_user_manager_that_starts_scopes_still_gets_the_worker(tmp_path):
     assert [len(r) for r in runs] == [1, 1, 1], runs
     workers = [c for c in calls.read_text().splitlines() if "--unit=vhir-ingest-" in c]
     assert len(workers) == 3 and all("/proc/self/cgroup" in c for c in workers), workers
+
+
+# -- one bound on the scope: past it the worker runs bare, and only once --------
+
+BOUND = 2  # the scope check and launch's bound, scaled down from 30 s
+HANG = 8  # a systemd-run that doesn't answer: well past BOUND
+CHECK_PASSES = 'for a; do last=$a; done\n[ "$last" = true ] && exit 0\n'
+
+
+def _bounded(tmp_path, bindir, runs=2) -> list[dict]:
+    """Each run: how long the launch took, and how many times the worker ran,
+    counted once anything started late could have run too."""
+    path = f"{bindir}:/usr/bin:/bin"
+    return _run(
+        tmp_path,
+        f"""
+        import time, uuid
+        server._SCOPE_LIMIT = {BOUND}
+        r = []
+        for i in range({runs}):
+            log = {str(tmp_path)!r} + f"/launches-{{i}}"
+            open(log, "w").close()
+            cmd = ["/bin/sh", "-c", f"/usr/bin/tail -1 /proc/self/cgroup >> {{log}}"]
+            t = time.monotonic()
+            proc = server._spawn_ingest(
+                cmd, {{"PATH": {path!r}}}, subprocess.DEVNULL, str(uuid.uuid4())
+            )
+            took = time.monotonic() - t
+            proc.wait()
+            time.sleep(max(0, t + {BOUND} + {HANG} + 1 - time.monotonic()))
+            r.append({{"took": took, "launches": len(open(log).read().splitlines())}})
+        print(json.dumps(r))
+        """,
+        bindir,
+    )
+
+
+@pytest.mark.parametrize("hangs", ["the check", "the launch"])
+def test_a_systemd_run_that_hangs_leaves_the_worker_run_once_bare_within_the_bound(
+    tmp_path, hangs
+):
+    bindir = tmp_path / "bin"
+    bindir.mkdir()
+    first = CHECK_PASSES if hangs == "the launch" else ""
+    _stub(bindir, "systemd-run", f"{first}exec sleep {HANG}")
+    _stub(bindir, "systemctl", "exit 0")
+    runs = _bounded(tmp_path, bindir)
+    assert [r["launches"] for r in runs] == [1, 1], runs
+    assert all(r["took"] <= BOUND + 1.5 for r in runs), runs
+
+
+@pytest.mark.parametrize("near", (-0.3, -0.1, 0.0, 0.1))
+def test_a_scope_that_answers_as_the_bound_is_reached_leaves_one_worker(tmp_path, near):
+    """The worker's scope starts its command `near` seconds either side of the
+    bound: the worker runs in it or bare, never both, never neither."""
+    bindir = tmp_path / "bin"
+    bindir.mkdir()
+    _stub(bindir, "systemd-run", f"{CHECK_PASSES}sleep {BOUND + near}\n{_SCOPE_STUB}")
+    _stub(bindir, "systemctl", "exit 0")
+    runs = _bounded(tmp_path, bindir)
+    assert [r["launches"] for r in runs] == [1, 1], runs
+    assert all(r["took"] <= BOUND + 1.5 for r in runs), runs
 
 
 @pytest.mark.parametrize("late", LATE)
