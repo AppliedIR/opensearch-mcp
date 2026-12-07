@@ -2,15 +2,101 @@
 # the parameter file the Security-Auditing provider names.
 # File version 10.0.26100.9278 (WinBuild.160101.0800).
 # sha256 612f99cdd9c9e3a0c3b8104d2df390a9541c6be02c9533a0465bedbfc8492c00
-# Only the ids the fields table's token rows read; each text as the dll gives it,
+# Every message of the dll's message table; each text as the dll gives it,
 # its line end trimmed.
 code	text	cite
+279	Undefined Access (no effect) Bit 7	MSOBJS
+1536	Unused message ID	MSOBJS
+1537	DELETE	MSOBJS
+1538	READ_CONTROL	MSOBJS
+1539	WRITE_DAC	MSOBJS
+1540	WRITE_OWNER	MSOBJS
+1541	SYNCHRONIZE	MSOBJS
+1542	ACCESS_SYS_SEC	MSOBJS
+1543	MAX_ALLOWED	MSOBJS
+1552	Unknown specific access (bit 0)	MSOBJS
+1553	Unknown specific access (bit 1)	MSOBJS
+1554	Unknown specific access (bit 2)	MSOBJS
+1555	Unknown specific access (bit 3)	MSOBJS
+1556	Unknown specific access (bit 4)	MSOBJS
+1557	Unknown specific access (bit 5)	MSOBJS
+1558	Unknown specific access (bit 6)	MSOBJS
+1559	Unknown specific access (bit 7)	MSOBJS
+1560	Unknown specific access (bit 8)	MSOBJS
+1561	Unknown specific access (bit 9)	MSOBJS
+1562	Unknown specific access (bit 10)	MSOBJS
+1563	Unknown specific access (bit 11)	MSOBJS
+1564	Unknown specific access (bit 12)	MSOBJS
+1565	Unknown specific access (bit 13)	MSOBJS
+1566	Unknown specific access (bit 14)	MSOBJS
+1567	Unknown specific access (bit 15)	MSOBJS
+1601	Not used	MSOBJS
+1603	Assign Primary Token Privilege	MSOBJS
+1604	Lock Memory Privilege	MSOBJS
+1605	Increase Memory Quota Privilege	MSOBJS
+1606	Unsolicited Input Privilege	MSOBJS
+1607	Trusted Computer Base Privilege	MSOBJS
+1608	Security Privilege	MSOBJS
+1609	Take Ownership Privilege	MSOBJS
+1610	Load/Unload Driver Privilege	MSOBJS
+1611	Profile System Privilege	MSOBJS
+1612	Set System Time Privilege	MSOBJS
+1613	Profile Single Process Privilege	MSOBJS
+1614	Increment Base Priority Privilege	MSOBJS
+1615	Create Pagefile Privilege	MSOBJS
+1616	Create Permanent Object Privilege	MSOBJS
+1617	Backup Privilege	MSOBJS
+1618	Restore From Backup Privilege	MSOBJS
+1619	Shutdown System Privilege	MSOBJS
+1620	Debug Privilege	MSOBJS
+1621	View or Change Audit Log Privilege	MSOBJS
+1622	Change Hardware Environment Privilege	MSOBJS
+1623	Change Notify (and Traverse) Privilege	MSOBJS
+1624	Remotely Shut System Down Privilege	MSOBJS
+1792	<value changed, but not displayed>	MSOBJS
 1793	<value not set>	MSOBJS
 1794	<never>	MSOBJS
+1795	Enabled	MSOBJS
+1796	Disabled	MSOBJS
 1797	All	MSOBJS
+1798	None	MSOBJS
+1799	Audit Policy query/set API Operation	MSOBJS
+1800	<Value change auditing for this registry type is not supported>	MSOBJS
+1801	Granted by	MSOBJS
+1802	Denied by	MSOBJS
+1803	Denied by Integrity Policy check	MSOBJS
+1804	Granted by Ownership	MSOBJS
+1805	Not granted	MSOBJS
+1806	Granted by NULL DACL	MSOBJS
+1807	Denied by Empty DACL	MSOBJS
+1808	Granted by NULL Security Descriptor	MSOBJS
+1809	Unknown or unchecked	MSOBJS
+1810	Not granted due to missing	MSOBJS
+1811	Granted by ACE on parent folder	MSOBJS
+1812	Denied by ACE on parent folder	MSOBJS
+1813	Granted by Central Access Rule 	MSOBJS
+1814	NOT Granted by Central Access Rule 	MSOBJS
+1815	Granted by parent folder's Central Access Rule 	MSOBJS
+1816	NOT Granted by parent folder's Central Access Rule 	MSOBJS
+1817	Unknown Type	MSOBJS
+1818	String	MSOBJS
+1819	Unsigned 64-bit Integer	MSOBJS
+1820	64-bit Integer	MSOBJS
+1821	FQBN	MSOBJS
+1822	Blob	MSOBJS
+1823	Sid	MSOBJS
+1824	Boolean	MSOBJS
+1825	True	MSOBJS
+1826	False	MSOBJS
+1827	Invalid	MSOBJS
+1828	an ACE too long to display	MSOBJS
+1829	a Security Descriptor too long to display	MSOBJS
+1830	Not granted to AppContainers	MSOBJS
+1831	...	MSOBJS
 1832	Identification	MSOBJS
 1833	Impersonation	MSOBJS
 1840	Delegation	MSOBJS
+1841	Denied by Process Trust Label ACE	MSOBJS
 1842	Yes	MSOBJS
 1843	No	MSOBJS
 1844	System	MSOBJS
@@ -19,6 +105,29 @@ code	text	cite
 1847	DisallowMmConfig	MSOBJS
 1848	Off	MSOBJS
 1849	Auto	MSOBJS
+1856	Denied by Access Filter Ace	MSOBJS
+1872	REG_NONE	MSOBJS
+1873	REG_SZ	MSOBJS
+1874	REG_EXPAND_SZ	MSOBJS
+1875	REG_BINARY	MSOBJS
+1876	REG_DWORD	MSOBJS
+1877	REG_DWORD_BIG_ENDIAN	MSOBJS
+1878	REG_LINK	MSOBJS
+1879	REG_MULTI_SZ (New lines are replaced with *. A * is replaced with **)	MSOBJS
+1880	REG_RESOURCE_LIST	MSOBJS
+1881	REG_FULL_RESOURCE_DESCRIPTOR	MSOBJS
+1882	REG_RESOURCE_REQUIREMENTS_LIST	MSOBJS
+1883	REG_QWORD	MSOBJS
+1904	New registry value created	MSOBJS
+1905	Existing registry value modified	MSOBJS
+1906	Registry value deleted	MSOBJS
+1920	Sunday	MSOBJS
+1921	Monday	MSOBJS
+1922	Tuesday	MSOBJS
+1923	Wednesday	MSOBJS
+1924	Thursday	MSOBJS
+1925	Friday	MSOBJS
+1926	Saturday	MSOBJS
 1936	TokenElevationTypeDefault (1)	MSOBJS
 1937	TokenElevationTypeFull (2)	MSOBJS
 1938	TokenElevationTypeLimited (3)	MSOBJS
@@ -98,6 +207,16 @@ code	text	cite
 2313	Unknown user name or bad password.	MSOBJS
 2314	Domain sid inconsistent.	MSOBJS
 2315	Smartcard logon is required and was not used.	MSOBJS
+2432	Not Available.	MSOBJS
+2436	Random number generator failure.	MSOBJS
+2437	Random number generation failed FIPS-140 pre-hash check.	MSOBJS
+2438	Failed to zero secret data.	MSOBJS
+2439	Key failed pair wise consistency check.	MSOBJS
+2448	Failed to unprotect persistent cryptographic key.	MSOBJS
+2449	Key export checks failed.	MSOBJS
+2450	Validation of public key failed.	MSOBJS
+2451	Signature verification failed.	MSOBJS
+2456	Open key file.	MSOBJS
 2457	Delete key file.	MSOBJS
 2458	Read persisted key from file.	MSOBJS
 2459	Write persisted key to file.	MSOBJS
@@ -110,11 +229,790 @@ code	text	cite
 2484	Decrypt.	MSOBJS
 2485	Sign hash.	MSOBJS
 2486	Secret agreement.	MSOBJS
+2487	Domain settings	MSOBJS
+2488	Local settings	MSOBJS
+2489	Add provider.	MSOBJS
+2490	Remove provider.	MSOBJS
+2491	Add context.	MSOBJS
+2492	Remove context.	MSOBJS
+2493	Add function.	MSOBJS
+2494	Remove function.	MSOBJS
+2495	Add function provider.	MSOBJS
+2496	Remove function provider.	MSOBJS
+2497	Add function property.	MSOBJS
+2498	Remove function property.	MSOBJS
 2499	Machine key.	MSOBJS
 2500	User key.	MSOBJS
 2501	Key Derivation.	MSOBJS
+2502	Claim Creation.	MSOBJS
+2503	Claim Verification.	MSOBJS
+4352	Device Access Bit 0	MSOBJS
+4353	Device Access Bit 1	MSOBJS
+4354	Device Access Bit 2	MSOBJS
+4355	Device Access Bit 3	MSOBJS
+4356	Device Access Bit 4	MSOBJS
+4357	Device Access Bit 5	MSOBJS
+4358	Device Access Bit 6	MSOBJS
+4359	Device Access Bit 7	MSOBJS
+4360	Device Access Bit 8	MSOBJS
+4361	Undefined Access (no effect) Bit 9	MSOBJS
+4362	Undefined Access (no effect) Bit 10	MSOBJS
+4363	Undefined Access (no effect) Bit 11	MSOBJS
+4364	Undefined Access (no effect) Bit 12	MSOBJS
+4365	Undefined Access (no effect) Bit 13	MSOBJS
+4366	Undefined Access (no effect) Bit 14	MSOBJS
+4367	Undefined Access (no effect) Bit 15	MSOBJS
+4368	Query directory	MSOBJS
+4369	Traverse	MSOBJS
+4370	Create object in directory	MSOBJS
+4371	Create sub-directory	MSOBJS
+4372	Undefined Access (no effect) Bit 4	MSOBJS
+4373	Undefined Access (no effect) Bit 5	MSOBJS
+4374	Undefined Access (no effect) Bit 6	MSOBJS
+4375	Undefined Access (no effect) Bit 7	MSOBJS
+4376	Undefined Access (no effect) Bit 8	MSOBJS
+4377	Undefined Access (no effect) Bit 9	MSOBJS
+4378	Undefined Access (no effect) Bit 10	MSOBJS
+4379	Undefined Access (no effect) Bit 11	MSOBJS
+4380	Undefined Access (no effect) Bit 12	MSOBJS
+4381	Undefined Access (no effect) Bit 13	MSOBJS
+4382	Undefined Access (no effect) Bit 14	MSOBJS
+4383	Undefined Access (no effect) Bit 15	MSOBJS
+4384	Query event state	MSOBJS
+4385	Modify event state	MSOBJS
+4386	Undefined Access (no effect) Bit 2	MSOBJS
+4387	Undefined Access (no effect) Bit 3	MSOBJS
+4388	Undefined Access (no effect) Bit 4	MSOBJS
+4389	Undefined Access (no effect) Bit 5	MSOBJS
+4390	Undefined Access (no effect) Bit 6	MSOBJS
+4391	Undefined Access (no effect) Bit 7	MSOBJS
+4392	Undefined Access (no effect) Bit 8	MSOBJS
+4393	Undefined Access (no effect) Bit 9	MSOBJS
+4394	Undefined Access (no effect) Bit 10	MSOBJS
+4395	Undefined Access (no effect) Bit 11	MSOBJS
+4396	Undefined Access (no effect) Bit 12	MSOBJS
+4397	Undefined Access (no effect) Bit 13	MSOBJS
+4398	Undefined Access (no effect) Bit 14	MSOBJS
+4399	Undefined Access (no effect) Bit 15	MSOBJS
+4416	ReadData (or ListDirectory)	MSOBJS
+4417	WriteData (or AddFile)	MSOBJS
+4418	AppendData (or AddSubdirectory or CreatePipeInstance)	MSOBJS
+4419	ReadEA	MSOBJS
+4420	WriteEA	MSOBJS
+4421	Execute/Traverse	MSOBJS
+4422	DeleteChild	MSOBJS
+4423	ReadAttributes	MSOBJS
+4424	WriteAttributes	MSOBJS
+4425	Undefined Access (no effect) Bit 9	MSOBJS
+4426	Undefined Access (no effect) Bit 10	MSOBJS
+4427	Undefined Access (no effect) Bit 11	MSOBJS
+4428	Undefined Access (no effect) Bit 12	MSOBJS
+4429	Undefined Access (no effect) Bit 13	MSOBJS
+4430	Undefined Access (no effect) Bit 14	MSOBJS
+4431	Undefined Access (no effect) Bit 15	MSOBJS
+4432	Query key value	MSOBJS
+4433	Set key value	MSOBJS
+4434	Create sub-key	MSOBJS
+4435	Enumerate sub-keys	MSOBJS
+4436	Notify about changes to keys	MSOBJS
+4437	Create Link	MSOBJS
+4438	Undefined Access (no effect) Bit 6	MSOBJS
+4439	Undefined Access (no effect) Bit 7	MSOBJS
+4440	Enable 64(or 32) bit application to open 64 bit key	MSOBJS
+4441	Enable 64(or 32) bit application to open 32 bit key	MSOBJS
+4442	Undefined Access (no effect) Bit 10	MSOBJS
+4443	Undefined Access (no effect) Bit 11	MSOBJS
+4444	Undefined Access (no effect) Bit 12	MSOBJS
+4445	Undefined Access (no effect) Bit 13	MSOBJS
+4446	Undefined Access (no effect) Bit 14	MSOBJS
+4447	Undefined Access (no effect) Bit 15	MSOBJS
+4448	Query mutant state	MSOBJS
+4449	Undefined Access (no effect) Bit 1	MSOBJS
+4450	Undefined Access (no effect) Bit 2	MSOBJS
+4451	Undefined Access (no effect) Bit 3	MSOBJS
+4452	Undefined Access (no effect) Bit 4	MSOBJS
+4453	Undefined Access (no effect) Bit 5	MSOBJS
+4454	Undefined Access (no effect) Bit 6	MSOBJS
+4455	Undefined Access (no effect) Bit 7	MSOBJS
+4456	Undefined Access (no effect) Bit 8	MSOBJS
+4457	Undefined Access (no effect) Bit 9	MSOBJS
+4458	Undefined Access (no effect) Bit 10	MSOBJS
+4459	Undefined Access (no effect) Bit 11	MSOBJS
+4460	Undefined Access (no effect) Bit 12	MSOBJS
+4461	Undefined Access (no effect) Bit 13	MSOBJS
+4462	Undefined Access (no effect) Bit 14	MSOBJS
+4463	Undefined Access (no effect) Bit 15	MSOBJS
+4464	Communicate using port	MSOBJS
+4465	Undefined Access (no effect) Bit 1	MSOBJS
+4466	Undefined Access (no effect) Bit 2	MSOBJS
+4467	Undefined Access (no effect) Bit 3	MSOBJS
+4468	Undefined Access (no effect) Bit 4	MSOBJS
+4469	Undefined Access (no effect) Bit 5	MSOBJS
+4470	Undefined Access (no effect) Bit 6	MSOBJS
+4471	Undefined Access (no effect) Bit 7	MSOBJS
+4472	Undefined Access (no effect) Bit 8	MSOBJS
+4473	Undefined Access (no effect) Bit 9	MSOBJS
+4474	Undefined Access (no effect) Bit 10	MSOBJS
+4475	Undefined Access (no effect) Bit 11	MSOBJS
+4476	Undefined Access (no effect) Bit 12	MSOBJS
+4477	Undefined Access (no effect) Bit 13	MSOBJS
+4478	Undefined Access (no effect) Bit 14	MSOBJS
+4479	Undefined Access (no effect) Bit 15	MSOBJS
+4480	Force process termination	MSOBJS
+4481	Create new thread in process	MSOBJS
+4482	Set process session ID	MSOBJS
+4483	Perform virtual memory operation	MSOBJS
+4484	Read from process memory	MSOBJS
+4485	Write to process memory	MSOBJS
+4486	Duplicate handle into or out of process	MSOBJS
+4487	Create a subprocess of process	MSOBJS
+4488	Set process quotas	MSOBJS
+4489	Set process information	MSOBJS
+4490	Query process information	MSOBJS
+4491	Set process termination port	MSOBJS
+4492	Undefined Access (no effect) Bit 12	MSOBJS
+4493	Undefined Access (no effect) Bit 13	MSOBJS
+4494	Undefined Access (no effect) Bit 14	MSOBJS
+4495	Undefined Access (no effect) Bit 15	MSOBJS
+4496	Control profile	MSOBJS
+4497	Undefined Access (no effect) Bit 1	MSOBJS
+4498	Undefined Access (no effect) Bit 2	MSOBJS
+4499	Undefined Access (no effect) Bit 3	MSOBJS
+4500	Undefined Access (no effect) Bit 4	MSOBJS
+4501	Undefined Access (no effect) Bit 5	MSOBJS
+4502	Undefined Access (no effect) Bit 6	MSOBJS
+4503	Undefined Access (no effect) Bit 7	MSOBJS
+4504	Undefined Access (no effect) Bit 8	MSOBJS
+4505	Undefined Access (no effect) Bit 9	MSOBJS
+4506	Undefined Access (no effect) Bit 10	MSOBJS
+4507	Undefined Access (no effect) Bit 11	MSOBJS
+4508	Undefined Access (no effect) Bit 12	MSOBJS
+4509	Undefined Access (no effect) Bit 13	MSOBJS
+4510	Undefined Access (no effect) Bit 14	MSOBJS
+4511	Undefined Access (no effect) Bit 15	MSOBJS
+4512	Query section state	MSOBJS
+4513	Map section for write	MSOBJS
+4514	Map section for read	MSOBJS
+4515	Map section for execute	MSOBJS
+4516	Extend size	MSOBJS
+4517	Undefined Access (no effect) Bit 5	MSOBJS
+4518	Undefined Access (no effect) Bit 6	MSOBJS
+4519	Undefined Access (no effect) Bit 7	MSOBJS
+4520	Undefined Access (no effect) Bit 8	MSOBJS
+4521	Undefined Access (no effect) Bit 9	MSOBJS
+4522	Undefined Access (no effect) Bit 10	MSOBJS
+4523	Undefined Access (no effect) Bit 11	MSOBJS
+4524	Undefined Access (no effect) Bit 12	MSOBJS
+4525	Undefined Access (no effect) Bit 13	MSOBJS
+4526	Undefined Access (no effect) Bit 14	MSOBJS
+4527	Undefined Access (no effect) Bit 15	MSOBJS
+4528	Query semaphore state	MSOBJS
+4529	Modify semaphore state	MSOBJS
+4530	Undefined Access (no effect) Bit 2	MSOBJS
+4531	Undefined Access (no effect) Bit 3	MSOBJS
+4532	Undefined Access (no effect) Bit 4	MSOBJS
+4533	Undefined Access (no effect) Bit 5	MSOBJS
+4534	Undefined Access (no effect) Bit 6	MSOBJS
+4535	Undefined Access (no effect) Bit 7	MSOBJS
+4536	Undefined Access (no effect) Bit 8	MSOBJS
+4537	Undefined Access (no effect) Bit 9	MSOBJS
+4538	Undefined Access (no effect) Bit 10	MSOBJS
+4539	Undefined Access (no effect) Bit 11	MSOBJS
+4540	Undefined Access (no effect) Bit 12	MSOBJS
+4541	Undefined Access (no effect) Bit 13	MSOBJS
+4542	Undefined Access (no effect) Bit 14	MSOBJS
+4543	Undefined Access (no effect) Bit 15	MSOBJS
+4544	Use symbolic link	MSOBJS
+4545	Undefined Access (no effect) Bit 1	MSOBJS
+4546	Undefined Access (no effect) Bit 2	MSOBJS
+4547	Undefined Access (no effect) Bit 3	MSOBJS
+4548	Undefined Access (no effect) Bit 4	MSOBJS
+4549	Undefined Access (no effect) Bit 5	MSOBJS
+4550	Undefined Access (no effect) Bit 6	MSOBJS
+4551	Undefined Access (no effect) Bit 7	MSOBJS
+4552	Undefined Access (no effect) Bit 8	MSOBJS
+4553	Undefined Access (no effect) Bit 9	MSOBJS
+4554	Undefined Access (no effect) Bit 10	MSOBJS
+4555	Undefined Access (no effect) Bit 11	MSOBJS
+4556	Undefined Access (no effect) Bit 12	MSOBJS
+4557	Undefined Access (no effect) Bit 13	MSOBJS
+4558	Undefined Access (no effect) Bit 14	MSOBJS
+4559	Undefined Access (no effect) Bit 15	MSOBJS
+4560	Force thread termination	MSOBJS
+4561	Suspend or resume thread	MSOBJS
+4562	Send an alert to thread	MSOBJS
+4563	Get thread context	MSOBJS
+4564	Set thread context	MSOBJS
+4565	Set thread information	MSOBJS
+4566	Query thread information	MSOBJS
+4567	Assign a token to the thread	MSOBJS
+4568	Cause thread to directly impersonate another thread	MSOBJS
+4569	Directly impersonate this thread	MSOBJS
+4570	Undefined Access (no effect) Bit 10	MSOBJS
+4571	Undefined Access (no effect) Bit 11	MSOBJS
+4572	Undefined Access (no effect) Bit 12	MSOBJS
+4573	Undefined Access (no effect) Bit 13	MSOBJS
+4574	Undefined Access (no effect) Bit 14	MSOBJS
+4575	Undefined Access (no effect) Bit 15	MSOBJS
+4576	Query timer state	MSOBJS
+4577	Modify timer state	MSOBJS
+4578	Undefined Access (no effect) Bit 2	MSOBJS
+4579	Undefined Access (no effect) Bit 3	MSOBJS
+4580	Undefined Access (no effect) Bit 4	MSOBJS
+4581	Undefined Access (no effect) Bit 5	MSOBJS
+4582	Undefined Access (no effect) Bit 6	MSOBJS
+4584	Undefined Access (no effect) Bit 8	MSOBJS
+4585	Undefined Access (no effect) Bit 9	MSOBJS
+4586	Undefined Access (no effect) Bit 10	MSOBJS
+4587	Undefined Access (no effect) Bit 11	MSOBJS
+4588	Undefined Access (no effect) Bit 12	MSOBJS
+4589	Undefined Access (no effect) Bit 13	MSOBJS
+4590	Undefined Access (no effect) Bit 14	MSOBJS
+4591	Undefined Access (no effect) Bit 15	MSOBJS
+4592	AssignAsPrimary	MSOBJS
+4593	Duplicate	MSOBJS
+4594	Impersonate	MSOBJS
+4595	Query	MSOBJS
+4596	QuerySource	MSOBJS
+4597	AdjustPrivileges	MSOBJS
+4598	AdjustGroups	MSOBJS
+4599	AdjustDefaultDacl	MSOBJS
+4600	AdjustSessionID	MSOBJS
+4601	Undefined Access (no effect) Bit 9	MSOBJS
+4602	Undefined Access (no effect) Bit 10	MSOBJS
+4603	Undefined Access (no effect) Bit 11	MSOBJS
+4604	Undefined Access (no effect) Bit 12	MSOBJS
+4605	Undefined Access (no effect) Bit 13	MSOBJS
+4606	Undefined Access (no effect) Bit 14	MSOBJS
+4607	Undefined Access (no effect) Bit 15	MSOBJS
+4608	Create instance of object type	MSOBJS
+4609	Undefined Access (no effect) Bit 1	MSOBJS
+4610	Undefined Access (no effect) Bit 2	MSOBJS
+4611	Undefined Access (no effect) Bit 3	MSOBJS
+4612	Undefined Access (no effect) Bit 4	MSOBJS
+4613	Undefined Access (no effect) Bit 5	MSOBJS
+4614	Undefined Access (no effect) Bit 6	MSOBJS
+4615	Undefined Access (no effect) Bit 7	MSOBJS
+4616	Undefined Access (no effect) Bit 8	MSOBJS
+4617	Undefined Access (no effect) Bit 9	MSOBJS
+4618	Undefined Access (no effect) Bit 10	MSOBJS
+4619	Undefined Access (no effect) Bit 11	MSOBJS
+4620	Undefined Access (no effect) Bit 12	MSOBJS
+4621	Undefined Access (no effect) Bit 13	MSOBJS
+4622	Undefined Access (no effect) Bit 14	MSOBJS
+4623	Undefined Access (no effect) Bit 15	MSOBJS
+4864	Query State	MSOBJS
+4865	Modify State	MSOBJS
+5120	Channel read message	MSOBJS
+5121	Channel write message	MSOBJS
+5122	Channel query information	MSOBJS
+5123	Channel set information	MSOBJS
+5124	Undefined Access (no effect) Bit 4	MSOBJS
+5125	Undefined Access (no effect) Bit 5	MSOBJS
+5126	Undefined Access (no effect) Bit 6	MSOBJS
+5127	Undefined Access (no effect) Bit 7	MSOBJS
+5128	Undefined Access (no effect) Bit 8	MSOBJS
+5129	Undefined Access (no effect) Bit 9	MSOBJS
+5130	Undefined Access (no effect) Bit 10	MSOBJS
+5131	Undefined Access (no effect) Bit 11	MSOBJS
+5132	Undefined Access (no effect) Bit 12	MSOBJS
+5133	Undefined Access (no effect) Bit 13	MSOBJS
+5134	Undefined Access (no effect) Bit 14	MSOBJS
+5135	Undefined Access (no effect) Bit 15	MSOBJS
+5136	Assign process	MSOBJS
+5137	Set Attributes	MSOBJS
+5138	Query Attributes	MSOBJS
+5139	Terminate Job	MSOBJS
+5140	Set Security Attributes	MSOBJS
+5141	Undefined Access (no effect) Bit 5	MSOBJS
+5142	Undefined Access (no effect) Bit 6	MSOBJS
+5143	Undefined Access (no effect) Bit 7	MSOBJS
+5144	Undefined Access (no effect) Bit 8	MSOBJS
+5145	Undefined Access (no effect) Bit 9	MSOBJS
+5146	Undefined Access (no effect) Bit 10	MSOBJS
+5147	Undefined Access (no effect) Bit 11	MSOBJS
+5148	Undefined Access (no effect) Bit 12	MSOBJS
+5149	Undefined Access (no effect) Bit 13	MSOBJS
+5150	Undefined Access (no effect) Bit 14	MSOBJS
+5151	Undefined Access (no effect) Bit 15	MSOBJS
+5376	ConnectToServer	MSOBJS
+5377	ShutdownServer	MSOBJS
+5378	InitializeServer	MSOBJS
+5379	CreateDomain	MSOBJS
+5380	EnumerateDomains	MSOBJS
+5381	LookupDomain	MSOBJS
+5382	Undefined Access (no effect) Bit 6	MSOBJS
+5383	Undefined Access (no effect) Bit 7	MSOBJS
+5384	Undefined Access (no effect) Bit 8	MSOBJS
+5385	Undefined Access (no effect) Bit 9	MSOBJS
+5386	Undefined Access (no effect) Bit 10	MSOBJS
+5387	Undefined Access (no effect) Bit 11	MSOBJS
+5388	Undefined Access (no effect) Bit 12	MSOBJS
+5389	Undefined Access (no effect) Bit 13	MSOBJS
+5390	Undefined Access (no effect) Bit 14	MSOBJS
+5391	Undefined Access (no effect) Bit 15	MSOBJS
+5392	ReadPasswordParameters	MSOBJS
+5393	WritePasswordParameters	MSOBJS
+5394	ReadOtherParameters	MSOBJS
+5395	WriteOtherParameters	MSOBJS
+5396	CreateUser	MSOBJS
+5397	CreateGlobalGroup	MSOBJS
+5398	CreateLocalGroup	MSOBJS
+5399	GetLocalGroupMembership	MSOBJS
+5400	ListAccounts	MSOBJS
+5401	LookupIDs	MSOBJS
+5402	AdministerServer	MSOBJS
+5403	Undefined Access (no effect) Bit 11	MSOBJS
+5404	Undefined Access (no effect) Bit 12	MSOBJS
+5405	Undefined Access (no effect) Bit 13	MSOBJS
+5406	Undefined Access (no effect) Bit 14	MSOBJS
+5407	Undefined Access (no effect) Bit 15	MSOBJS
+5408	ReadInformation	MSOBJS
+5409	WriteAccount	MSOBJS
+5410	AddMember	MSOBJS
+5411	RemoveMember	MSOBJS
+5412	ListMembers	MSOBJS
+5413	Undefined Access (no effect) Bit 5	MSOBJS
+5414	Undefined Access (no effect) Bit 6	MSOBJS
+5415	Undefined Access (no effect) Bit 7	MSOBJS
+5416	Undefined Access (no effect) Bit 8	MSOBJS
+5417	Undefined Access (no effect) Bit 9	MSOBJS
+5418	Undefined Access (no effect) Bit 10	MSOBJS
+5419	Undefined Access (no effect) Bit 11	MSOBJS
+5420	Undefined Access (no effect) Bit 12	MSOBJS
+5421	Undefined Access (no effect) Bit 13	MSOBJS
+5422	Undefined Access (no effect) Bit 14	MSOBJS
+5423	Undefined Access (no effect) Bit 15	MSOBJS
+5424	AddMember	MSOBJS
+5425	RemoveMember	MSOBJS
+5426	ListMembers	MSOBJS
+5427	ReadInformation	MSOBJS
+5428	WriteAccount	MSOBJS
+5429	Undefined Access (no effect) Bit 5	MSOBJS
+5430	Undefined Access (no effect) Bit 6	MSOBJS
+5431	Undefined Access (no effect) Bit 7	MSOBJS
+5432	Undefined Access (no effect) Bit 8	MSOBJS
+5433	Undefined Access (no effect) Bit 9	MSOBJS
+5434	Undefined Access (no effect) Bit 10	MSOBJS
+5435	Undefined Access (no effect) Bit 11	MSOBJS
+5436	Undefined Access (no effect) Bit 12	MSOBJS
+5437	Undefined Access (no effect) Bit 13	MSOBJS
+5438	Undefined Access (no effect) Bit 14	MSOBJS
+5439	Undefined Access (no effect) Bit 15	MSOBJS
+5440	ReadGeneralInformation	MSOBJS
+5441	ReadPreferences	MSOBJS
+5442	WritePreferences	MSOBJS
+5443	ReadLogon	MSOBJS
+5444	ReadAccount	MSOBJS
+5445	WriteAccount	MSOBJS
+5446	ChangePassword (with knowledge of old password)	MSOBJS
+5447	SetPassword (without knowledge of old password)	MSOBJS
+5448	ListGroups	MSOBJS
+5449	ReadGroupMembership	MSOBJS
+5450	ChangeGroupMembership	MSOBJS
+5451	Undefined Access (no effect) Bit 11	MSOBJS
+5452	Undefined Access (no effect) Bit 12	MSOBJS
+5453	Undefined Access (no effect) Bit 13	MSOBJS
+5454	Undefined Access (no effect) Bit 14	MSOBJS
+5455	Undefined Access (no effect) Bit 15	MSOBJS
+5632	View non-sensitive policy information	MSOBJS
+5633	View system audit requirements	MSOBJS
+5634	Get sensitive policy information	MSOBJS
+5635	Modify domain trust relationships	MSOBJS
+5636	Create special accounts (for assignment of user rights)	MSOBJS
+5637	Create a secret object	MSOBJS
+5638	Create a privilege	MSOBJS
+5639	Set default quota limits	MSOBJS
+5640	Change system audit requirements	MSOBJS
+5641	Administer audit log attributes	MSOBJS
+5642	Enable/Disable LSA	MSOBJS
+5643	Lookup Names/SIDs	MSOBJS
+5648	Change secret value	MSOBJS
+5649	Query secret value	MSOBJS
+5650	Undefined Access (no effect) Bit 2	MSOBJS
+5651	Undefined Access (no effect) Bit 3	MSOBJS
+5652	Undefined Access (no effect) Bit 4	MSOBJS
+5653	Undefined Access (no effect) Bit 5	MSOBJS
+5654	Undefined Access (no effect) Bit 6	MSOBJS
+5655	Undefined Access (no effect) Bit 7	MSOBJS
+5656	Undefined Access (no effect) Bit 8	MSOBJS
+5657	Undefined Access (no effect) Bit 9	MSOBJS
+5658	Undefined Access (no effect) Bit 10	MSOBJS
+5659	Undefined Access (no effect) Bit 11	MSOBJS
+5660	Undefined Access (no effect) Bit 12	MSOBJS
+5661	Undefined Access (no effect) Bit 13	MSOBJS
+5662	Undefined Access (no effect) Bit 14	MSOBJS
+5663	Undefined Access (no effect) Bit 15	MSOBJS
+5664	Query trusted domain name/SID	MSOBJS
+5665	Retrieve the controllers in the trusted domain	MSOBJS
+5666	Change the controllers in the trusted domain	MSOBJS
+5667	Query the Posix ID offset assigned to the trusted domain	MSOBJS
+5668	Change the Posix ID offset assigned to the trusted domain	MSOBJS
+5669	Undefined Access (no effect) Bit 5	MSOBJS
+5670	Undefined Access (no effect) Bit 6	MSOBJS
+5671	Undefined Access (no effect) Bit 7	MSOBJS
+5672	Undefined Access (no effect) Bit 8	MSOBJS
+5673	Undefined Access (no effect) Bit 9	MSOBJS
+5674	Undefined Access (no effect) Bit 10	MSOBJS
+5675	Undefined Access (no effect) Bit 11	MSOBJS
+5676	Undefined Access (no effect) Bit 12	MSOBJS
+5677	Undefined Access (no effect) Bit 13	MSOBJS
+5678	Undefined Access (no effect) Bit 14	MSOBJS
+5679	Undefined Access (no effect) Bit 15	MSOBJS
+5680	Query account information	MSOBJS
+5681	Change privileges assigned to account	MSOBJS
+5682	Change quotas assigned to account	MSOBJS
+5683	Change logon capabilities assigned to account	MSOBJS
+5684	Change the Posix ID offset assigned to the accounted domain	MSOBJS
+5685	Undefined Access (no effect) Bit 5	MSOBJS
+5686	Undefined Access (no effect) Bit 6	MSOBJS
+5687	Undefined Access (no effect) Bit 7	MSOBJS
+5688	Undefined Access (no effect) Bit 8	MSOBJS
+5689	Undefined Access (no effect) Bit 9	MSOBJS
+5690	Undefined Access (no effect) Bit 10	MSOBJS
+5691	Undefined Access (no effect) Bit 11	MSOBJS
+5692	Undefined Access (no effect) Bit 12	MSOBJS
+5693	Undefined Access (no effect) Bit 13	MSOBJS
+5694	Undefined Access (no effect) Bit 14	MSOBJS
+5695	Undefined Access (no effect) Bit 15	MSOBJS
+5696	KeyedEvent Wait	MSOBJS
+5697	KeyedEvent Wake	MSOBJS
+5698	Undefined Access (no effect) Bit 2	MSOBJS
+5699	Undefined Access (no effect) Bit 3	MSOBJS
+5700	Undefined Access (no effect) Bit 4	MSOBJS
+5701	Undefined Access (no effect) Bit 5	MSOBJS
+5702	Undefined Access (no effect) Bit 6	MSOBJS
+5703	Undefined Access (no effect) Bit 7	MSOBJS
+5704	Undefined Access (no effect) Bit 8	MSOBJS
+5705	Undefined Access (no effect) Bit 9	MSOBJS
+5706	Undefined Access (no effect) Bit 10	MSOBJS
+5707	Undefined Access (no effect) Bit 11	MSOBJS
+5708	Undefined Access (no effect) Bit 12	MSOBJS
+5709	Undefined Access (no effect) Bit 13	MSOBJS
+5710	Undefined Access (no effect) Bit 14	MSOBJS
+5711	Undefined Access (no effect) Bit 15	MSOBJS
+6656	Enumerate desktops	MSOBJS
+6657	Read attributes	MSOBJS
+6658	Access Clipboard	MSOBJS
+6659	Create desktop	MSOBJS
+6660	Write attributes	MSOBJS
+6661	Access global atoms	MSOBJS
+6662	Exit windows	MSOBJS
+6663	Unused Access Flag	MSOBJS
+6664	Include this windowstation in enumerations	MSOBJS
+6665	Read screen	MSOBJS
+6672	Read Objects	MSOBJS
+6673	Create window	MSOBJS
+6674	Create menu	MSOBJS
+6675	Hook control	MSOBJS
+6676	Journal (record)	MSOBJS
+6677	Journal (playback)	MSOBJS
+6678	Include this desktop in enumerations	MSOBJS
+6679	Write objects	MSOBJS
+6680	Switch to this desktop	MSOBJS
+6912	Administer print server	MSOBJS
+6913	Enumerate printers	MSOBJS
+6930	Full Control	MSOBJS
+6931	Print	MSOBJS
+6948	Administer Document	MSOBJS
+7168	Connect to service controller	MSOBJS
+7169	Create a new service	MSOBJS
+7170	Enumerate services	MSOBJS
+7171	Lock service database for exclusive access	MSOBJS
+7172	Query service database lock state	MSOBJS
+7173	Set last-known-good state of service database	MSOBJS
+7184	Query service configuration information	MSOBJS
+7185	Set service configuration information	MSOBJS
+7186	Query status of service	MSOBJS
+7187	Enumerate dependencies of service	MSOBJS
+7188	Start the service	MSOBJS
+7189	Stop the service	MSOBJS
+7190	Pause or continue the service	MSOBJS
+7191	Query information from service	MSOBJS
+7192	Issue service-specific control commands	MSOBJS
+7424	DDE Share Read	MSOBJS
+7425	DDE Share Write	MSOBJS
+7426	DDE Share Initiate Static	MSOBJS
+7427	DDE Share Initiate Link	MSOBJS
+7428	DDE Share Request	MSOBJS
+7429	DDE Share Advise	MSOBJS
+7430	DDE Share Poke	MSOBJS
+7431	DDE Share Execute	MSOBJS
+7432	DDE Share Add Items	MSOBJS
+7433	DDE Share List Items	MSOBJS
+7680	Create Child	MSOBJS
+7681	Delete Child	MSOBJS
+7682	List Contents	MSOBJS
+7683	Write Self	MSOBJS
+7684	Read Property	MSOBJS
+7685	Write Property	MSOBJS
+7686	Delete Tree	MSOBJS
+7687	List Object	MSOBJS
+7688	Control Access	MSOBJS
+7689	Undefined Access (no effect) Bit 9	MSOBJS
+7690	Undefined Access (no effect) Bit 10	MSOBJS
+7691	Undefined Access (no effect) Bit 11	MSOBJS
+7692	Undefined Access (no effect) Bit 12	MSOBJS
+7693	Undefined Access (no effect) Bit 13	MSOBJS
+7694	Undefined Access (no effect) Bit 14	MSOBJS
+7695	Undefined Access (no effect) Bit 15	MSOBJS
+7936	Audit Set System Policy	MSOBJS
+7937	Audit Query System Policy	MSOBJS
+7938	Audit Set Per User Policy	MSOBJS
+7939	Audit Query Per User Policy	MSOBJS
+7940	Audit Enumerate Users	MSOBJS
+7941	Audit Set Options	MSOBJS
+7942	Audit Query Options	MSOBJS
+8064	Port sharing (read)	MSOBJS
+8065	Port sharing (write)	MSOBJS
+8096	Default credentials	MSOBJS
+8097	Credentials manager	MSOBJS
+8098	Fresh credentials	MSOBJS
 8099	Read Credential	MSOBJS
 8100	Enumerate Credentials	MSOBJS
 8101	Read Domain Credentials	MSOBJS
 8102	Find Best Credential	MSOBJS
 8103	Read By Token Handle	MSOBJS
+8192	Kerberos	MSOBJS
+8193	Preshared key	MSOBJS
+8194	Unknown authentication	MSOBJS
+8195	DES	MSOBJS
+8196	3DES	MSOBJS
+8197	MD5	MSOBJS
+8198	SHA1	MSOBJS
+8199	Local computer	MSOBJS
+8200	Remote computer	MSOBJS
+8201	No state	MSOBJS
+8202	Sent first (SA) payload	MSOBJS
+8203	Sent second (KE) payload	MSOBJS
+8204	Sent third (ID) payload	MSOBJS
+8205	Initiator	MSOBJS
+8206	Responder	MSOBJS
+8207	No state	MSOBJS
+8208	Sent first (SA) payload	MSOBJS
+8209	Sent final payload	MSOBJS
+8210	Complete	MSOBJS
+8211	Unknown	MSOBJS
+8212	Transport	MSOBJS
+8213	Tunnel	MSOBJS
+8214	IKE/AuthIP DoS prevention mode started	MSOBJS
+8215	IKE/AuthIP DoS prevention mode stopped	MSOBJS
+8216	Enabled	MSOBJS
+8217	Not enabled	MSOBJS
+8218	No state	MSOBJS
+8219	Sent first (EM attributes) payload	MSOBJS
+8220	Sent second (SSPI) payload	MSOBJS
+8221	Sent third (hash) payload	MSOBJS
+8222	IKEv1	MSOBJS
+8223	AuthIP	MSOBJS
+8224	Anonymous	MSOBJS
+8225	NTLM V2	MSOBJS
+8226	CGA	MSOBJS
+8227	Certificate	MSOBJS
+8228	SSL	MSOBJS
+8229	None	MSOBJS
+8230	DH group 1	MSOBJS
+8231	DH group 2	MSOBJS
+8232	DH group 14	MSOBJS
+8233	DH group ECP 256	MSOBJS
+8234	DH group ECP 384	MSOBJS
+8235	AES-128	MSOBJS
+8236	AES-192	MSOBJS
+8237	AES-256	MSOBJS
+8238	Certificate ECDSA P256	MSOBJS
+8239	Certificate ECDSA P384	MSOBJS
+8240	SSL ECDSA P256	MSOBJS
+8241	SSL ECDSA P384	MSOBJS
+8242	SHA 256	MSOBJS
+8243	SHA 384	MSOBJS
+8244	IKEv2	MSOBJS
+8245	EAP payload sent	MSOBJS
+8246	Authentication payload sent	MSOBJS
+8247	EAP	MSOBJS
+8248	DH group 24	MSOBJS
+8272	System	MSOBJS
+8273	Logon/Logoff	MSOBJS
+8274	Object Access	MSOBJS
+8275	Privilege Use	MSOBJS
+8276	Detailed Tracking	MSOBJS
+8277	Policy Change	MSOBJS
+8278	Account Management	MSOBJS
+8279	DS Access	MSOBJS
+8280	Account Logon	MSOBJS
+8448	Success removed	MSOBJS
+8449	Success Added	MSOBJS
+8450	Failure removed	MSOBJS
+8451	Failure added	MSOBJS
+8452	Success include removed	MSOBJS
+8453	Success include added	MSOBJS
+8454	Success exclude removed	MSOBJS
+8455	Success exclude added	MSOBJS
+8456	Failure include removed	MSOBJS
+8457	Failure include added	MSOBJS
+8458	Failure exclude removed	MSOBJS
+8459	Failure exclude added	MSOBJS
+12288	Security State Change	MSOBJS
+12289	Security System Extension	MSOBJS
+12290	System Integrity	MSOBJS
+12291	IPsec Driver	MSOBJS
+12292	Other System Events	MSOBJS
+12544	Logon	MSOBJS
+12545	Logoff	MSOBJS
+12546	Account Lockout	MSOBJS
+12547	IPsec Main Mode	MSOBJS
+12548	Special Logon	MSOBJS
+12549	IPsec Quick Mode	MSOBJS
+12550	IPsec Extended Mode	MSOBJS
+12551	Other Logon/Logoff Events	MSOBJS
+12552	Network Policy Server	MSOBJS
+12553	User / Device Claims	MSOBJS
+12554	Group Membership	MSOBJS
+12555	Access Rights	MSOBJS
+12800	File System	MSOBJS
+12801	Registry	MSOBJS
+12802	Kernel Object	MSOBJS
+12803	SAM	MSOBJS
+12804	Other Object Access Events	MSOBJS
+12805	Certification Services	MSOBJS
+12806	Application Generated	MSOBJS
+12807	Handle Manipulation	MSOBJS
+12808	File Share	MSOBJS
+12809	Filtering Platform Packet Drop	MSOBJS
+12810	Filtering Platform Connection	MSOBJS
+12811	Detailed File Share	MSOBJS
+12812	Removable Storage	MSOBJS
+12813	Central Policy Staging	MSOBJS
+13056	Sensitive Privilege Use	MSOBJS
+13057	Non Sensitive Privilege Use	MSOBJS
+13058	Other Privilege Use Events	MSOBJS
+13312	Process Creation	MSOBJS
+13313	Process Termination	MSOBJS
+13314	DPAPI Activity	MSOBJS
+13315	RPC Events	MSOBJS
+13316	Plug and Play Events	MSOBJS
+13317	Token Right Adjusted Events	MSOBJS
+13568	Audit Policy Change	MSOBJS
+13569	Authentication Policy Change	MSOBJS
+13570	Authorization Policy Change	MSOBJS
+13571	MPSSVC Rule-Level Policy Change	MSOBJS
+13572	Filtering Platform Policy Change	MSOBJS
+13573	Other Policy Change Events	MSOBJS
+13824	User Account Management	MSOBJS
+13825	Computer Account Management	MSOBJS
+13826	Security Group Management	MSOBJS
+13827	Distribution Group Management	MSOBJS
+13828	Application Group Management	MSOBJS
+13829	Other Account Management Events	MSOBJS
+14080	Directory Service Access	MSOBJS
+14081	Directory Service Changes	MSOBJS
+14082	Directory Service Replication	MSOBJS
+14083	Detailed Directory Service Replication	MSOBJS
+14336	Credential Validation	MSOBJS
+14337	Kerberos Service Ticket Operations	MSOBJS
+14338	Other Account Logon Events	MSOBJS
+14339	Kerberos Authentication Service	MSOBJS
+14592	Inbound	MSOBJS
+14593	Outbound	MSOBJS
+14594	Forward	MSOBJS
+14595	Bidirectional	MSOBJS
+14596	IP Packet	MSOBJS
+14597	Transport	MSOBJS
+14598	Forward	MSOBJS
+14599	Stream	MSOBJS
+14600	Datagram Data	MSOBJS
+14601	ICMP Error	MSOBJS
+14602	MAC 802.3	MSOBJS
+14603	MAC Native	MSOBJS
+14604	vSwitch	MSOBJS
+14608	Resource Assignment	MSOBJS
+14609	Listen	MSOBJS
+14610	Receive/Accept	MSOBJS
+14611	Connect	MSOBJS
+14612	Flow Established	MSOBJS
+14614	Resource Release	MSOBJS
+14615	Endpoint Closure	MSOBJS
+14616	Connect Redirect	MSOBJS
+14617	Bind Redirect	MSOBJS
+14624	Stream Packet	MSOBJS
+14625	Accept Redirect	MSOBJS
+14626	Accept Redirect	MSOBJS
+14640	ICMP	MSOBJS
+14641	vSwitch Ingress	MSOBJS
+14642	vSwitch Egress	MSOBJS
+14643	Unknown	MSOBJS
+14644	Public	MSOBJS
+14645	Private	MSOBJS
+14646	Domain	MSOBJS
+14656	Firewall	MSOBJS
+14657	Windows	MSOBJS
+14658	Application	MSOBJS
+14659	Other	MSOBJS
+14660	Yes	MSOBJS
+14661	No	MSOBJS
+14662	Unknown	MSOBJS
+14672	<Binary>	MSOBJS
+14673	[NULL]	MSOBJS
+14674	Value Added	MSOBJS
+14675	Value Deleted	MSOBJS
+14676	Active Directory Domain Services	MSOBJS
+14677	Active Directory Lightweight Directory Services	MSOBJS
+14678	Yes	MSOBJS
+14679	No	MSOBJS
+14680	Value Added With Expiration Time	MSOBJS
+14681	Value Deleted With Expiration Time	MSOBJS
+14688	Value Auto Deleted With Expiration Time	MSOBJS
+16384	Add	MSOBJS
+16385	Delete	MSOBJS
+16386	Boot-time	MSOBJS
+16387	Persistent	MSOBJS
+16388	Not persistent	MSOBJS
+16389	Block	MSOBJS
+16390	Permit	MSOBJS
+16391	Callout	MSOBJS
+16392	MD5	MSOBJS
+16393	SHA-1	MSOBJS
+16394	SHA-256	MSOBJS
+16395	AES-GCM 128	MSOBJS
+16396	AES-GCM 192	MSOBJS
+16397	AES-GCM 256	MSOBJS
+16398	DES	MSOBJS
+16399	3DES	MSOBJS
+16400	AES-128	MSOBJS
+16401	AES-192	MSOBJS
+16402	AES-256	MSOBJS
+16403	Transport	MSOBJS
+16404	Tunnel	MSOBJS
+16405	Responder	MSOBJS
+16406	Initiator	MSOBJS
+16407	AES-GMAC 128	MSOBJS
+16408	AES-GMAC 192	MSOBJS
+16409	AES-GMAC 256	MSOBJS
+16416	AuthNoEncap Transport	MSOBJS
+16896	Enable WMI Account	MSOBJS
+16897	Execute Method	MSOBJS
+16898	Full Write	MSOBJS
+16899	Partial Write	MSOBJS
+16900	Provider Write	MSOBJS
+16901	Remote Access	MSOBJS
+16902	Subscribe	MSOBJS
+16903	Publish	MSOBJS
+16904	AES-GSM-128	MSOBJS
+16905	AES-GSM-256	MSOBJS
+17152	FWP_ACTION_BLOCK	MSOBJS
+17153	FWP_ACTION_PERMIT	MSOBJS
+17154	FWP_ACTION_CALLOUT_TERMINATING	MSOBJS
+17155	FWP_ACTION_CALLOUT_INSPECTION	MSOBJS
+17156	FWP_ACTION_CALLOUT_UNKNOWN	MSOBJS
+17157	FWP_ACTION_CONTINUE	MSOBJS
+17158	FWP_ACTION_NONE	MSOBJS
+17159	FWP_ACTION_NONE_NO_MATCH	MSOBJS
+17160	Unknown	MSOBJS
+17168	Windows Firewall user configurable rules	MSOBJS
+17169	Windows Firewall Enterprise Data Protection rules	MSOBJS
+17170	Windows Firewall Tenant Restrictions rules	MSOBJS
+17171	Windows Service Hardening rules	MSOBJS
+17172	Windows Firewall Quarantine/boot-time default rules	MSOBJS
+17173	Windows Firewall Teredo/Edge traversal rules	MSOBJS
+17174	Windows Firewall inspection sublayer	MSOBJS
+17175	Windows Firewall Application Isolation rules	MSOBJS
+17176	Other	MSOBJS

@@ -1761,6 +1761,8 @@ def test_every_token_row_cites_the_dll_and_its_raw_row_beside_it():
     rows = [r for r in _tsv("evtx_fields.tsv") if r[6] in ("tokens:msobjs", "tokens_raw")]
     want = {(str(e), f"winlog.event_data.{f}{raw}", f, form) for e, f in _MSOBJS_FIELDS
             for raw, form in (("", "tokens:msobjs"), ("Raw", "tokens_raw"))}  # fmt: skip
+    # a token row into an ECS field (4625's failure reason) has no raw row
+    want.add(("4625", "winlog.logon.failure.reason", "FailureReason", "tokens:msobjs"))
     ids = {(i, r[3], r[4], r[6]) for r in rows for i in r[2].split(",")}
     assert (ids, [r for r in rows if "MSOBJS" not in r[7].split()]) == (want, [])
 

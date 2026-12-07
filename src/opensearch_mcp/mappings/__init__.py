@@ -662,11 +662,12 @@ def patch_flattened_indices(
 _EVENT_DATA = "winlog.event_data"
 _EVTX_RULE = "winlog_event_data_strings"
 _UD_RULE = "winlog_user_data_strings"
-# the SACL companions' own rules (D1: no copy_to), first so a companion never
-# falls to the event-data catch-all
+# the SACL companions' own rules and the raw tokens' rule (D1: no copy_to),
+# first so a companion or a raw token never falls to the event-data catch-all
 _SACL_RULES = (
     "winlog_event_data_new_sacl_descriptions",
     "winlog_event_data_old_sacl_descriptions",
+    "winlog_event_data_token_raw",
 )
 
 
@@ -996,8 +997,8 @@ def patch_evtx_indices(client, audit=None, limit=dict, mark_cut=False) -> dict[s
     template sets it (a value that is no address otherwise refuses its whole
     record), each logged "updated" once the put succeeds. The first put also adds the template's
     user-data rule to an index whose rules lack it, last, and the SACL
-    companions' rules it lacks, first: a companion an index already maps keeps
-    its mapping. A refused SID put is named with its field, a refused field or
+    companions' and raw tokens' rules it lacks, first: a field an index already
+    maps keeps its mapping. A refused SID put is named with its field, a refused field or
     cap put with its fields, and the audit's summary names only what the puts
     that succeeded gave. A limit is never lowered, and an index already at
     the template's limits with every rule and field is sent nothing.

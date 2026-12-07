@@ -35,6 +35,16 @@
           }
         },
         {
+          "winlog_event_data_token_raw": {
+            "path_match": "winlog.event_data.*Raw",
+            "match_mapping_type": "string",
+            "mapping": {
+              "type": "keyword",
+              "ignore_above": 8191
+            }
+          }
+        },
+        {
           "winlog_event_data_dates": {
             "path_match": "winlog.event_data.*",
             "match_mapping_type": "date",
@@ -294,6 +304,7 @@
         "service.type": {"type": "keyword", "ignore_above": 8191},
         "winlog.logon.failure.status": {"type": "keyword", "ignore_above": 8191},
         "winlog.logon.failure.sub_status": {"type": "keyword", "ignore_above": 8191},
+        "winlog.logon.failure.reason": {"type": "keyword", "ignore_above": 8191},
         "winlog.event_data.NewUACList": {"type": "keyword", "ignore_above": 8191},
         "winlog.event_data.TicketOptionsDescription": {"type": "keyword", "ignore_above": 8191},
         "winlog.event_data.TicketEncryptionTypeDescription": {"type": "keyword", "ignore_above": 8191},

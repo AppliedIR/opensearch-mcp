@@ -465,6 +465,10 @@ _ACE_TYPES = load_constant_table(_MAPPINGS / "evtx_const_ace_types.tsv", str)
 _ACE_FLAGS = load_constant_table(_MAPPINGS / "evtx_const_ace_flags.tsv", str)
 _ACE_RIGHTS = load_constant_table(_MAPPINGS / "evtx_const_ace_rights.tsv", str)
 _SID_ALIASES = load_constant_table(_MAPPINGS / "evtx_const_sid_aliases.tsv", str)
+# Every %%N message text of msobjs.dll, the Security-Auditing provider's
+# parameter file, and the fields that list flags: their texts are always a list
+_MSOBJS = load_constant_table(_MAPPINGS / "evtx_const_msobjs.tsv", _code)
+_TOKEN_LISTS = {"UserAccountControl"}
 _KEYWORD_BITS = {text: bit for bit, text in _KEYWORD_NAMES.items()}
 _FAILURE_BIT, _SUCCESS_BIT = _KEYWORD_BITS["Audit Failure"], _KEYWORD_BITS["Audit Success"]
 # every field the table names, in the order it first names them
@@ -482,6 +486,20 @@ _IN_PLACE = {
 def _row_key(row) -> tuple:
     target, sources, skip, function = row
     return target, tuple(sources), frozenset(skip), function
+
+
+def _decode_tokens(doc: dict, stored_data: dict, moved: dict) -> None:
+    """Every other field of a Security-Auditing record's event data made only
+    of %%N tokens holds their texts too, as the rows' fields do: into moved,
+    with the tokens as stored in <Field>Raw. A flag field's texts are a list."""
+    for key, value in stored_data.items():
+        texts = None if key in moved else _token_texts(_MSOBJS, value)
+        if texts is not None:
+            doc.setdefault(f"{_EVENT_DATA}{key}Raw", value)
+            moved[key] = texts
+    for key in _TOKEN_LISTS & moved.keys():
+        if isinstance(moved[key], str) and f"{_EVENT_DATA}{key}Raw" in doc:
+            moved[key] = [moved[key]]
 
 
 # the rows every record without rows of its own takes; a keyed row the same as
@@ -827,6 +845,8 @@ def normalize_event(data: dict) -> dict:
     # its value replaces the stored one (the record's own dict is not changed)
     if isinstance(stored_data, dict):
         moved = {t.removeprefix(_EVENT_DATA): doc.pop(t) for t in _IN_PLACE & doc.keys()}
+        if provider_name == _AUDITING:
+            _decode_tokens(doc, stored_data, moved)
         stored_data = {**stored_data, **moved}
 
     # Coerce EventData/UserData scalar values to strings for consistent dynamic
