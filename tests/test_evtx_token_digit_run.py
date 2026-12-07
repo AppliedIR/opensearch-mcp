@@ -47,7 +47,7 @@ def _records():
     for i in range(1, N + 1):
         data = {"TargetUserName": "rig", "DisplayName": LONG if i == ODD else "%%1793"}
         event = {"Event": {"System": _system(4720, i), "EventData": data}}
-        yield {"data": json.dumps(event), "event_record_id": i, "timestamp": "2024-01-15T10:00:00Z"}
+        yield {"data": json.dumps(event), "event_record_id": i, "timestamp": "2024-01-15T10:00Z"}
 
 
 def test_a_file_with_such_a_record_sends_every_record(monkeypatch):
