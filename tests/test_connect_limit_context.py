@@ -115,6 +115,96 @@ def test_a_kept_alive_connection_used_again_sends_within_the_requests_limit(body
     assert len(taken) == 1  # the same connection, used again
 
 
+TWO_HOST = "two-addresses.test"  # a name that resolves only here, to two addresses
+SPENT = 1.5  # seconds the first address takes to refuse, of the connect limit
+
+
+@pytest.mark.timeout(CONNECT_SCALED + STEP + 10)
+def test_a_second_address_gets_only_what_the_first_left_of_the_connect_limit(
+    tmp_path, monkeypatch
+):
+    """The connect limit is one limit for every address of the host's name: an
+    address tried after one that took 1.5 s to refuse gets only what that left,
+    not the whole limit again."""
+    monkeypatch.setattr(client_mod, "CONNECT_TIMEOUT", CONNECT_SCALED)
+    listener = socket.socket()
+    listener.bind(("127.0.0.1", 0))
+    listener.listen(8)
+
+    def serve():
+        with contextlib.suppress(OSError):
+            conn, _ = listener.accept()
+            with conn:
+                _headers(conn)
+                conn.sendall(KEPT)
+
+    threading.Thread(target=serve, daemon=True).start()
+    first, second = ("127.0.0.1", _refused_port()), listener.getsockname()
+    real_lookup, real_connect = socket.getaddrinfo, socket.socket.connect
+
+    def getaddrinfo(host, port, *a, **k):
+        if host != TWO_HOST:
+            return real_lookup(host, port, *a, **k)
+        tcp = (socket.AF_INET, socket.SOCK_STREAM, socket.IPPROTO_TCP, "")
+        return [(*tcp, first), (*tcp, second)]
+
+    given = []
+
+    def connect(sock, address):
+        if address == first:
+            time.sleep(SPENT)
+            raise ConnectionRefusedError(111, "Connection refused")
+        given.append(sock.gettimeout())
+        return real_connect(sock, address)
+
+    monkeypatch.setattr(socket, "getaddrinfo", getaddrinfo)
+    monkeypatch.setattr(socket.socket, "connect", connect)
+    cfg = tmp_path / "two.yaml"
+    cfg.write_text(f"host: http://{TWO_HOST}:{second[1]}\nuser: u\npassword: p\n")
+    client = client_mod.get_client(cfg)
+    client.transport.max_retries = 0
+    try:
+        assert client.info() == {}
+    finally:
+        listener.close()
+    assert len(given) == 1, given
+    assert given[0] <= CONNECT_SCALED - SPENT + 0.2, given
+
+
+SHORT = 4  # the other thread's request limit: past the connect limit, short of LIMIT
+
+
+@pytest.mark.timeout(LIMIT + STEP + 20)
+def test_two_threads_sending_at_once_each_send_within_their_own_limit(body_stall, monkeypatch):
+    """Two requests sent at the same time from two threads, with different limits:
+    each body is sent within its own request's limit, never the other's. Both are
+    connected before either sends, so each limit is set while the other is."""
+    first, _ = body_stall()
+    second, taken = body_stall()
+    both = threading.Barrier(2)
+    real_connect = socket.socket.connect
+
+    def connect(sock, address):
+        both.wait(timeout=STEP)  # each request's limit is set by now
+        return real_connect(sock, address)
+
+    monkeypatch.setattr(socket.socket, "connect", connect)
+    ended = {}
+
+    def send(client, limit):
+        start = time.monotonic()
+        with contextlib.suppress(TransportError):
+            client.bulk(body=b"x" * BULK, index="case-c1-evtx", request_timeout=limit)
+        ended[limit] = time.monotonic() - start
+
+    with ThreadPoolExecutor(2) as pool:
+        for done in [pool.submit(send, first, SHORT), pool.submit(send, second, LIMIT)]:
+            done.result()
+    assert SHORT - STEP <= ended[SHORT] <= SHORT + STEP, ended
+    assert LIMIT - STEP <= ended[LIMIT] <= LIMIT + STEP, ended
+    assert len(taken) == 2
+
+
 def _refused_port():
     closed = socket.socket()
     closed.bind(("127.0.0.1", 0))
