@@ -488,6 +488,9 @@ ROWS = [
      "This is either due to a bad username or authentication information"),
     ("failure-sub-status", _sec(4625, {"SubStatus": "0xc000006a"}),
      "winlog.logon.failure.sub_status", "User logon with misspelled or bad password"),
+    # the reason's text, from the token's message (msobjs.dll)
+    ("failure-reason", _sec(4625, {"FailureReason": "%%2313"}), "winlog.logon.failure.reason",
+     "Unknown user name or bad password."),
     ("service-type", _sec(4697, {"ServiceType": "0x10"}), "service.type", "Win32 Own Process"),
     # holds on the code before this change: a code the table lacks gives no text
     ("failure-status-unknown", _sec(4625, {"Status": "0x0"}), "winlog.logon.failure.status",
@@ -1634,10 +1637,10 @@ MSOBJS = {
     4625: {"FailureReason": ("%%2313", "Unknown user name or bad password.")},
     4688: {"TokenElevationType": ("%%1936", "TokenElevationTypeDefault (1)")},
     4720: {"AccountExpires": _NEVER, "PasswordLastSet": _NEVER, "LogonHours": ("%%1797", "All"),
-           "UserAccountControl": ("%%2080", "Account Disabled"),
+           "UserAccountControl": ("%%2080", ["Account Disabled"]),
            **dict.fromkeys(["DisplayName", "HomeDirectory", "HomePath", "ProfilePath",
                             "ScriptPath", "UserParameters", "UserWorkstations"], _NOT_SET)},
-    4738: {"UserAccountControl": ("%%2050", "'Password Not Required' - Disabled")},
+    4738: {"UserAccountControl": ("%%2050", ["'Password Not Required' - Disabled"])},
     4826: {**dict.fromkeys(["AdvancedOptions", "RemoteEventLogging", "KernelDebug",
                             "TestSigning", "FlightSigning", "DisableIntegrityChecks",
                             "HypervisorDebug"], _NO),
@@ -1687,7 +1690,7 @@ def test_a_value_of_several_tokens_holds_their_texts_in_order():
 
 @pytest.mark.parametrize(
     ("value", "want"),
-    [("%%9999", "%%9999"), ("%%2080\r\n\t\t%%9999", ["Account Disabled", "%%9999"])],
+    [("%%9999", ["%%9999"]), ("%%2080\r\n\t\t%%9999", ["Account Disabled", "%%9999"])],
     ids=["alone", "beside-a-known-one"],
 )
 def test_a_token_the_table_lacks_stays_as_given(value, want):
@@ -1704,16 +1707,49 @@ def test_a_value_that_is_not_all_tokens_stays_as_given_with_no_raw_copy(value):
     assert (got, doc.get("winlog.event_data.DisplayNameRaw")) == (value, None)
 
 
-# the rows name these fields of these events only: another event's field of
-# the same name keeps its token (4738's other fields, 4624's elsewhere)
-@pytest.mark.parametrize(("eid", "field", "token"),
-                         [(4738, "DisplayName", "%%1793"), (4738, "AccountExpires", "%%1794"),
-                          (4648, "ImpersonationLevel", "%%1833"),
-                          (4634, "ElevatedToken", "%%1842")])  # fmt: skip
-def test_a_field_of_an_event_the_rows_dont_name_keeps_its_token(eid, field, token):
-    doc = normalize_event(_sec(eid, {field: token}))
-    assert (doc["winlog.event_data"][field], doc.get(f"winlog.event_data.{field}Raw")) == (
-        token, None)  # fmt: skip
+# every %%N token of a Security-Auditing record holds its text, as Winlogbeat
+# rewrites each one in place: the fields the rows name and every other field
+# (4663 lists the access rights, one token a line: measured shape)
+_ACCESS = "%%1537\r\n\t\t\t\t%%1538\r\n\t\t\t\t"
+
+
+@pytest.mark.parametrize(("eid", "field", "token", "text"), [
+    (4738, "DisplayName", "%%1793", "<value not set>"),
+    (4738, "AccountExpires", "%%1794", "<never>"),
+    (4738, "PasswordLastSet", "%%1794", "<never>"),
+    (4648, "ImpersonationLevel", "%%1833", "Impersonation"),
+    (4634, "ElevatedToken", "%%1842", "Yes"),
+    (4663, "AccessList", _ACCESS, ["DELETE", "READ_CONTROL"]),
+    (4742, "UserAccountControl", "%%2084", ["'Normal Account' - Enabled"]),
+])  # fmt: skip
+def test_a_token_field_the_rows_dont_name_holds_its_text_too(eid, field, token, text):
+    data = {field: token}
+    doc = normalize_event(_sec(eid, data))
+    assert (doc["winlog.event_data"][field], doc.get(f"winlog.event_data.{field}Raw"), data) == (
+        text, token, {field: token})  # fmt: skip
+
+
+def test_a_token_of_another_providers_record_stays_as_given():
+    # msobjs.dll is the Security-Auditing provider's parameter file, no other's
+    doc = normalize_event(_rec(7045, "System", "Service Control Manager", {"StartType": "%%1793"}))
+    assert (doc["winlog.event_data"]["StartType"], doc.get("winlog.event_data.StartTypeRaw")) == (
+        "%%1793", None)  # fmt: skip
+
+
+def test_the_msobjs_table_holds_every_message_of_the_dll():
+    table = normalize.load_constant_table(SRC / "evtx_const_msobjs.tsv", normalize._code)
+    assert (len(table), min(table), max(table), table[1537], table[17176]) == (
+        1011, 279, 17176, "DELETE", "Other")  # fmt: skip
+
+
+@pytest.mark.parametrize("field", ["AccessListRaw", "PrivilegeListRaw"])
+def test_any_raw_token_field_is_a_keyword_kept_out_of_the_raw_catch_all(field):
+    assert _mapping(f"winlog.event_data.{field}") == _COMPANION
+
+
+@pytest.mark.parametrize("field", ["UserAccountControl", "NewUACList"])
+def test_the_account_flag_lists_are_keywords(field):
+    assert _mapping(f"winlog.event_data.{field}", raw=True)["type"] == "keyword"
 
 
 @pytest.mark.parametrize("field", sorted({f for _, f in _MSOBJS_FIELDS}))

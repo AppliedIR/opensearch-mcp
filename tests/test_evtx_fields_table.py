@@ -745,10 +745,12 @@ def test_the_loader_gives_each_listed_id_the_row(tmp_path):
 LIMIT = "illegal_argument_exception: Limit of total fields [61] exceeded"
 UD_RULE, EVTX_RULE = "winlog_user_data_strings", "winlog_event_data_strings"
 UD = next(e for e in TMAP["dynamic_templates"] if UD_RULE in e)
-# the SACL companions' own rules, first in the template (D1: no copy_to)
+# the SACL companions' own rules and the raw tokens' rule, first in the
+# template (D1: no copy_to)
 NARROW_RULES = [
     "winlog_event_data_new_sacl_descriptions",
     "winlog_event_data_old_sacl_descriptions",
+    "winlog_event_data_token_raw",
 ]
 NARROW = [e for n in NARROW_RULES for e in TMAP["dynamic_templates"] if n in e]
 FIELDS = [f for f in TPROPS if f != SID]

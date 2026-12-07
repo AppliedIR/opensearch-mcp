@@ -22,7 +22,7 @@ ADDED = [
     "winlog.event_data.NewUACList", "winlog.event_data.StatusDescription",
     "winlog.event_data.TicketEncryptionTypeDescription",
     "winlog.event_data.TicketOptionsDescription", "winlog.logon.failure.status",
-    "winlog.logon.failure.sub_status", "winlog.logon.id",
+    "winlog.logon.failure.sub_status", "winlog.logon.id", "winlog.logon.failure.reason",
     "process.entity_id", "process.hash.md5", "rule.name", "registry.path", "dns.question.name",
     "registry.value",
     "process.hash.sha256", "process.pe.imphash", "process.title",
