@@ -123,6 +123,78 @@ def test_a_scope_that_answers_as_the_bound_is_reached_leaves_one_worker(tmp_path
     assert all(r["took"] <= BOUND + 1.5 for r in runs), runs
 
 
+@pytest.mark.parametrize(
+    "gives_up, systemd_run, suffix",
+    [
+        ("the launch fails", f"{CHECK_PASSES}exit 1", ".scope"),
+        ("the launch hangs", f"{CHECK_PASSES}exec sleep {HANG}", ".scope"),
+        ("the check hangs", f"exec sleep {HANG}", "-check.scope"),
+    ],
+    ids=["launch-fails", "launch-hangs", "check-hangs"],
+)
+def test_a_scope_given_up_on_is_stopped_and_cleared_by_its_unit_name(
+    tmp_path, gives_up, systemd_run, suffix
+):
+    """systemd-run --scope makes "<name>.scope"; systemctl given the bare name
+    reads it as "<name>.service" and reaches nothing."""
+    bindir = tmp_path / "bin"
+    bindir.mkdir()
+    calls = tmp_path / "systemctl-calls"
+    _stub(bindir, "systemd-run", systemd_run)
+    _stub(bindir, "systemctl", f'echo "$*" >> {calls}')
+    path = f"{bindir}:/usr/bin:/bin"
+    r = _run(
+        tmp_path,
+        f"""
+        import threading, uuid
+        server._SCOPE_LIMIT = {BOUND}
+        run_id = str(uuid.uuid4())
+        proc = server._spawn_ingest(["true"], {{"PATH": {path!r}}}, subprocess.DEVNULL, run_id)
+        proc.wait()
+        for t in threading.enumerate():
+            if t is not threading.main_thread():
+                t.join(10)
+        print(json.dumps(f"vhir-ingest-{{run_id[:12]}}"))
+        """,
+        bindir,
+    )
+    name = r + suffix
+    said = calls.read_text().splitlines() if calls.exists() else []
+    assert said == [f"--user stop {name}", f"--user reset-failed {name}"], (gives_up, said)
+
+
+def test_a_server_holding_over_1024_files_still_launches_its_worker_in_a_scope(tmp_path):
+    """The wait for the starter's answer takes any descriptor number: a server
+    with many files open gets pipes numbered past 1024, which select() refuses."""
+    bindir = tmp_path / "bin"
+    bindir.mkdir()
+    _stub(bindir, "systemd-run", _SCOPE_STUB)
+    _stub(bindir, "systemctl", "exit 0")
+    path = f"{bindir}:/usr/bin:/bin"
+    r = _run(
+        tmp_path,
+        f"""
+        import logging, os, uuid
+        said = []
+        handler = logging.Handler()
+        handler.emit = lambda record: said.append(record.getMessage())
+        logging.getLogger("opensearch_mcp.server").addHandler(handler)
+        held = [os.open("/dev/null", os.O_RDONLY) for _ in range(1100)]
+        log = {str(tmp_path)!r} + "/launches"
+        open(log, "w").close()
+        cmd = ["/bin/sh", "-c", f"/usr/bin/tail -1 /proc/self/cgroup >> {{log}}"]
+        run_id = str(uuid.uuid4())
+        proc = server._spawn_ingest(cmd, {{"PATH": {path!r}}}, subprocess.DEVNULL, run_id)
+        proc.wait()
+        print(json.dumps({{"top": max(held), "launches": len(open(log).read().splitlines()),
+                          "said": said}}))
+        """,
+        bindir,
+    )
+    assert r["top"] > 1024 and r["launches"] == 1, r
+    assert not any("runs outside a scope" in s for s in r["said"]), r
+
+
 @pytest.mark.parametrize("late", LATE)
 def test_an_ingest_whose_systemd_run_fails_late_completes(case, monkeypatch, tmp_path, late):  # noqa: F811
     """End to end: the run goes running, then complete, never failed."""

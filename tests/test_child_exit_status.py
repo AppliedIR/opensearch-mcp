@@ -152,9 +152,39 @@ def _user_scopes_start() -> bool:
 
 @pytest.mark.skipif(not _user_scopes_start(), reason="no user systemd scopes here")
 def test_a_worker_that_fails_fast_is_launched_once_in_its_scope(tmp_path):
-    runs = _launches(tmp_path, {"PATH": "/usr/bin:/bin"})
-    assert [len(r) for r in runs] == [1, 1, 1], runs
-    assert all(r[0].startswith("vhir-ingest-") for r in runs), runs
+    """On a real user manager: each worker runs once, in its run's own scope
+    (its cgroup is that unit), and never as the bare fallback."""
+    runs = _run(
+        tmp_path,
+        f"""
+        import logging, uuid
+        said = []
+        handler = logging.Handler()
+        handler.emit = lambda record: said.append(record.getMessage())
+        logging.getLogger("opensearch_mcp.server").addHandler(handler)
+        r = []
+        for i in range(3):
+            log = {str(tmp_path)!r} + f"/launches-{{i}}"
+            open(log, "w").close()
+            run_id = str(uuid.uuid4())
+            own = f"echo $$ $(cut -d' ' -f22 /proc/$$/stat) > {{log}}-start"
+            body = f"/usr/bin/tail -1 /proc/self/cgroup >> {{log}}; {{own}}; exit 3"
+            env = {{"PATH": "/usr/bin:/bin"}}
+            proc = server._spawn_ingest(["/bin/sh", "-c", body], env, subprocess.DEVNULL, run_id)
+            at_launch = open(f"/proc/{{proc.pid}}/stat", "rb").read()
+            proc.wait()
+            r.append({{"unit": f"vhir-ingest-{{run_id[:12]}}.scope",
+                       "cgroup": open(log).read().splitlines(),
+                       "launched": [proc.pid, int(at_launch.rsplit(b")", 1)[1].split()[19])],
+                       "worker": open(log + "-start").read().split()}})
+        print(json.dumps({{"runs": r, "said": said}}))
+        """,
+    )
+    assert [len(r["cgroup"]) for r in runs["runs"]] == [1, 1, 1], runs
+    assert all(r["cgroup"][0].endswith("/" + r["unit"]) for r in runs["runs"]), runs
+    assert not any("runs outside a scope" in s for s in runs["said"]), runs
+    # the start time the launch reads is the worker's own, through both execs
+    assert all(r["worker"] == [str(n) for n in r["launched"]] for r in runs["runs"]), runs
 
 
 def test_with_no_systemd_run_the_worker_is_launched_once(tmp_path):

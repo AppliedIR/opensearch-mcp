@@ -1,11 +1,14 @@
-"""A worker the launcher has just started is alive to the sweep, even before it
-has become its own program.
+"""The sweep knows a run's process by its pid and that process's start time.
 
-Was: right after the launch, the worker's /proc entry can still show the
-launcher's image, environ included (measured: 131 of 200 launches under
-vfork). Its run id isn't there yet, so the sweep read it as another process
-that had reused the pid and marked the run process_died_unexpectedly while the
-worker ran on. A process that only reused the pid is still not the run's.
+Was: the sweep read a run's process from /proc/<pid>/environ. Right after the
+launch, the worker's /proc entry can still show the launcher's image, environ
+included (measured: 131 of 200 launches under vfork), so the sweep read the
+live worker as another process that had reused the pid and marked the run
+process_died_unexpectedly. Reading the launcher's environ as the worker's
+then let a stale record pass for any child of a same-user process that kept
+that environ (one forked without an exec, or one exec'd with it unchanged).
+A start time stays the same from the fork through every exec, and a process
+that later takes the pid has its own.
 """
 
 from __future__ import annotations
@@ -13,8 +16,20 @@ from __future__ import annotations
 import json
 import os
 import subprocess
+import time
+from pathlib import Path
+
+import pytest
+from test_child_exit_status import _SCOPE_STUB, _stub
 
 from opensearch_mcp import ingest_status
+from opensearch_mcp import server as srv
+
+
+def _started(pid: int) -> int:
+    """Field 22 of /proc/<pid>/stat, read here independently of the code."""
+    stat = Path(f"/proc/{pid}/stat").read_bytes()
+    return int(stat[stat.rindex(b")") + 2 :].split()[19])
 
 
 def _launchers_child():
@@ -30,32 +45,67 @@ def _launchers_child():
     return pid, w
 
 
-def test_a_worker_still_in_the_launchers_image_is_alive():
-    pid, w = _launchers_child()
-    try:
-        assert ingest_status._is_process_alive(pid, "run-mid-exec")
-    finally:
-        os.close(w)
-        os.waitpid(pid, 0)
+def _stale_record(pid: int) -> None:
+    """A run's live record, left by an earlier process that had `pid`."""
+    ingest_status._STATUS_DIR.mkdir(parents=True, exist_ok=True)
+    record = {"run_id": "run-stale", "pid": pid, "pid_start": _started(pid) - 1,
+              "status": "running", "case_id": "c1", "hosts": [], "totals": {}}  # fmt: skip
+    (ingest_status._STATUS_DIR / f"c1-{pid}-run-stale.json").write_text(json.dumps(record))
 
 
-def test_the_sweep_keeps_its_run_live(tmp_path, monkeypatch):
+def _status_of(pid: int) -> str:
+    [run] = [r for r in ingest_status.read_active_ingests() if r["pid"] == pid]
+    return run["status"]
+
+
+@pytest.fixture
+def status_dir(tmp_path, monkeypatch):
     monkeypatch.setattr(ingest_status, "_STATUS_DIR", tmp_path / "ingest-status")
+
+
+def test_the_sweep_keeps_a_run_live_while_its_worker_is_in_its_launchers_image(status_dir):
     pid, w = _launchers_child()
     try:
         ingest_status.write_status("c1", pid, "run-mid-exec", "starting", [], {"indexed": 0}, "t0")
-        (path,) = ingest_status._STATUS_DIR.glob("*.json")
-        [run] = [r for r in ingest_status.read_active_ingests() if r["pid"] == pid]
-        assert run["status"] == "starting", run
-        assert json.loads(path.read_text())["status"] == "starting"
+        assert _status_of(pid) == "starting"
     finally:
         os.close(w)
         os.waitpid(pid, 0)
 
 
-def test_a_process_that_only_reused_the_pid_is_not_the_run(tmp_path):
-    """The guard: another program, with an environ of its own, isn't the run's.
-    Its "ready" line comes once it runs as itself, never in this process's image."""
+def test_a_stale_record_whose_pid_a_fork_without_exec_took_is_not_live(status_dir):
+    pid, w = _launchers_child()
+    try:
+        _stale_record(pid)
+        assert _status_of(pid) == "failed"
+    finally:
+        os.close(w)
+        os.waitpid(pid, 0)
+
+
+def test_a_stale_record_whose_pid_an_exec_with_this_environ_took_is_not_live(status_dir):
+    """A child that exec'd another program with this process's environ as it
+    started, byte for byte."""
+    raw = Path("/proc/self/environ").read_bytes()
+    env = dict(e.split(b"=", 1) for e in raw.split(b"\0") if b"=" in e)
+    other = subprocess.Popen(["/usr/bin/sleep", "30"], env=env)
+    try:
+        deadline = time.monotonic() + 10
+        while Path(f"/proc/{other.pid}/exe").resolve().name != "sleep":
+            assert time.monotonic() < deadline
+            time.sleep(0.01)
+        assert Path(f"/proc/{other.pid}/environ").read_bytes() == raw
+        _stale_record(other.pid)
+        assert _status_of(other.pid) == "failed"
+    finally:
+        other.kill()
+        other.wait()
+
+
+def test_a_process_that_only_reused_the_pid_is_not_an_earlier_versions_run():
+    """A record with no start time (an earlier version's) is matched by the run
+    id in the environ. Another program's "ready" line comes once it runs as
+    itself, with an environ of its own."""
     other = subprocess.Popen(
         ["sh", "-c", "echo ready; exec sleep 30"],
         env={"PATH": "/usr/bin:/bin"},
@@ -67,3 +117,38 @@ def test_a_process_that_only_reused_the_pid_is_not_the_run(tmp_path):
     finally:
         other.kill()
         other.wait()
+
+
+@pytest.mark.parametrize("launch", ["bare", "scoped"])
+def test_a_launched_worker_is_live_to_the_sweep_for_its_whole_life(status_dir, tmp_path, launch):
+    """From the moment the launch returns until the worker exits, every sweep
+    keeps the run live; the worker's own start time is the one recorded."""
+    bindir = tmp_path / "bin"
+    bindir.mkdir()
+    if launch == "scoped":
+        _stub(bindir, "systemd-run", _SCOPE_STUB)
+        _stub(bindir, "systemctl", "exit 0")
+    said = tmp_path / "worker-said"
+    body = f"echo $$ $(cut -d' ' -f22 /proc/$$/stat) > {said}; sleep 1.5"
+    env = {"PATH": f"{bindir}:/usr/bin:/bin", "VHIR_INGEST_RUN_ID": "run-whole-life"}
+    proc = srv._spawn_ingest(["/bin/sh", "-c", body], env, subprocess.DEVNULL, "run-whole-life")
+    try:
+        ingest_status.write_status(
+            "c1", proc.pid, "run-whole-life", "starting", [], {"indexed": 0}, "t0"
+        )
+        seen = []
+        while True:
+            status = _status_of(proc.pid)
+            done = proc.poll() is not None
+            seen.append((status, done))
+            if done:
+                break
+        assert all(s == "starting" for s, done in seen if not done), seen[:5]
+        assert len(seen) > 1, seen
+        [record] = ingest_status._STATUS_DIR.glob("*.json")
+        recorded = json.loads(record.read_text())["pid_start"]
+        assert said.read_text().split() == [str(proc.pid), str(recorded)]
+    finally:
+        if proc.poll() is None:
+            proc.kill()
+        proc.wait()
