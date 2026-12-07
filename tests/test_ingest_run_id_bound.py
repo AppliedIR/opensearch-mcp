@@ -39,6 +39,7 @@ from __future__ import annotations
 
 import argparse
 import os
+import sys
 import uuid
 from unittest.mock import MagicMock, patch
 
@@ -277,7 +278,12 @@ def test_each_vhir_plugin_command_refuses_a_bad_run_id_with_nothing_recorded(
 
     monkeypatch.setattr(cli, "AuditWriter", recorder("an audit writer"))
     monkeypatch.setattr(ops, "write", recorder("an audit entry"))
-    monkeypatch.setattr(ingest_status, "write_status", recorder("a status"))
+    real, bound = ingest_status.write_status, set()
+    for name, module in list(sys.modules.items()):  # it, and each module's own binding of it
+        if name.startswith("opensearch_mcp") and getattr(module, "write_status", None) is real:
+            monkeypatch.setattr(module, "write_status", recorder("a status"))
+            bound.add(name.removeprefix("opensearch_mcp."))
+    assert {"ingest_status", "ingest_cli", "ingest"} <= bound, bound
     monkeypatch.setattr(wc, "open_unit", recorder("a unit"))
     monkeypatch.setattr(cli, "get_client", recorder("a client"))
     monkeypatch.setattr(client, "get_client", recorder("a client"))
