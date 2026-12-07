@@ -864,6 +864,36 @@ def test_a_windows_powershell_800_command_text_names_no_key():
     assert {f: v for f, v in doc.items() if f not in HEADER | CONSTANT | RAW} == _W800_COMMON
 
 
+# key lines inside the host's command line are its own: they end nothing and
+# supply no field, whatever keys they name
+_PLANTED_APPS = {
+    "all-keys": 'powershell.exe -Command "<#\r\n\tEngineVersion=9.9\r\n\tRunspaceId=r-fake\r\n'
+                '\tPipelineId=9\r\n\tScriptName=s\r\n\tCommandLine=c\r\n#> Get-Date"',
+    "pipeline-and-command-line": 'powershell.exe -Command "<#\r\n\tPipelineId=9\r\n'
+                                 '\tCommandLine=c\r\n#> Get-Date"',
+}  # fmt: skip
+
+
+@pytest.mark.parametrize("app", _PLANTED_APPS.values(), ids=_PLANTED_APPS.keys())
+def test_a_windows_powershell_800_host_command_line_names_no_key(app):
+    doc = normalize_event(_w800(app=app))
+    line = app.replace("\r\n", "\n")
+    want = {**_W800_COMMON, "process.command_line": line,
+            "process.args": ["powershell.exe", "-Command", line.split('"', 1)[1][:-1]],
+            "process.args_count": 3}  # fmt: skip
+    assert {f: v for f, v in doc.items() if f not in HEADER | CONSTANT | RAW} == want
+
+
+# 800's block is read in linear time too: 30 KB of key lines in each command line
+def test_a_long_800_context_block_normalizes_in_linear_time():
+    many = "\r\n\tPipelineId=9\r\n\tCommandLine=c" * 1000
+    record = _w800(app="powershell.exe -c x" + many, command="y" + many)
+    start = time.perf_counter()
+    doc = normalize_event(record)
+    assert time.perf_counter() - start < 0.5
+    assert doc["powershell.pipeline_id"] == "1"
+
+
 # the host's command line in the context block can span lines too, as in 400
 def test_a_windows_powershell_800_host_command_line_spans_lines():
     doc = normalize_event(_w800(app='powershell.exe -Command "a\r\n\tEngineVersion=2"'))

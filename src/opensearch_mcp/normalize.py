@@ -104,24 +104,42 @@ def _kv(key: str, value) -> str | None:
     return _kv_block(str(value)).get(key)
 
 
-def _kv_context(key: str, value) -> str | None:
+# the lines Windows PowerShell's pipeline context block (event 800) writes, one
+# each, between the host's command line and the pipeline's own (measured)
+_CONTEXT_TAIL = ["EngineVersion", "RunspaceId", "PipelineId", "ScriptName"]
+
+
+def _kv_context(key: str, value, command) -> str | None:
     """The value of `key` in Windows PowerShell's pipeline context block (event
-    800), read as `_kv` reads the other events' detail block. This block's last
-    key, after PipelineId, is the pipeline's own command line, whose value can
-    span lines (measured: every 800 record, two Windows hosts); the block is
-    read up to it, so nothing in that command line is read as a key. (A
-    PipelineId and a CommandLine line inside the host's command line, which
-    comes first, would end the block there: a named limit.)"""
-    lines = str(value).split("\n")
-    after_pipeline = False
-    for i, line in enumerate(lines):
-        name = _kv_name(line)
-        if name == "PipelineId":
-            after_pipeline = True
-        elif name == "CommandLine" and after_pipeline:
-            lines = lines[:i]
-            break
-    return _kv_block("\n".join(lines)).get(key)
+    800). The block ends with the pipeline's own command line (CommandLine),
+    whose text is the record's first item, and before it EngineVersion,
+    RunspaceId, PipelineId and ScriptName, one line each (measured: every 800
+    record, two Windows hosts). It is read from its end: the pipeline's command
+    line by the first item's text, then those four lines, then the host's
+    command line (HostApplication, which can span lines) up to them, and the
+    keys before it. So no line inside either command line is read as a key,
+    whatever it names. A block of any other shape gives nothing. Linear in
+    the block's size."""
+    block, text = str(value).rstrip(), str(command or "").rstrip()
+    head = block.removesuffix(text) if block.endswith(text) else None
+    if head is None or not head.endswith("CommandLine="):
+        return None
+    lines = head.removesuffix("CommandLine=").split("\n")
+    if lines[-1].strip() or [_kv_name(line) for line in lines[-5:-1]] != _CONTEXT_TAIL:
+        return None
+    lines = lines[:-1]
+    names = [_kv_name(line) for line in lines[:-4]]
+    if "HostApplication" not in names:
+        return None
+    span = names.index("HostApplication")
+    out: dict = {}
+    for name, line in zip(names[:span], lines[:span]):
+        if name is not None and name not in out:
+            out[name] = line.partition("=")[2].strip() or None
+    out["HostApplication"] = "\n".join(lines[span:-4]).partition("=")[2].strip() or None
+    for name, line in zip(_CONTEXT_TAIL, lines[-4:]):
+        out[name] = line.partition("=")[2].strip() or None
+    return out.get(key)
 
 
 def _hash(algo: str, value) -> str | None:
@@ -258,7 +276,11 @@ _TRANSFORMS = {
 # has. A half that source lacks is absent, never taken from the next source.
 _ONE_SOURCE = (_TRANSFORMS["name"], _TRANSFORMS["domain"])
 # The transforms a row names with a parameter, as name:parameter
-_PARAMETERISED = {"kv": _kv, "kvctx": _kv_context, "hashes": _hash}
+_PARAMETERISED = {"kv": _kv, "hashes": _hash}
+# The transforms that also read the record's other items: kvctx (800's context
+# block, read against the pipeline's command line, the first item)
+_RECORD_PARAMETERISED = {"kvctx": lambda key, v, record: _kv_context(key, v, record.get("param1"))}
+_TAKES_RECORD: set = set()
 
 
 def _code_text(table: dict, value) -> str | None:
@@ -295,6 +317,11 @@ def _transform(name: str):
             raise KeyError(name)
         table, apply = load_constant_table(path, _code), _TABLE_TRANSFORMS[kind]
         return lambda v: apply(table, v)
+    if kind in _RECORD_PARAMETERISED:
+        read = _RECORD_PARAMETERISED[kind]
+        function = lambda v, record: read(param, v, record)  # noqa: E731
+        _TAKES_RECORD.add(function)
+        return function
     if kind not in _PARAMETERISED:
         raise KeyError(name)
     return lambda v: _PARAMETERISED[kind](param, v)
@@ -744,7 +771,7 @@ def normalize_event(data: dict) -> dict:
                 value = str(value)
             if value is None or str(value) in skip:
                 continue
-            value = function(value)
+            value = function(value, payload) if function in _TAKES_RECORD else function(value)
             if value is None and function in _ONE_SOURCE:
                 break
             if value is not None and _INDEX in target:  # item i to the field numbered i

@@ -568,16 +568,6 @@ TRANSFORMS = [
      "\tEngineVersion=5", "x\n\tHostName=evil"),
     ("kv:HostName", "\tHostName=h\n\tHostApplication=x\n\tHostName=evil\n\tEngineVersion=5",
      "h"),
-    # 800's context block is read up to its own CommandLine line, after PipelineId
-    ("kvctx:HostName", "\tHostName=h\n\tHostApplication=x\n\tEngineVersion=5\n\tRunspaceId=r\n"
-     "\tPipelineId=1\n\tCommandLine=a\n\tHostName=evil", "h"),
-    ("kvctx:PipelineId", "\tHostApplication=x\n\tEngineVersion=5\n\tRunspaceId=r\n"
-     "\tPipelineId=1\n\tCommandLine=a\n\tPipelineId=9", "1"),
-    ("kvctx:HostApplication", "\tHostApplication=x\n\tEngineVersion=5\n\tRunspaceId=r\n"
-     "\tPipelineId=1\n\tCommandLine=a\n\tEngineVersion=9\n\tRunspaceId=q\n\tPipelineId=9", "x"),
-    ("kvctx:CommandLine", "\tPipelineId=1\n\tCommandLine=a", None),
-    # a CommandLine line before any PipelineId ends nothing
-    ("kvctx:HostName", "\tCommandLine=a\n\tHostName=h", "h"),
     ("hashes:md5", "MD5=12BBD805189F0097AC8014343A02BCEF,SHA256=AA",
      "12bbd805189f0097ac8014343a02bcef"),
     ("hashes:SHA256", "MD5=12,SHA256=AB", "ab"), ("hashes:imphash", "SHA1=12,IMPHASH=CD", "cd"),
@@ -604,6 +594,43 @@ def test_a_command_line_splits_as_windows_splits_it(value, want):
 @pytest.mark.parametrize("name, value, want", TRANSFORMS)
 def test_each_transform(name, value, want):
     assert normalize._transform(name)(value) == want
+
+
+# 800's context block, read from its end: the pipeline's command line (the
+# record's first item), then EngineVersion, RunspaceId, PipelineId, ScriptName,
+# then the host's command line up to them
+def _ctx(app="x", command="a"):
+    head = f"\tHostName=h\n\tHostId=i\n\tHostApplication={app}\n\tEngineVersion=5\n"
+    return head + f"\tRunspaceId=r\n\tPipelineId=1\n\tScriptName=\n\tCommandLine={command}\n "
+
+
+_PLANT = "\n\tEngineVersion=9\n\tRunspaceId=q\n\tPipelineId=9\n\tScriptName=s\n\tCommandLine=c"
+
+
+@pytest.mark.parametrize("key, block, command, want", [
+    ("HostName", _ctx(), "a", "h"), ("HostId", _ctx(), "a", "i"),
+    ("HostApplication", _ctx(), "a", "x"), ("EngineVersion", _ctx(), "a", "5"),
+    ("RunspaceId", _ctx(), "a", "r"), ("PipelineId", _ctx(), "a", "1"),
+    ("ScriptName", _ctx(), "a", None), ("CommandLine", _ctx(), "a", None),
+    # an empty pipeline command line (no first item)
+    ("PipelineId", _ctx(command=""), None, "1"),
+    # key lines inside the host's command line are its own
+    ("HostApplication", _ctx(app="x" + _PLANT), "a", "x" + _PLANT),
+    ("PipelineId", _ctx(app="x" + _PLANT), "a", "1"),
+    ("EngineVersion", _ctx(app="x" + _PLANT), "a", "5"),
+    ("RunspaceId", _ctx(app="x" + _PLANT), "a", "r"),
+    ("PipelineId", _ctx(app="x\n\tPipelineId=9\n\tCommandLine=c"), "a", "1"),
+    # and inside the pipeline's command line
+    ("PipelineId", _ctx(command="a" + _PLANT), "a" + _PLANT, "1"),
+    ("HostApplication", _ctx(command="a" + _PLANT), "a" + _PLANT, "x"),
+    # a block whose end isn't the first item's text, or not that shape: nothing
+    ("PipelineId", _ctx(), "b", None),
+    ("PipelineId", "\tHostApplication=x\n\tPipelineId=1\n\tCommandLine=a", "a", None),
+    ("HostName", "\tHostName=h\n\tEngineVersion=5\n\tRunspaceId=r\n\tPipelineId=1\n"
+     "\tScriptName=\n\tCommandLine=a", "a", None),
+])  # fmt: skip
+def test_the_800_context_block_is_read_from_its_end(key, block, command, want):
+    assert normalize._kv_context(key, block, command) == want
 
 
 # --- the loader refuses a bad table rather than run without one ---------------
