@@ -829,6 +829,7 @@ ECS_NEW = [
     "related.user", "related.ip", "related.hash", "file.name", "file.directory",
     "file.extension", "winlog.logon.id", "service.name", "event.module", "service.type",
     "winlog.logon.failure.status", "winlog.logon.failure.sub_status",
+    "winlog.logon.failure.reason",
     "winlog.event_data.NewUACList", "winlog.event_data.TicketOptionsDescription",
     "winlog.event_data.TicketEncryptionTypeDescription", "winlog.event_data.StatusDescription",
     "process.args", "process.args_count", "process.parent.args", "process.parent.args_count",
