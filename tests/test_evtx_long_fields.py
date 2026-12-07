@@ -24,7 +24,16 @@ from pathlib import Path
 from unittest.mock import MagicMock, patch
 
 import pytest
-from test_evtx_fields_table import ECS_NEW, NARROW, NARROW_RULES, TARGETS, UD, UD_RULE, fields_put
+from test_evtx_fields_table import (
+    ECS_NEW,
+    NARROW,
+    NARROW_RULES,
+    TARGETS,
+    TOKEN_RAW,
+    UD,
+    UD_RULE,
+    fields_put,
+)
 
 from opensearch_mcp import ingest_status, mappings
 from opensearch_mcp import server as srv
@@ -119,6 +128,9 @@ def test_only_event_data_limits_unfielded_set_header_sid_table_fields_and_triage
     for field in TARGETS:
         if field not in ("user.name", "user.effective.name"):
             assert m["properties"].pop(field, None) == {"type": "keyword"}
+    # the message tokens as stored, beside their text, at the rule's limit
+    for field in TOKEN_RAW:
+        assert m["properties"].pop(field) == kw(8191)
     # the unfielded set: the dates rule, copy_to, both catch-alls, lenient
     del m["dynamic_templates"][0], m["dynamic_templates"][0][RULE]["mapping"]["copy_to"]
     del m["properties"][ALL], t["template"]["settings"]["index.query_string.lenient"]
@@ -261,6 +273,8 @@ def test_installing_raises_an_existing_indexs_limits_from_its_full_mapping():
         # the template's computed companions, put with its fields at the rule's limit
         "NewUACList": 8191, "TicketOptionsDescription": 8191,
         "TicketEncryptionTypeDescription": 8191, "StatusDescription": 8191,
+        # the message tokens as stored, put with them
+        **{f.removeprefix("winlog.event_data."): 8191 for f in TOKEN_RAW},
     }  # fmt: skip
     assert result["status"] == "ok" and result["evtx_failed"] == []
     assert result["evtx_patched"] == {IDX: [

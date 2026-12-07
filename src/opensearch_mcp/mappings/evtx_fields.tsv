@@ -198,3 +198,70 @@ Microsoft-Windows-Perflib/Operational	Microsoft-Windows-Perflib	0	user.effective
 Microsoft-Windows-Perflib/Operational	Microsoft-Windows-Perflib	0	source.ip	IpAddress,Address	-	ip	ECS-SRC CAPTURE-PERF
 Microsoft-Windows-Perflib/Operational	Microsoft-Windows-Perflib	0	file.path	TargetFilename	-	none	ECS-F CAPTURE-PERF
 Microsoft-Windows-Perflib/Operational	Microsoft-Windows-Perflib	0	script_block_text	ScriptBlockText	-	none	PS4104 CAPTURE-PERF
+Security	Microsoft-Windows-Security-Auditing	4826,5058,5059,5061	user.name	TargetUserName,User	-	name	ECS-U
+Security	Microsoft-Windows-Security-Auditing	4826,5058,5059,5061	user.domain	TargetUserName,User	-	domain	ECS-U
+Security	Microsoft-Windows-Security-Auditing	4826,5058,5059,5061	user.effective.name	SubjectUserName	-	none	ECS-UU
+Security	Microsoft-Windows-Security-Auditing	4826,5058,5059,5061	source.ip	IpAddress,Address	-	ip	ECS-SRC
+Security	Microsoft-Windows-Security-Auditing	4826,5058,5059,5061	process.executable	Image,NewProcessName	-	none	ECS-P
+Security	Microsoft-Windows-Security-Auditing	4826,5058,5059,5061	process.command_line	CommandLine	-	none	ECS-P
+Security	Microsoft-Windows-Security-Auditing	4826,5058,5059,5061	process.parent.executable	ParentImage,ParentProcessName	-	none	ECS-P
+Security	Microsoft-Windows-Security-Auditing	4826,5058,5059,5061	file.path	TargetFilename	-	none	ECS-F
+Security	Microsoft-Windows-Security-Auditing	4826,5058,5059,5061	script_block_text	ScriptBlockText	-	none	PS4104
+Security	Microsoft-Windows-Security-Auditing	4624	winlog.event_data.ElevatedToken	ElevatedToken	-	tokens:msobjs	MSL4624 MSOBJS
+Security	Microsoft-Windows-Security-Auditing	4624	winlog.event_data.ElevatedTokenRaw	ElevatedToken	-	tokens_raw	MSL4624 MSOBJS
+Security	Microsoft-Windows-Security-Auditing	4624	winlog.event_data.ImpersonationLevel	ImpersonationLevel	-	tokens:msobjs	MSL4624 MSOBJS
+Security	Microsoft-Windows-Security-Auditing	4624	winlog.event_data.ImpersonationLevelRaw	ImpersonationLevel	-	tokens_raw	MSL4624 MSOBJS
+Security	Microsoft-Windows-Security-Auditing	4624	winlog.event_data.VirtualAccount	VirtualAccount	-	tokens:msobjs	MSL4624 MSOBJS
+Security	Microsoft-Windows-Security-Auditing	4624	winlog.event_data.VirtualAccountRaw	VirtualAccount	-	tokens_raw	MSL4624 MSOBJS
+Security	Microsoft-Windows-Security-Auditing	4625	winlog.event_data.FailureReason	FailureReason	-	tokens:msobjs	MSL4625 MSOBJS
+Security	Microsoft-Windows-Security-Auditing	4625	winlog.event_data.FailureReasonRaw	FailureReason	-	tokens_raw	MSL4625 MSOBJS
+Security	Microsoft-Windows-Security-Auditing	4688	winlog.event_data.TokenElevationType	TokenElevationType	-	tokens:msobjs	MSL4688 MSOBJS
+Security	Microsoft-Windows-Security-Auditing	4688	winlog.event_data.TokenElevationTypeRaw	TokenElevationType	-	tokens_raw	MSL4688 MSOBJS
+Security	Microsoft-Windows-Security-Auditing	4720	winlog.event_data.AccountExpires	AccountExpires	-	tokens:msobjs	MSL4720 MSOBJS
+Security	Microsoft-Windows-Security-Auditing	4720	winlog.event_data.AccountExpiresRaw	AccountExpires	-	tokens_raw	MSL4720 MSOBJS
+Security	Microsoft-Windows-Security-Auditing	4720	winlog.event_data.PasswordLastSet	PasswordLastSet	-	tokens:msobjs	MSL4720 MSOBJS
+Security	Microsoft-Windows-Security-Auditing	4720	winlog.event_data.PasswordLastSetRaw	PasswordLastSet	-	tokens_raw	MSL4720 MSOBJS
+Security	Microsoft-Windows-Security-Auditing	4720	winlog.event_data.LogonHours	LogonHours	-	tokens:msobjs	MSL4720 MSOBJS
+Security	Microsoft-Windows-Security-Auditing	4720	winlog.event_data.LogonHoursRaw	LogonHours	-	tokens_raw	MSL4720 MSOBJS
+Security	Microsoft-Windows-Security-Auditing	4720	winlog.event_data.DisplayName	DisplayName	-	tokens:msobjs	MSL4720 MSOBJS
+Security	Microsoft-Windows-Security-Auditing	4720	winlog.event_data.DisplayNameRaw	DisplayName	-	tokens_raw	MSL4720 MSOBJS
+Security	Microsoft-Windows-Security-Auditing	4720	winlog.event_data.HomeDirectory	HomeDirectory	-	tokens:msobjs	MSL4720 MSOBJS
+Security	Microsoft-Windows-Security-Auditing	4720	winlog.event_data.HomeDirectoryRaw	HomeDirectory	-	tokens_raw	MSL4720 MSOBJS
+Security	Microsoft-Windows-Security-Auditing	4720	winlog.event_data.HomePath	HomePath	-	tokens:msobjs	MSL4720 MSOBJS
+Security	Microsoft-Windows-Security-Auditing	4720	winlog.event_data.HomePathRaw	HomePath	-	tokens_raw	MSL4720 MSOBJS
+Security	Microsoft-Windows-Security-Auditing	4720	winlog.event_data.ProfilePath	ProfilePath	-	tokens:msobjs	MSL4720 MSOBJS
+Security	Microsoft-Windows-Security-Auditing	4720	winlog.event_data.ProfilePathRaw	ProfilePath	-	tokens_raw	MSL4720 MSOBJS
+Security	Microsoft-Windows-Security-Auditing	4720	winlog.event_data.ScriptPath	ScriptPath	-	tokens:msobjs	MSL4720 MSOBJS
+Security	Microsoft-Windows-Security-Auditing	4720	winlog.event_data.ScriptPathRaw	ScriptPath	-	tokens_raw	MSL4720 MSOBJS
+Security	Microsoft-Windows-Security-Auditing	4720	winlog.event_data.UserParameters	UserParameters	-	tokens:msobjs	MSL4720 MSOBJS
+Security	Microsoft-Windows-Security-Auditing	4720	winlog.event_data.UserParametersRaw	UserParameters	-	tokens_raw	MSL4720 MSOBJS
+Security	Microsoft-Windows-Security-Auditing	4720	winlog.event_data.UserWorkstations	UserWorkstations	-	tokens:msobjs	MSL4720 MSOBJS
+Security	Microsoft-Windows-Security-Auditing	4720	winlog.event_data.UserWorkstationsRaw	UserWorkstations	-	tokens_raw	MSL4720 MSOBJS
+Security	Microsoft-Windows-Security-Auditing	4720,4738	winlog.event_data.UserAccountControl	UserAccountControl	-	tokens:msobjs	MSL4720 MSL4738 MSOBJS
+Security	Microsoft-Windows-Security-Auditing	4720,4738	winlog.event_data.UserAccountControlRaw	UserAccountControl	-	tokens_raw	MSL4720 MSL4738 MSOBJS
+Security	Microsoft-Windows-Security-Auditing	4826	winlog.event_data.AdvancedOptions	AdvancedOptions	-	tokens:msobjs	MSL4826 MSOBJS
+Security	Microsoft-Windows-Security-Auditing	4826	winlog.event_data.AdvancedOptionsRaw	AdvancedOptions	-	tokens_raw	MSL4826 MSOBJS
+Security	Microsoft-Windows-Security-Auditing	4826	winlog.event_data.ConfigAccessPolicy	ConfigAccessPolicy	-	tokens:msobjs	MSL4826 MSOBJS
+Security	Microsoft-Windows-Security-Auditing	4826	winlog.event_data.ConfigAccessPolicyRaw	ConfigAccessPolicy	-	tokens_raw	MSL4826 MSOBJS
+Security	Microsoft-Windows-Security-Auditing	4826	winlog.event_data.RemoteEventLogging	RemoteEventLogging	-	tokens:msobjs	MSL4826 MSOBJS
+Security	Microsoft-Windows-Security-Auditing	4826	winlog.event_data.RemoteEventLoggingRaw	RemoteEventLogging	-	tokens_raw	MSL4826 MSOBJS
+Security	Microsoft-Windows-Security-Auditing	4826	winlog.event_data.KernelDebug	KernelDebug	-	tokens:msobjs	MSL4826 MSOBJS
+Security	Microsoft-Windows-Security-Auditing	4826	winlog.event_data.KernelDebugRaw	KernelDebug	-	tokens_raw	MSL4826 MSOBJS
+Security	Microsoft-Windows-Security-Auditing	4826	winlog.event_data.VsmLaunchType	VsmLaunchType	-	tokens:msobjs	MSL4826 MSOBJS
+Security	Microsoft-Windows-Security-Auditing	4826	winlog.event_data.VsmLaunchTypeRaw	VsmLaunchType	-	tokens_raw	MSL4826 MSOBJS
+Security	Microsoft-Windows-Security-Auditing	4826	winlog.event_data.TestSigning	TestSigning	-	tokens:msobjs	MSL4826 MSOBJS
+Security	Microsoft-Windows-Security-Auditing	4826	winlog.event_data.TestSigningRaw	TestSigning	-	tokens_raw	MSL4826 MSOBJS
+Security	Microsoft-Windows-Security-Auditing	4826	winlog.event_data.FlightSigning	FlightSigning	-	tokens:msobjs	MSL4826 MSOBJS
+Security	Microsoft-Windows-Security-Auditing	4826	winlog.event_data.FlightSigningRaw	FlightSigning	-	tokens_raw	MSL4826 MSOBJS
+Security	Microsoft-Windows-Security-Auditing	4826	winlog.event_data.DisableIntegrityChecks	DisableIntegrityChecks	-	tokens:msobjs	MSL4826 MSOBJS
+Security	Microsoft-Windows-Security-Auditing	4826	winlog.event_data.DisableIntegrityChecksRaw	DisableIntegrityChecks	-	tokens_raw	MSL4826 MSOBJS
+Security	Microsoft-Windows-Security-Auditing	4826	winlog.event_data.HypervisorLaunchType	HypervisorLaunchType	-	tokens:msobjs	MSL4826 MSOBJS
+Security	Microsoft-Windows-Security-Auditing	4826	winlog.event_data.HypervisorLaunchTypeRaw	HypervisorLaunchType	-	tokens_raw	MSL4826 MSOBJS
+Security	Microsoft-Windows-Security-Auditing	4826	winlog.event_data.HypervisorDebug	HypervisorDebug	-	tokens:msobjs	MSL4826 MSOBJS
+Security	Microsoft-Windows-Security-Auditing	4826	winlog.event_data.HypervisorDebugRaw	HypervisorDebug	-	tokens_raw	MSL4826 MSOBJS
+Security	Microsoft-Windows-Security-Auditing	5058,5059,5061	winlog.event_data.KeyType	KeyType	-	tokens:msobjs	MSL5058 MSL5059 MSL5061 MSOBJS
+Security	Microsoft-Windows-Security-Auditing	5058,5059,5061	winlog.event_data.KeyTypeRaw	KeyType	-	tokens_raw	MSL5058 MSL5059 MSL5061 MSOBJS
+Security	Microsoft-Windows-Security-Auditing	5058,5059,5061	winlog.event_data.Operation	Operation	-	tokens:msobjs	MSL5058 MSL5059 MSL5061 MSOBJS
+Security	Microsoft-Windows-Security-Auditing	5058,5059,5061	winlog.event_data.OperationRaw	Operation	-	tokens_raw	MSL5058 MSL5059 MSL5061 MSOBJS
+Security	Microsoft-Windows-Security-Auditing	5379	winlog.event_data.ReadOperation	ReadOperation	-	tokens:msobjs	CAPTURE-CRED MSOBJS
+Security	Microsoft-Windows-Security-Auditing	5379	winlog.event_data.ReadOperationRaw	ReadOperation	-	tokens_raw	CAPTURE-CRED MSOBJS

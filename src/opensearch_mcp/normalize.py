@@ -244,6 +244,15 @@ def _value(text: str) -> str | None:
 _APP_HIVE = "\\REGISTRY\\A\\"
 
 
+def _token_items(value) -> list[str] | None:
+    """A value's %%N message tokens (Windows stores some Security fields as
+    the id of a text in the provider's parameter file), split by white space,
+    if the value is only such tokens; else None."""
+    items = str(value).split()
+    ok = all(i[:2] == "%%" and i[2:].isascii() and i[2:].isdigit() for i in items)
+    return items if items and ok else None
+
+
 # What a row's transform makes of a source value; None means no value
 _TRANSFORMS = {
     "none": lambda v: v,
@@ -263,6 +272,8 @@ _TRANSFORMS = {
     "registry_type": _registry_type,
     "registry_dword": _registry_dword,
     "sacl": _sacl,
+    # a value of %%N message tokens as stored (a tokens row's text beside it)
+    "tokens_raw": lambda v: v if _token_items(v) else None,
     "const": None,  # the row's sources are the value, always a list
 }
 # A DOMAIN\name split's two halves come from one source: the first the record
@@ -289,9 +300,20 @@ def _flag_names(table: dict, value) -> list[str] | None:
     return names or None
 
 
+def _token_texts(table: dict, value) -> str | list[str] | None:
+    """The text a cited table gives each %%N token of a value made only of
+    tokens, in order (one token's text alone, several a list); a token the
+    table lacks as given. A value that isn't only tokens gives None."""
+    items = _token_items(value)
+    if items is None:
+        return None
+    texts = [table.get(int(i[2:]), i) for i in items]
+    return texts[0] if len(texts) == 1 else texts
+
+
 # The transforms whose parameter names a cited constant table, as
 # name:table (mappings/evtx_const_<table>.tsv)
-_TABLE_TRANSFORMS = {"code": _code_text, "flags": _flag_names}
+_TABLE_TRANSFORMS = {"code": _code_text, "flags": _flag_names, "tokens": _token_texts}
 
 
 def _transform(name: str):
@@ -391,13 +413,18 @@ def _code(code: str) -> int:
 
 def load_constant_table(path, parse) -> dict:
     """A cited constant table (code, text, cite): each code, as `parse` makes
-    it, to its text, in file order. Raises ValueError on a table it can't
-    trust, never returning an empty one."""
+    it, to its text, in file order. Lines starting with # before the header
+    are comments (a table read from a file names that file there). Raises
+    ValueError on a table it can't trust, never returning an empty one."""
     lines = [line for line in Path(path).read_text(encoding="utf-8").splitlines() if line]
+    comments = 0
+    while lines and lines[0].startswith("#"):
+        lines.pop(0)
+        comments += 1
     if not lines or lines[0].split("\t") != _CONSTANT_HEADER:
         raise ValueError(f"{path}: the header isn't {_CONSTANT_HEADER}")
     table: dict = {}
-    for n, line in enumerate(lines[1:], 2):
+    for n, line in enumerate(lines[1:], 2 + comments):
         cells = line.split("\t")
         if len(cells) != len(_CONSTANT_HEADER) or not all(c.strip() for c in cells):
             raise ValueError(f"{path}:{n}: not a code, a text and a cite: {cells}")
@@ -439,6 +466,14 @@ _KEYWORD_BITS = {text: bit for bit, text in _KEYWORD_NAMES.items()}
 _FAILURE_BIT, _SUCCESS_BIT = _KEYWORD_BITS["Audit Failure"], _KEYWORD_BITS["Audit Success"]
 # every field the table names, in the order it first names them
 FIELDS_TARGETS = list(dict.fromkeys(row[0] for rows in _FIELDS.values() for row in rows))
+# the targets that are the event-data field their row reads: written in place
+_EVENT_DATA = "winlog.event_data."
+_IN_PLACE = {
+    target
+    for rows in _FIELDS.values()
+    for target, sources, *_ in rows
+    if target.startswith(_EVENT_DATA) and target.removeprefix(_EVENT_DATA) in sources
+}
 
 
 def _row_key(row) -> tuple:
@@ -785,6 +820,11 @@ def normalize_event(data: dict) -> dict:
     # field of the same name keeps its value.
     if params:
         stored_data = {**stored_data, **{k: v for k, v in params.items() if k not in stored_data}}
+    # A row whose target is the event-data field it reads writes in place:
+    # its value replaces the stored one (the record's own dict is not changed)
+    if isinstance(stored_data, dict):
+        moved = {t.removeprefix(_EVENT_DATA): doc.pop(t) for t in _IN_PLACE & doc.keys()}
+        stored_data = {**stored_data, **moved}
 
     # Coerce EventData/UserData scalar values to strings for consistent dynamic
     # mapping. Prevents type conflicts across Event IDs (e.g., LogonType: "3" vs 3).

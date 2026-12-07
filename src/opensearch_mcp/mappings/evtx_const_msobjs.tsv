@@ -1,0 +1,120 @@
+# The %%N message texts of C:\Windows\System32\msobjs.dll,
+# the parameter file the Security-Auditing provider names.
+# File version 10.0.26100.9278 (WinBuild.160101.0800).
+# sha256 612f99cdd9c9e3a0c3b8104d2df390a9541c6be02c9533a0465bedbfc8492c00
+# Only the ids the fields table's token rows read; each text as the dll gives it,
+# its line end trimmed.
+code	text	cite
+1793	<value not set>	MSOBJS
+1794	<never>	MSOBJS
+1797	All	MSOBJS
+1832	Identification	MSOBJS
+1833	Impersonation	MSOBJS
+1840	Delegation	MSOBJS
+1842	Yes	MSOBJS
+1843	No	MSOBJS
+1844	System	MSOBJS
+1845	Not Available	MSOBJS
+1846	Default	MSOBJS
+1847	DisallowMmConfig	MSOBJS
+1848	Off	MSOBJS
+1849	Auto	MSOBJS
+1936	TokenElevationTypeDefault (1)	MSOBJS
+1937	TokenElevationTypeFull (2)	MSOBJS
+1938	TokenElevationTypeLimited (3)	MSOBJS
+2048	Account Enabled	MSOBJS
+2049	'Home Directory Required' - Disabled	MSOBJS
+2050	'Password Not Required' - Disabled	MSOBJS
+2051	'Temp Duplicate Account' - Disabled	MSOBJS
+2052	'Normal Account' - Disabled	MSOBJS
+2053	'MNS Logon Account' - Disabled	MSOBJS
+2054	'Interdomain Trust Account' - Disabled	MSOBJS
+2055	'Workstation Trust Account' - Disabled	MSOBJS
+2056	'Server Trust Account' - Disabled	MSOBJS
+2057	'Don't Expire Password' - Disabled	MSOBJS
+2058	Account Unlocked	MSOBJS
+2059	'Encrypted Text Password Allowed' - Disabled	MSOBJS
+2060	'Smartcard Required' - Disabled	MSOBJS
+2061	'Trusted For Delegation' - Disabled	MSOBJS
+2062	'Not Delegated' - Disabled	MSOBJS
+2063	'Use DES Key Only' - Disabled	MSOBJS
+2064	'Don't Require Preauth' - Disabled	MSOBJS
+2065	'Password Expired' - Disabled	MSOBJS
+2066	'Trusted To Authenticate For Delegation' - Disabled	MSOBJS
+2067	'Exclude Authorization Information' - Disabled	MSOBJS
+2068	'Undefined UserAccountControl Bit 20' - Disabled	MSOBJS
+2069	'Protect Kerberos Service Tickets with AES Keys' - Disabled	MSOBJS
+2070	'Undefined UserAccountControl Bit 22' - Disabled	MSOBJS
+2071	'Undefined UserAccountControl Bit 23' - Disabled	MSOBJS
+2072	'Undefined UserAccountControl Bit 24' - Disabled	MSOBJS
+2073	'Undefined UserAccountControl Bit 25' - Disabled	MSOBJS
+2074	'Undefined UserAccountControl Bit 26' - Disabled	MSOBJS
+2075	'Undefined UserAccountControl Bit 27' - Disabled	MSOBJS
+2076	'Undefined UserAccountControl Bit 28' - Disabled	MSOBJS
+2077	'Undefined UserAccountControl Bit 29' - Disabled	MSOBJS
+2078	'Undefined UserAccountControl Bit 30' - Disabled	MSOBJS
+2079	'Undefined UserAccountControl Bit 31' - Disabled	MSOBJS
+2080	Account Disabled	MSOBJS
+2081	'Home Directory Required' - Enabled	MSOBJS
+2082	'Password Not Required' - Enabled	MSOBJS
+2083	'Temp Duplicate Account' - Enabled	MSOBJS
+2084	'Normal Account' - Enabled	MSOBJS
+2085	'MNS Logon Account' - Enabled	MSOBJS
+2086	'Interdomain Trust Account' - Enabled	MSOBJS
+2087	'Workstation Trust Account' - Enabled	MSOBJS
+2088	'Server Trust Account' - Enabled	MSOBJS
+2089	'Don't Expire Password' - Enabled	MSOBJS
+2090	Account Locked	MSOBJS
+2091	'Encrypted Text Password Allowed' - Enabled	MSOBJS
+2092	'Smartcard Required' - Enabled	MSOBJS
+2093	'Trusted For Delegation' - Enabled	MSOBJS
+2094	'Not Delegated' - Enabled	MSOBJS
+2095	'Use DES Key Only' - Enabled	MSOBJS
+2096	'Don't Require Preauth' - Enabled	MSOBJS
+2097	'Password Expired' - Enabled	MSOBJS
+2098	'Trusted To Authenticate For Delegation' - Enabled	MSOBJS
+2099	'Exclude Authorization Information' - Enabled	MSOBJS
+2100	'Undefined UserAccountControl Bit 20' - Enabled	MSOBJS
+2101	'Protect Kerberos Service Tickets with AES Keys' - Enabled	MSOBJS
+2102	'Undefined UserAccountControl Bit 22' - Enabled	MSOBJS
+2103	'Undefined UserAccountControl Bit 23' - Enabled	MSOBJS
+2104	'Undefined UserAccountControl Bit 24' - Enabled	MSOBJS
+2105	'Undefined UserAccountControl Bit 25' - Enabled	MSOBJS
+2106	'Undefined UserAccountControl Bit 26' - Enabled	MSOBJS
+2107	'Undefined UserAccountControl Bit 27' - Enabled	MSOBJS
+2108	'Undefined UserAccountControl Bit 28' - Enabled	MSOBJS
+2109	'Undefined UserAccountControl Bit 29' - Enabled	MSOBJS
+2110	'Undefined UserAccountControl Bit 30' - Enabled	MSOBJS
+2111	'Undefined UserAccountControl Bit 31' - Enabled	MSOBJS
+2304	An Error occured during Logon.	MSOBJS
+2305	The specified user account has expired.	MSOBJS
+2306	The NetLogon component is not active.	MSOBJS
+2307	Account locked out.	MSOBJS
+2308	The user has not been granted the requested logon type at this machine.	MSOBJS
+2309	The specified account's password has expired.	MSOBJS
+2310	Account currently disabled.	MSOBJS
+2311	Account logon time restriction violation.	MSOBJS
+2312	User not allowed to logon at this computer.	MSOBJS
+2313	Unknown user name or bad password.	MSOBJS
+2314	Domain sid inconsistent.	MSOBJS
+2315	Smartcard logon is required and was not used.	MSOBJS
+2457	Delete key file.	MSOBJS
+2458	Read persisted key from file.	MSOBJS
+2459	Write persisted key to file.	MSOBJS
+2464	Export of persistent cryptographic key.	MSOBJS
+2465	Import of persistent cryptographic key.	MSOBJS
+2480	Open Key.	MSOBJS
+2481	Create Key.	MSOBJS
+2482	Delete Key.	MSOBJS
+2483	Encrypt.	MSOBJS
+2484	Decrypt.	MSOBJS
+2485	Sign hash.	MSOBJS
+2486	Secret agreement.	MSOBJS
+2499	Machine key.	MSOBJS
+2500	User key.	MSOBJS
+2501	Key Derivation.	MSOBJS
+8099	Read Credential	MSOBJS
+8100	Enumerate Credentials	MSOBJS
+8101	Read Domain Credentials	MSOBJS
+8102	Find Best Credential	MSOBJS
+8103	Read By Token Handle	MSOBJS

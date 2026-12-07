@@ -60,6 +60,13 @@ EXPLAINED = {
     "powershell.pipeline_id": "powershell.pipeline_id",
     "process.title": "process.title",
 }
+# a %%N message token's field, holding the token's text, and its <Field>Raw,
+# the token as stored: the one sentence on <Field>Raw covers both
+EXPLAINED |= {
+    line.split("\t")[3]: "<Field>Raw"
+    for line in TSV.read_text().splitlines()[1:]
+    if line and line.split("\t")[6] in ("tokens:msobjs", "tokens_raw")
+}
 
 # a field with its ECS meaning, in its ECS place: the one sentence covers it
 PLAIN_ECS = {

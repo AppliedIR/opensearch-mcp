@@ -23,7 +23,7 @@ from pathlib import Path
 from unittest.mock import MagicMock, patch
 
 import pytest
-from test_evtx_ecs_parity import DERIVE_ROWS, DERIVED, TYPES, _typed
+from test_evtx_ecs_parity import AUD, DERIVE_ROWS, DERIVED, MSOBJS, TYPES, _typed
 from test_evtx_ecs_parity import ROWS as PARITY_ROWS
 
 from opensearch_mcp import mappings, normalize
@@ -371,10 +371,15 @@ def test_each_id_takes_the_category_and_type_its_page_supports(rec, category, ki
     assert got == (set(category), set(kind))
 
 
+# the message tokens these records carry, each as its text (msobjs.dll)
+_TOKEN_TEXTS = {("TokenElevationType", "%%1936"): "TokenElevationTypeDefault (1)"}
+
+
 @pytest.mark.parametrize("rec", list(RECORDS), ids=[f"raw-{r}" for r in RECORDS])
-def test_the_event_data_is_kept_as_it_was(rec):
+def test_the_event_data_is_kept_as_it_was_but_a_message_token_holds_its_text(rec):
     sent = RECORDS[rec]["Event"]["EventData"]
-    assert normalize_event(RECORDS[rec])["winlog.event_data"] == sent
+    want = {k: _TOKEN_TEXTS.get((k, v), v) if isinstance(v, str) else v for k, v in sent.items()}
+    assert normalize_event(RECORDS[rec])["winlog.event_data"] == want
 
 
 def test_an_empty_command_line_is_absent_where_a_row_writes_it():
@@ -433,6 +438,10 @@ def test_table_covered():
     # the rows every record without rows of its own takes: the generic test
     expected |= {("*", "*", "*", f) for want in (_WANT, _WANT2)
                  for f, w in zip(O2_FIELDS, want) if w is not ABSENT}  # fmt: skip
+    # the message token rows: the parity tests' token fields, the text and the raw
+    expected |= {("Security", AUD, eid, f"winlog.event_data.{f}{raw}")
+                 for eid, fields in MSOBJS.items() for f in fields
+                 for raw in ("", "Raw")}  # fmt: skip
     uncovered = [
         c for c in rows[1:]
         if len(c) > 3
@@ -494,13 +503,29 @@ def test_table_valid():
     assert problems == []
 
 
+def _in_place(cells) -> bool:
+    """Whether a row's target is the event-data field it reads: the row writes
+    that field in place, mapped as the raw event data is."""
+    return cells[3].removeprefix("winlog.event_data.") in cells[4].split(",")
+
+
+_IN_PLACE_TARGETS = {c[3] for c in (_table_rows() or [[]])[1:] if _in_place(c)}
+# the message tokens as stored, each its own property of the template
+TOKEN_RAW = sorted({c[3] for c in (_table_rows() or [[]])[1:] if c[6:7] == ["tokens_raw"]})
+
+
 def test_every_target_is_in_the_template_and_none_is_derived():
     """A {n} target is in the template when its own rule, ahead of the raw
-    event-data rule, maps its fields."""
-    targets = {c[3] for c in _table_rows()[1:]}
+    event-data rule, maps its fields; a target written in place takes the raw
+    event-data rule."""
+    rows = _table_rows()[1:]
+    targets = {c[3] for c in rows if not _in_place(c)}
     absent = [t for t in targets if t not in TPROPS
               and _resolve(NARROW, t.replace("{n}", "0")) is None]  # fmt: skip
-    assert (sorted(absent), sorted(targets & DERIVED)) == ([], [])
+    in_place = {c[3] for c in rows if _in_place(c)}
+    unruled = [t for t in in_place if t in TPROPS or _resolve(NARROW + [RAW], t) != RAW_MAPPING]
+    derived = (targets | in_place) & DERIVED
+    assert (sorted(absent), sorted(unruled), sorted(derived)) == ([], [], [])
 
 
 # documents that between them reach every branch of _derive: the derivation
@@ -530,7 +555,9 @@ def test_the_derived_set_is_every_field_derive_writes():
     "field", sorted({c[3] for c in (_table_rows() or [[]])[1:]} | _derived_fields())
 )
 def test_every_field_the_table_or_derive_writes_is_declared_with_its_type(field):
-    assert _typed(field.replace("{n}", "0")) == TYPES.get(field, "keyword")
+    field_0 = field.replace("{n}", "0")
+    typed = RAW_MAPPING["type"] if field in _IN_PLACE_TARGETS else _typed(field_0)
+    assert typed == TYPES.get(field, "keyword")
 
 
 @pytest.mark.parametrize("target", TARGETS)
@@ -904,6 +931,7 @@ def test_patch_an_index_with_the_user_data_rule_is_given_the_sacl_rules_first():
 
 
 RAW = next(e for e in TMAP["dynamic_templates"] if EVTX_RULE in e)
+RAW_MAPPING = RAW[EVTX_RULE]["mapping"]
 
 
 def _resolve(rules, field):

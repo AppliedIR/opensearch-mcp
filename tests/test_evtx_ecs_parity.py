@@ -833,6 +833,19 @@ OWN_CASES = [(name, _own_rec(_rec(eid, channel, provider, None), {**_EVERY, **da
               for name, channel, provider, eid, data, dropped, new, ud in OWN]  # fmt: skip
 ROWS += [(f"{name}-{field}", rec, field, want)
          for name, rec, want in OWN_CASES for field, want in want.items()]  # fmt: skip
+
+# Security ids whose only rows of their own are message token rows (4826, 5058,
+# 5059, 5061) repeat each row they took before: the channel's `*` row and the
+# generic rows, each writing its field from the same source
+_SEC_KEPT = {"winlog.logon.id": "0x3e7", "user.name": "alice", "user.domain": "EXAMPLE",
+             "user.effective.name": "bob", "source.ip": "192.0.2.7", "winlog.logon.type": "2",
+             "process.executable": "C:\\Windows\\System32\\cmd.exe",
+             "process.command_line": "cmd.exe /c whoami",
+             "process.parent.executable": "C:\\Windows\\explorer.exe",
+             "file.path": "C:\\Temp\\a.txt", "script_block_text": "Get-Date"}  # fmt: skip
+ROWS += [(f"security-{eid}-kept-{field}", _sec(eid, {**_EVERY, "SubjectLogonId": "0x3e7"}),
+          field, want) for eid in (4826, 5058, 5059, 5061, 4800)
+         for field, want in _SEC_KEPT.items()]  # fmt: skip
 IDS = [r[0] for r in ROWS]
 
 
