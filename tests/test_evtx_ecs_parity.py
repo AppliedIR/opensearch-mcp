@@ -1718,12 +1718,24 @@ _MIXED, _MIXED_TEXT = "%%1538: %%1804 x", "READ_CONTROL: Granted by Ownership x"
     (4663, "SampleNote", _MIXED, _MIXED_TEXT),
     (4663, "SampleNote", "50%%1793\t(%%9999)", "50<value not set>\t(%%9999)"),
     (4720, "UserAccountControl", "%%2080 x", ["Account Disabled x"]),
-], ids=["a-rows-field", "any-other-field", "around-and-unknown", "flag-list"])  # fmt: skip
+    (4663, "SampleNote", "%%0000001538: x", "READ_CONTROL: x"),
+], ids=["a-rows-field", "any-other-field", "around-and-unknown", "flag-list",
+        "ten-digits"])  # fmt: skip
 def test_a_value_mixing_tokens_and_text_holds_each_tokens_text(eid, field, value, text):
     data = {field: value}
     doc = normalize_event(_sec(eid, data))
     assert (doc["winlog.event_data"][field], doc.get(f"winlog.event_data.{field}Raw"), data) == (
         text, value, {field: value})  # fmt: skip
+
+
+# A value holding a %% digit run longer than a message id (10 digits) is kept
+# whole, a token beside it too, with no Raw copy
+@pytest.mark.parametrize("value", ["%%00000001538: x", "%%1538: %%00000001538",
+                                   "%%00000001538\r\n\t\t%%1538"])  # fmt: skip
+def test_a_value_with_a_run_too_long_for_a_message_id_stays_whole(value):
+    doc = normalize_event(_sec(4720, {"DisplayName": value}))
+    got = doc["winlog.event_data"].get("DisplayName")
+    assert (got, doc.get("winlog.event_data.DisplayNameRaw")) == (value, None)
 
 
 def test_a_failure_reason_mixing_tokens_and_text_holds_each_tokens_text():
