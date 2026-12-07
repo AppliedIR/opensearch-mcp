@@ -54,9 +54,10 @@ def _guid(value) -> str | None:
 # the Windows PowerShell engine and provider events' detail block key whose
 # value can span lines (the host application's whole command line)
 _KV_SPANS = frozenset({"HostApplication"})
-# the known keys the block writes after the command line, each once (measured:
-# every 400, 403 and 600 block, two Windows hosts); only these end it
-_KV_AFTER_SPAN = frozenset({"EngineVersion", "RunspaceId", "PipelineId"})
+# the lines the block ends with, one each, after the command line (measured:
+# every 400, 403 and 600 block, two Windows hosts)
+_KV_TAIL = ["EngineVersion", "RunspaceId", "PipelineId", "CommandName", "CommandType",
+            "ScriptName", "CommandPath", "CommandLine"]  # fmt: skip
 
 
 def _kv_name(line: str) -> str | None:
@@ -67,35 +68,27 @@ def _kv_name(line: str) -> str | None:
 def _kv_block(text: str) -> dict:
     """Each key of a block of Key=Value lines, the shape PowerShell writes its
     host and context details in, to its value: the first line whose name,
-    before its first "=", is the key. The value of a key that can span lines
-    (the command line) runs on to the block's tail: the last lines in which
-    none of the keys written after it repeats. So a line inside it that looks
-    like Key=Value, whatever key it names, stays part of it. Linear in the
-    block's size."""
-    # A named limit: in a block that lacks one of the keys written after the
-    # command line, a command line line naming that key ends it and gives that
-    # key's value; in a block whose tail repeats one, the earlier copy joins the
-    # command line. Neither was measured; the event data keeps the text as written
-    lines = text.split("\n")
+    before its first "=", is the key. A block naming the host's command line
+    (HostApplication, which can span lines) is read from its end: when its last
+    lines are the eight it ends with (_KV_TAIL), the command line runs from its
+    own line up to them. Otherwise the command line is the rest of the block,
+    and the eight have no value. So no line inside the command line ends it or
+    names a field, whatever key it names. Linear in the block's size."""
+    lines = text.rstrip().split("\n")
     names = [_kv_name(line) for line in lines]
     span = next((i for i, n in enumerate(names) if n in _KV_SPANS), None)
-    end = len(lines)
-    if span is not None:
-        seen: set = set()
-        for i in range(len(lines) - 1, span, -1):
-            if names[i] in _KV_AFTER_SPAN:
-                if names[i] in seen:
-                    break
-                seen.add(names[i])
-                end = i
     out: dict = {}
-    for i, name in enumerate(names):
-        if name is None or name in out or (span is not None and span < i < end):
-            continue
-        found = lines[i].partition("=")[2]
-        if i == span:
-            found = "\n".join([found, *lines[span + 1 : end]])
-        out[name] = found.strip() or None
+    for name, line in zip(names[:span], lines[:span]):
+        if name is not None and name not in out:
+            out[name] = line.partition("=")[2].strip() or None
+    if span is None:
+        return out
+    tail = len(lines) - len(_KV_TAIL)
+    whole = tail > span and names[tail:] == _KV_TAIL
+    value = "\n".join(lines[span : tail if whole else len(lines)]).partition("=")[2]
+    out.setdefault(names[span], value.strip() or None)
+    for name, line in zip(_KV_TAIL, lines[tail:] if whole else []):
+        out.setdefault(name, line.partition("=")[2].strip() or None)
     return out
 
 
@@ -457,12 +450,15 @@ def _row_key(row) -> tuple:
 # one (a keyed id's copy of a generic row) is handled as that row is
 _GENERIC_ROWS = {_row_key(row) for row in _FIELDS.get(("*", "*", "*"), [])}
 # the channels whose rows the Sysmon and PowerShell parity writes: each of
-# their rows skips a nested value, as a generic row does (Security's keyed
-# rows don't: a named limit)
+# their rows skips a nested value and copies a scalar as text, as a generic
+# row does
 _GUARDED_CHANNELS = frozenset({
     "Microsoft-Windows-Sysmon/Operational", "Microsoft-Windows-PowerShell/Operational",
     "Windows PowerShell",
 })  # fmt: skip
+# the channels whose every row skips a nested value, so the record is kept
+# with the value raw in its event data
+_NESTED_SKIPPED = _GUARDED_CHANNELS | {"Security"}
 
 
 def _rows_for(channel, provider, eid) -> tuple[list, list]:
@@ -763,9 +759,10 @@ def normalize_event(data: dict) -> dict:
         generic = function is not None and (
             _row_key(row) in _GENERIC_ROWS or system.get("Channel") in _GUARDED_CHANNELS
         )
+        nested_skipped = generic or system.get("Channel") in _NESTED_SKIPPED
         for source in sources:
             value = payload.get(source)
-            if generic and isinstance(value, (dict, list)):
+            if nested_skipped and isinstance(value, (dict, list)):
                 continue
             if generic and value is not None:
                 value = str(value)

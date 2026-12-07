@@ -884,6 +884,98 @@ def test_a_windows_powershell_800_host_command_line_names_no_key(app):
     assert {f: v for f, v in doc.items() if f not in HEADER | CONSTANT | RAW} == want
 
 
+# records captured on our own test machine (Windows PowerShell 5.1): their
+# items as written; the 800's machine, account and folder names are replaced
+_CAPTURED_COMMAND = (
+    "powershell.exe -ExecutionPolicy Restricted -Command Write-Host 'Final result: 1';"
+)
+_CAPTURED_HOST = ("\r\n\r\n\tHostName=ConsoleHost\r\n\tHostVersion=5.1.26100.9444\r\n"
+                  "\tHostId=6f7cddc2-70fb-4f11-b7b7-e19023f8b156\r\n"
+                  f"\tHostApplication={_CAPTURED_COMMAND}\r\n")  # fmt: skip
+_CAPTURED_END = ("\tPipelineId=\r\n\tCommandName=\r\n\tCommandType=\r\n\tScriptName=\r\n"
+                 "\tCommandPath=\r\n\tCommandLine=")  # fmt: skip
+_CAPTURED = {
+    600: ["Registry", "Started", "\tProviderName=Registry\r\n\tNewProviderState=Started\r\n"
+          "\r\n\tSequenceNumber=1" + _CAPTURED_HOST + "\tEngineVersion=\r\n\tRunspaceId=\r\n"
+          + _CAPTURED_END],
+    400: ["Available", "None", "\tNewEngineState=Available\r\n\tPreviousEngineState=None\r\n"
+          "\r\n\tSequenceNumber=13" + _CAPTURED_HOST + "\tEngineVersion=5.1.26100.9444\r\n"
+          "\tRunspaceId=2087e40d-3a34-40b0-af59-933a67fb429e\r\n" + _CAPTURED_END],
+    800: ["Get-Item -LiteralPath C:\\example | Out-Null\r\n",
+          "\tDetailSequence=1\r\n\tDetailTotal=1\r\n\r\n\tSequenceNumber=15\r\n\r\n"
+          "\tUserId=EXAMPLE\\user\r\n\tHostName=ConsoleHost\r\n\tHostVersion=5.1.26100.9444\r\n"
+          "\tHostId=845ccbbd-c280-47e5-9905-8c7896289e89\r\n\tHostApplication=C:\\WINDOWS\\"
+          "System32\\WindowsPowerShell\\v1.0\\powershell.exe -NoProfile -NonInteractive"
+          " -ExecutionPolicy Bypass -File C:\\example\\gen\\big.ps1\r\n"
+          "\tEngineVersion=5.1.26100.9444\r\n\tRunspaceId=507c62ce-33c4-4ba3-b5a9-925dd48a61bd\r\n"
+          "\tPipelineId=1\r\n\tScriptName=C:\\example\\gen\\big.ps1\r\n"
+          "\tCommandLine=Get-Item -LiteralPath C:\\example | Out-Null\r\n",
+          "CommandInvocation(Get-Item): \"Get-Item\"\r\nParameterBinding(Get-Item): "
+          "name=\"LiteralPath\"; value=\"C:\\example\"\r\nCommandInvocation(Out-Null): "
+          "\"Out-Null\"\r\n"],
+}  # fmt: skip
+_CAPTURED_ARGS = ["powershell.exe", "-ExecutionPolicy", "Restricted", "-Command", "Write-Host",
+                  "'Final", "result:", "1';"]  # fmt: skip
+_CAPTURED_HOSTED = {"process.title": "ConsoleHost",
+                    "powershell.process.executable_version": "5.1.26100.9444",
+                    "process.entity_id": "6f7cddc2-70fb-4f11-b7b7-e19023f8b156",
+                    "process.command_line": _CAPTURED_COMMAND, "process.args": _CAPTURED_ARGS,
+                    "process.args_count": 8}  # fmt: skip
+_APP_800 = ("C:\\WINDOWS\\System32\\WindowsPowerShell\\v1.0\\powershell.exe -NoProfile "
+            "-NonInteractive -ExecutionPolicy Bypass -File C:\\example\\gen\\big.ps1")  # fmt: skip
+
+
+@pytest.mark.parametrize("eid, want", [
+    (600, {**_CAPTURED_HOSTED, "powershell.provider.name": "Registry",
+           "powershell.provider.new_state": "Started"}),
+    (400, {**_CAPTURED_HOSTED, "powershell.engine.new_state": "Available",
+           "powershell.engine.previous_state": "None",
+           "powershell.engine.version": "5.1.26100.9444",
+           "powershell.runspace_id": "2087e40d-3a34-40b0-af59-933a67fb429e"}),
+    (800, {"process.title": "ConsoleHost",
+           "powershell.process.executable_version": "5.1.26100.9444",
+           "process.entity_id": "845ccbbd-c280-47e5-9905-8c7896289e89",
+           "process.command_line": _APP_800, "process.args": _APP_800.split(),
+           "process.args_count": 7, "powershell.engine.version": "5.1.26100.9444",
+           "powershell.runspace_id": "507c62ce-33c4-4ba3-b5a9-925dd48a61bd",
+           "powershell.pipeline_id": "1"}),
+], ids=["600", "400", "800"])  # fmt: skip
+def test_a_captured_windows_powershell_record_writes_each_field(eid, want):
+    doc = normalize_event(_rec(eid, WPS_CH, WPS, {"Data": _CAPTURED[eid]}))
+    assert {f: v for f, v in doc.items() if f not in HEADER | CONSTANT | RAW} == want
+
+
+# a detail block that doesn't end with its eight lines (a key missing, repeated
+# or out of order) splits nothing: the command line is the rest of the block,
+# and the engine version, runspace ID and pipeline ID are not written
+_NOT_ENDING = {
+    # the block lacks PipelineId, and the command line holds a PipelineId line
+    "missing-key-and-planted-line": (600, _details(
+        _PROVIDER, app='powershell.exe -c "x\r\n\tPipelineId=9"', pipeline="7",
+    ).replace("\tPipelineId=7\r\n", "", 1)),
+    # the block's end names RunspaceId twice (in CommandType's place)
+    "repeated-key": (400, _details(_ENGINE, app="powershell.exe -c x").replace(
+        "\tCommandType=\r\n", "\tRunspaceId=r-fake\r\n", 1)),
+}  # fmt: skip
+
+
+@pytest.mark.parametrize("eid, block", _NOT_ENDING.values(), ids=_NOT_ENDING.keys())
+def test_a_detail_block_not_ending_in_its_eight_lines_splits_nothing(eid, block):
+    doc = normalize_event(_wps(eid, block))
+    rest = block.replace("\r\n", "\n").rstrip().split("HostApplication=", 1)[1].strip()
+    assert (doc.get("process.command_line"), doc.get("powershell.engine.version"),
+            doc.get("powershell.runspace_id"), doc.get("powershell.pipeline_id")) == (
+        rest, None, None, None)  # fmt: skip
+
+
+# a Security id's own row skips a nested value too: the record is kept, without
+# that field, and the value stays raw in its event data
+def test_a_nested_value_on_a_security_keyed_row_is_skipped_and_kept_raw():
+    doc = normalize_event(_sec(4624, {"TargetUserName": {"Inner": "x"}, "IpPort": "445"}))
+    raw = doc["winlog.event_data"].get("TargetUserName")
+    assert ("user.name" in doc, doc.get("source.port"), raw) == (False, 445, {"Inner": "x"})
+
+
 # 800's block is read in linear time too: 30 KB of key lines in each command line
 def test_a_long_800_context_block_normalizes_in_linear_time():
     many = "\r\n\tPipelineId=9\r\n\tCommandLine=c" * 1000

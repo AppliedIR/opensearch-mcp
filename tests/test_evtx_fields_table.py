@@ -529,6 +529,10 @@ def test_template_keyword(target):
 
 # --- what each transform makes of a value -----------------------------------
 
+# the eight lines a Windows PowerShell 400/403/600 detail block ends with
+_END = ("\n\tEngineVersion=5\n\tRunspaceId=r\n\tPipelineId=\n\tCommandName=\n\tCommandType="
+        "\n\tScriptName=\n\tCommandPath=\n\tCommandLine=\n")  # fmt: skip
+
 TRANSFORMS = [
     ("none", "-x-", "-x-"), ("hex", "0x1a2c", 0x1A2C), ("hex", "1A2C", 0x1A2C),
     ("hex", "zz", None), ("int", "4660", 4660), ("int", "0x10", 16),
@@ -547,27 +551,32 @@ TRANSFORMS = [
     ("kv:HostName", "\tHostName=ConsoleHost\r\n\tHostVersion=5.1\r\n", "ConsoleHost"),
     ("kv:Host Name", "        Host Name = ConsoleHost\r\n        Host ID = 7\r\n", "ConsoleHost"),
     ("kv:HostName", "\tHostVersion=5.1\r\n", None), ("kv:HostName", "\tHostName=\r\n", None),
-    # the command line spans lines up to the block's tail, its breaks as written
-    ("kv:HostApplication", "\tHostApplication=a \"b\r\nc\"\r\n\tEngineVersion=5.1\r\n",
-     "a \"b\r\nc\""),
-    ("kv:EngineVersion", "\tHostApplication=a\r\nb\r\n\tEngineVersion=5.1\r\n", "5.1"),
-    ("kv:HostApplication", "\tHostApplication=a\nb", "a\nb"),
+    # the command line runs up to the eight lines the block ends with, its
+    # breaks as written
+    ("kv:HostApplication", "\tHostApplication=a \"b\nc\"" + _END, "a \"b\nc\""),
+    ("kv:EngineVersion", "\tHostApplication=a\nb" + _END, "5"),
+    ("kv:PipelineId", "\tHostApplication=a" + _END, None),
     # any other value is its own line
     ("kv:Host Name", "        Host Name = a\r\n  b\r\n        Host ID = 7\r\n", "a"),
     # a line inside the command line that looks like a key, known or not, is the
-    # command line's; the real key's line after it gives that key's value
-    ("kv:HostApplication", "\tHostApplication=x\n\tFoo=1\n\tEngineVersion=2\n"
-     "\tRunspaceId=r1\n\tEngineVersion=5\n\tRunspaceId=r2\n\tPipelineId=",
-     "x\n\tFoo=1\n\tEngineVersion=2\n\tRunspaceId=r1"),
-    ("kv:EngineVersion", "\tHostApplication=x\n\tEngineVersion=2\n\tRunspaceId=r1\n"
-     "\tEngineVersion=5\n\tRunspaceId=r2", "5"),
-    ("kv:RunspaceId", "\tHostApplication=x\n\tEngineVersion=2\n\tRunspaceId=r1\n"
-     "\tEngineVersion=5\n\tRunspaceId=r2", "r2"),
-    # a known key the block already named before the command line ends nothing
-    ("kv:HostApplication", "\tHostName=h\n\tHostApplication=x\n\tHostName=evil\n"
-     "\tEngineVersion=5", "x\n\tHostName=evil"),
-    ("kv:HostName", "\tHostName=h\n\tHostApplication=x\n\tHostName=evil\n\tEngineVersion=5",
-     "h"),
+    # command line's; the eight lines at the end give their keys' values
+    ("kv:HostApplication", "\tHostApplication=x\n\tFoo=1\n\tEngineVersion=2\n\tRunspaceId=r1"
+     + _END, "x\n\tFoo=1\n\tEngineVersion=2\n\tRunspaceId=r1"),
+    ("kv:EngineVersion", "\tHostApplication=x\n\tEngineVersion=2\n\tRunspaceId=r1" + _END, "5"),
+    ("kv:RunspaceId", "\tHostApplication=x\n\tEngineVersion=2\n\tRunspaceId=r1" + _END, "r"),
+    ("kv:HostApplication", "\tHostName=h\n\tHostApplication=x\n\tHostName=evil" + _END,
+     "x\n\tHostName=evil"),
+    ("kv:HostName", "\tHostName=h\n\tHostApplication=x\n\tHostName=evil" + _END, "h"),
+    # a block that doesn't end with the eight lines: the command line is the rest
+    # of the block, and the eight have no value (a key missing, repeated, or out
+    # of order)
+    ("kv:HostApplication", "\tHostApplication=a\n\tEngineVersion=5", "a\n\tEngineVersion=5"),
+    ("kv:EngineVersion", "\tHostApplication=a\n\tEngineVersion=5", None),
+    ("kv:EngineVersion", "\tHostApplication=a\n\tEngineVersion=9" + _END.replace(
+        "\n\tPipelineId=", ""), None),
+    ("kv:RunspaceId", "\tHostApplication=a" + _END.replace("CommandType=", "RunspaceId=q"),
+     None),
+    ("kv:HostName", "\tHostName=h\n\tHostApplication=a\n\tEngineVersion=5", "h"),
     ("hashes:md5", "MD5=12BBD805189F0097AC8014343A02BCEF,SHA256=AA",
      "12bbd805189f0097ac8014343a02bcef"),
     ("hashes:SHA256", "MD5=12,SHA256=AB", "ab"), ("hashes:imphash", "SHA1=12,IMPHASH=CD", "cd"),
