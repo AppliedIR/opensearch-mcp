@@ -978,13 +978,51 @@ PRECEDENCE = [
 ]  # fmt: skip
 
 
-@pytest.mark.parametrize("rec, field, want", [p[1:] for p in PRECEDENCE],
-                         ids=[p[0] for p in PRECEDENCE])  # fmt: skip
-def test_the_most_specific_row_writes_each_field(rec, field, want, tmp_path, monkeypatch):
+def _use_table(text, tmp_path, monkeypatch):
     path = tmp_path / "evtx_fields.tsv"
-    path.write_text(WIDER)
+    path.write_text(text)
     table = normalize.load_fields_table(path)
     targets = list(dict.fromkeys(row[0] for rows in table.values() for row in rows))
     monkeypatch.setattr(normalize, "_FIELDS", table)
     monkeypatch.setattr(normalize, "FIELDS_TARGETS", targets)
+
+
+@pytest.mark.parametrize("rec, field, want", [p[1:] for p in PRECEDENCE],
+                         ids=[p[0] for p in PRECEDENCE])  # fmt: skip
+def test_the_most_specific_row_writes_each_field(rec, field, want, tmp_path, monkeypatch):
+    _use_table(WIDER, tmp_path, monkeypatch)
     assert normalize_event(rec).get(field, ABSENT) == want
+
+
+# a record whose <Data> items have no names: a row reads item n as paramN, the
+# name the stored event data gives it; a named field of that name keeps its value
+CLASSIC = "Windows PowerShell"
+UNNAMED = "".join("\t".join(cells) + "\n" for cells in [
+    HEADER,
+    [CLASSIC, "PowerShell", "400", "process.title", "param3", "-", "kv:HostName", "PS4104"],
+    [CLASSIC, "PowerShell", "600", "process.title", "param1", "-", "none", "PS4104"],
+])  # fmt: skip
+UNNAMED_ROWS = [
+    ("third-item", 400, {"Data": ["Available", "None", "NewEngineState=Available\r\n\t"
+                                  "HostName=ConsoleHost\r\n\tHostVersion=5.1"]},
+     "ConsoleHost"),
+    ("named-wins", 600, {"param1": "named", "Data": ["unnamed"]}, "named"),
+    ("one-item", 600, {"Data": "only"}, "only"),
+    ("no-items", 600, {"Data": []}, ABSENT),
+]  # fmt: skip
+
+
+@pytest.mark.parametrize("eid, data, want", [r[1:] for r in UNNAMED_ROWS],
+                         ids=[r[0] for r in UNNAMED_ROWS])  # fmt: skip
+def test_a_row_reads_an_unnamed_data_item_by_its_param_name(eid, data, want, tmp_path,
+                                                            monkeypatch):
+    _use_table(UNNAMED, tmp_path, monkeypatch)
+    rec = _record(eid, data, channel=CLASSIC, provider="PowerShell")
+    assert normalize_event(rec).get("process.title", ABSENT) == want
+
+
+def test_reading_params_leaves_the_stored_event_data_as_it_was():
+    data = {"param1": "named", "Data": ["unnamed", "", "third"]}
+    stored = normalize_event(_record(600, data, channel=CLASSIC, provider="PowerShell"))
+    assert {k: v for k, v in stored["winlog.event_data"].items() if k != "Data"} == {
+        "param1": "named", "param3": "third"}

@@ -620,6 +620,12 @@ def normalize_event(data: dict) -> dict:
     rows, claimed = _rows_for(system.get("Channel"), provider_name, eid)
     for target in claimed:
         doc.pop(target, None)
+    # Unnamed <Data> values are paramN, to the rows as in the stored event
+    # data; a named field of the same name keeps its value.
+    params = {}
+    if isinstance(event_data, dict) and event_data.get("Data") is not None:
+        params = _params(event_data["Data"])
+    payload = {**params, **payload}
     for row in rows:
         target, sources, skip, function = row
         if function is None:
@@ -649,9 +655,8 @@ def normalize_event(data: dict) -> dict:
 
     # Unnamed <Data> values join the stored event data as paramN; a named
     # field of the same name keeps its value.
-    if isinstance(event_data, dict) and event_data.get("Data") is not None:
-        params = _params(event_data["Data"]).items()
-        stored_data = {**stored_data, **{k: v for k, v in params if k not in stored_data}}
+    if params:
+        stored_data = {**stored_data, **{k: v for k, v in params.items() if k not in stored_data}}
 
     # Coerce EventData/UserData scalar values to strings for consistent dynamic
     # mapping. Prevents type conflicts across Event IDs (e.g., LogonType: "3" vs 3).
