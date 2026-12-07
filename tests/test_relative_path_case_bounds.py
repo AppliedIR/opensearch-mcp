@@ -6,8 +6,9 @@ and one call reads the active case once.
   dry run wrote a locator into this case's host observations.
 - The join uses the folder the active-case pointer names, as case-mcp reads it,
   not VHIR_CASE_DIR, so both resolve the same case.
-- `""` and `.` name the case folder itself and are refused, instead of the
-  whole case being scanned or launched.
+- `.` names the case folder itself and is refused, instead of the whole case
+  being scanned or launched; `""` or blank names nothing and is refused as
+  empty, before the case folder is read.
 - A run that failed within the gate answer says so in its message and audit.
 - The input's folder and the run's case come from one read of the pointer.
 
@@ -74,12 +75,14 @@ def test_the_join_uses_the_active_case_pointer_as_case_mcp_does(env, monkeypatch
     assert srv._case_path("evidence/x") == (str(env.cases["INC-RP1"] / "evidence/x"), None)
 
 
-@pytest.mark.parametrize("path", ["", "."])
+# "." gets the case-folder refusal; "" or blank the empty one, checked first
+@pytest.mark.parametrize("path", ["", ".", pytest.param("   ", id="blank")])
 @pytest.mark.parametrize("tool", ["idx_ingest", "idx_ingest_json"])
 def test_a_path_naming_the_case_folder_itself_is_refused(env, tool, path):  # noqa: F811
+    want = "the case folder itself" if path == "." else "the path is empty or blank"
     for dry in (True, False):
         r = getattr(srv, tool)(path=path, hostname="h1", dry_run=dry)
-        assert "the case folder itself" in str(r.get("error")), r
+        assert want in str(r.get("error")), r
     assert env.launched == []
 
 
