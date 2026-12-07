@@ -286,15 +286,17 @@ def test_a_record_with_no_boot_id_is_judged_by_its_start_time(status_dir, start,
 
 def test_a_process_that_only_reused_the_pid_is_not_an_earlier_versions_run():
     """A record with no start time (an earlier version's) is matched by the run
-    id in the environ. Another program's "ready" line comes once it runs as
-    itself, with an environ of its own."""
-    other = subprocess.Popen(
-        ["sh", "-c", "echo ready; exec sleep 30"],
-        env={"PATH": "/usr/bin:/bin"},
-        stdout=subprocess.PIPE,
-    )
-    assert other.stdout.readline() == b"ready\n"
+    id in the environ. Checked once the other program runs as itself (sleep),
+    its own environ in place: mid-exec that environ reads empty."""
+    other = subprocess.Popen(["/usr/bin/sleep", "30"], env={"PATH": "/usr/bin:/bin"})
     try:
+        deadline = time.monotonic() + 10
+        while not (
+            Path(f"/proc/{other.pid}/exe").resolve().name == "sleep"
+            and Path(f"/proc/{other.pid}/environ").read_bytes() == b"PATH=/usr/bin:/bin\0"
+        ):
+            assert time.monotonic() < deadline, Path(f"/proc/{other.pid}/environ").read_bytes()
+            time.sleep(0.01)
         assert not ingest_status._is_process_alive(other.pid, "run-mid-exec")
     finally:
         other.kill()
