@@ -416,11 +416,25 @@ def _is_process_alive(pid: int, run_id: str) -> bool:
             if not environ:  # mid-execve: nothing to check yet, not a sign of death
                 return True
             expected = f"VHIR_INGEST_RUN_ID={run_id}".encode()
-            return expected in environ
+            return expected in environ or _in_launchers_image(pid, environ)
         except OSError:
             # /proc not readable — fall back to PID-only check
             pass
     return True
+
+
+def _in_launchers_image(pid: int, environ: bytes) -> bool:
+    """Whether `pid` still shows its parent's environ, byte for byte: a worker
+    just launched that hasn't yet become its own program (it reads as its
+    launcher until its exec is through), not a process that reused the pid.
+    Named limit: a stale record whose pid a fork that never execs took (a
+    shell's subshell) reads as live while that fork runs."""
+    try:
+        with open(f"/proc/{pid}/status") as status_f:
+            ppid = next((int(line.split()[1]) for line in status_f if line.startswith("PPid:")), 0)
+        return ppid > 0 and Path(f"/proc/{ppid}/environ").read_bytes() == environ
+    except (OSError, ValueError, IndexError):
+        return False
 
 
 def cleanup_old(max_age_hours: int = 24) -> None:

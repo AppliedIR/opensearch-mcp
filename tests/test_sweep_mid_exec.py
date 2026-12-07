@@ -54,8 +54,14 @@ def test_the_sweep_keeps_its_run_live(tmp_path, monkeypatch):
 
 
 def test_a_process_that_only_reused_the_pid_is_not_the_run(tmp_path):
-    """The guard: another program, with an environ of its own, isn't the run's."""
-    other = subprocess.Popen(["sleep", "30"], env={"PATH": "/usr/bin:/bin"})
+    """The guard: another program, with an environ of its own, isn't the run's.
+    Its "ready" line comes once it runs as itself, never in this process's image."""
+    other = subprocess.Popen(
+        ["sh", "-c", "echo ready; exec sleep 30"],
+        env={"PATH": "/usr/bin:/bin"},
+        stdout=subprocess.PIPE,
+    )
+    assert other.stdout.readline() == b"ready\n"
     try:
         assert not ingest_status._is_process_alive(other.pid, "run-mid-exec")
     finally:
