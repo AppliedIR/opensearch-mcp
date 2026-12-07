@@ -404,9 +404,7 @@ def test_a_wintools_call_that_raises_leaves_the_staging_step_in_produced_by(
 # call starts (the tracer's "earlier" rule), with no back-link to the call; a
 # folder staged as a whole, and one file staged
 @pytest.mark.parametrize("kind", ["folder", "file"])
-def test_r2_the_staging_step_is_written_before_the_wintools_call(
-    case, tmp_path, monkeypatch, kind
-):
+def test_the_staging_step_is_written_before_the_wintools_call(case, tmp_path, monkeypatch, kind):
     from opensearch_mcp import ops, wintools
     from opensearch_mcp.wintools import run_tool_and_get_csv
 
@@ -437,7 +435,7 @@ def test_r2_the_staging_step_is_written_before_the_wintools_call(
 
 # with no ingest run recording, the staging can't be a step: refused
 # before the Windows call, so the tool never runs unrecorded
-def test_r2_the_staging_step_no_run_records_is_refused_before_the_wintools_call(
+def test_the_staging_step_no_run_records_is_refused_before_the_wintools_call(
     case, tmp_path, monkeypatch
 ):
     from opensearch_mcp import ops, wintools
