@@ -622,11 +622,14 @@ ROWS = [
      "registry.data.strings", ["DWORD (0xZZ)"]),
     ("registry-type-qword", _sysmon(13, {"Details": "QWORD (0x00000001-0x00000002)"}),
      "registry.data.type", "REG_QWORD"),
-    # measured (a captured Sysmon 15.22 record): REG_QWORD 0x100000001 is
-    # written "QWORD (0x00000001-0x00000001)". Its halves are equal, so the
-    # half order stays unmeasured
+    # measured (captured records, Sysmon 15.22): REG_QWORD 0x100000001 is
+    # written "QWORD (0x00000001-0x00000001)", and 0x100000002 (read back as
+    # 4294967298) "QWORD (0x00000001-0x00000002)": the high half comes first
     ("registry-strings-qword", _sysmon(13, {"Details": "QWORD (0x00000001-0x00000001)"}),
      "registry.data.strings", ["4294967297"]),
+    ("registry-strings-qword-half-order",
+     _sysmon(13, {"Details": "QWORD (0x00000001-0x00000002)"}), "registry.data.strings",
+     ["4294967298"]),
     ("registry-strings-qword-one-half", _sysmon(13, {"Details": "QWORD (0x00000001)"}),
      "registry.data.strings", ["QWORD (0x00000001)"]),
     ("registry-strings-qword-wide-half",

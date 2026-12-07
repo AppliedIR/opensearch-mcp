@@ -128,9 +128,8 @@ def _registry_dword(value) -> list[str] | None:
     """A DWORD's or QWORD's data as its decimal string, as ECS writes a number
     in registry.data.strings; data it can't read (more than 16 hex digits, or
     no number) as its raw text; else None. Sysmon writes a QWORD as its two
-    32-bit halves (measured: 0x100000001 written as "QWORD (0x00000001-
-    0x00000001)"), read here high half first; that order is unmeasured, as
-    the measured halves are equal. The digit limit keeps the string short."""
+    32-bit halves, the high half first (measured: 0x100000002 written as
+    "QWORD (0x00000001-0x00000002)"). The digit limit keeps the string short."""
     text = str(value)
     for kind in ("DWORD", "QWORD"):
         if text.startswith(f"{kind} (") and text.endswith(")"):
