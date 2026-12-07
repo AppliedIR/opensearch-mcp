@@ -120,3 +120,26 @@ def test_the_group_member_events_the_text_lists_are_the_ones_the_table_writes():
         int(i) for r in rows if r[3].startswith("user.target.group.") for i in r[2].split(",")
     }
     assert listed and sorted(int(i) for i in listed[1].split(", ")) == sorted(written)
+
+
+# the served sentence on %%N message tokens: each field it names, with its
+# events in brackets, then the rule for every other field
+TOKENS = re.compile(r"holds the token as stored: (.+?)\. Any other field keeps its %%N token")
+
+
+def test_the_token_fields_the_text_names_are_the_ones_the_table_rewrites():
+    listed = TOKENS.search(OPENSEARCH)
+    named = {}
+    for group in listed[1].split("; ") if listed else []:
+        names, eids = re.fullmatch(r"(.+) \(([\d, ]+)\)", group).groups()
+        for name in re.split(r", | and ", names):
+            named[name] = sorted(int(i) for i in eids.split(", "))
+    rows = [line.split("\t") for line in TSV.read_text().splitlines()[1:] if line]
+    rewritten = {r[4]: sorted(int(i) for i in r[2].split(",")) for r in rows
+                 if r[6] == "tokens:msobjs"}  # fmt: skip
+    assert listed and named == rewritten
+
+
+def test_the_text_says_any_other_token_field_is_queried_by_its_token():
+    assert "Any other field keeps its %%N token as Windows stored it" in OPENSEARCH
+    assert 'query it by the token (for example AccountExpires:"%%1794" in 4738)' in OPENSEARCH
