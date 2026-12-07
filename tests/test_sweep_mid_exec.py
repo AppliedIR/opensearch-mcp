@@ -141,7 +141,9 @@ def test_a_later_write_keeps_the_recorded_start_time(status_dir):
 
 def test_a_pid_another_user_owns_with_another_start_time_is_not_the_run(monkeypatch):
     """Signalling it is refused (as for any pid another user owns), but its
-    /proc/<pid>/stat is world-readable: another start time is another process."""
+    /proc/<pid>/stat is world-readable: another start time is another process.
+    Named test limit: the box shows no other user's pids, so the refusal is
+    patched in rather than met."""
 
     def refused(pid, sig):
         raise PermissionError(1, "Operation not permitted")
@@ -160,6 +162,23 @@ def test_with_its_stat_unreadable_a_record_falls_back_to_the_pid(monkeypatch):
         os.close(w)
         os.waitpid(pid, 0)
     assert not ingest_status._is_process_alive(pid, "run-x", 12345)  # reaped
+
+
+def test_with_stat_unreadable_a_write_keeps_only_its_own_pids_start_time(status_dir, monkeypatch):
+    pid = os.getpid()
+    own = ingest_status._status_path_safe("c1", pid, "run-own")
+    ingest_status.write_status("c1", pid, "run-own", "running", [], {}, "t0")
+    assert json.loads(own.read_text())["pid_start"] == _started(pid)
+    monkeypatch.setattr(ingest_status, "_start_time", lambda pid: None)
+    ingest_status.write_status("c1", pid, "run-own", "running", [], {"indexed": 1}, "t0")
+    assert json.loads(own.read_text())["pid_start"] == _started(pid)
+    # a record at the path, written under another pid, lends this write nothing
+    other = ingest_status._status_path_safe("c1", pid, "run-other")
+    other.write_text(json.dumps({"run_id": "run-other", "pid": pid + 1, "pid_start": 777,
+                                 "status": "running", "case_id": "c1"}))  # fmt: skip
+    ingest_status.write_status("c1", pid, "run-other", "running", [], {}, "t0")
+    record = json.loads(other.read_text())
+    assert record["pid"] == pid and "pid_start" not in record, record
 
 
 def test_a_process_that_only_reused_the_pid_is_not_an_earlier_versions_run():
