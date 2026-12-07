@@ -51,14 +51,12 @@ def _guid(value) -> str | None:
         return text or None
 
 
-# The keys of the Windows PowerShell engine and provider events' detail block
-# that a reference parser names a field for, and the one whose value can span lines
-# (the host application's whole command line)
-_KV_KEYS = frozenset({
-    "NewEngineState", "PreviousEngineState", "NewProviderState", "ProviderName", "HostName",
-    "HostVersion", "HostId", "HostApplication", "EngineVersion", "RunspaceId", "PipelineId",
-})  # fmt: skip
+# the Windows PowerShell engine and provider events' detail block key whose
+# value can span lines (the host application's whole command line)
 _KV_SPANS = frozenset({"HostApplication"})
+# the known keys the block writes after the command line, each once (measured:
+# every 400, 403 and 600 block, two Windows hosts); only these end it
+_KV_AFTER_SPAN = frozenset({"EngineVersion", "RunspaceId", "PipelineId"})
 
 
 def _kv_name(line: str) -> str | None:
@@ -70,17 +68,18 @@ def _kv_block(text: str) -> dict:
     """Each key of a block of Key=Value lines, the shape PowerShell writes its
     host and context details in, to its value: the first line whose name,
     before its first "=", is the key. The value of a key that can span lines
-    (the command line) runs on to the block's tail: the last lines from which
-    no known key repeats, so a line inside it that looks like Key=Value, even
-    one naming a known key, stays part of it. Linear in the block's size."""
+    (the command line) runs on to the block's tail: the last lines in which
+    none of the keys written after it repeats. So a line inside it that looks
+    like Key=Value, whatever key it names, stays part of it. Linear in the
+    block's size."""
     lines = text.split("\n")
     names = [_kv_name(line) for line in lines]
     span = next((i for i, n in enumerate(names) if n in _KV_SPANS), None)
     end = len(lines)
     if span is not None:
-        seen = {n for n in names[:span] if n in _KV_KEYS}
+        seen: set = set()
         for i in range(len(lines) - 1, span, -1):
-            if names[i] in _KV_KEYS:
+            if names[i] in _KV_AFTER_SPAN:
                 if names[i] in seen:
                     break
                 seen.add(names[i])

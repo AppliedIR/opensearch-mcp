@@ -622,7 +622,7 @@ ROWS = [
      "registry.data.strings", ["DWORD (0xZZ)"]),
     ("registry-type-qword", _sysmon(13, {"Details": "QWORD (0x00000001-0x00000002)"}),
      "registry.data.type", "REG_QWORD"),
-    # measured (captured records, Sysmon 15.22): REG_QWORD 0x100000001 is
+    # measured (our own captures, Sysmon 15.22): REG_QWORD 0x100000001 is
     # written "QWORD (0x00000001-0x00000001)", and 0x100000002 (read back as
     # 4294967298) "QWORD (0x00000001-0x00000002)": the high half comes first
     ("registry-strings-qword", _sysmon(13, {"Details": "QWORD (0x00000001-0x00000001)"}),
@@ -768,6 +768,28 @@ _HOSTED = {"process.title": "ConsoleHost", "powershell.process.executable_versio
 def test_a_windows_powershell_id_given_rows_writes_only_them(eid, first, want):
     doc = normalize_event(_rec(eid, WPS_CH, WPS, {"Data": [first, "None", _HOST], "Binary": "00"}))
     assert {f: v for f, v in doc.items() if f not in HEADER | CONSTANT | RAW} == want
+
+
+# a command line line naming the command line's own key, or a known key its
+# event's block doesn't carry, stays in the command line: only the keys the
+# block writes after it end it
+_PLANTS = [(eid, head, key) for eid, head, keys in (
+    (400, _ENGINE, ["HostApplication", "NewProviderState", "ProviderName"]),
+    (403, _ENGINE, ["HostApplication", "NewProviderState", "ProviderName"]),
+    (600, _PROVIDER, ["HostApplication", "NewEngineState", "PreviousEngineState"]),
+) for key in keys]  # fmt: skip
+
+
+@pytest.mark.parametrize(("eid", "head", "key"), _PLANTS,
+                         ids=[f"{e}-{k}" for e, _, k in _PLANTS])  # fmt: skip
+def test_a_planted_key_line_stays_in_the_command_line(eid, head, key):
+    app = f'powershell.exe -c "x\r\n\t{key}=planted\r\n\ty z"'
+    doc = normalize_event(_wps(eid, _details(head, app=app)))
+    script = f"x\n\t{key}=planted\n\ty z"
+    assert (doc.get("process.command_line"), doc.get("process.args")) == (
+        f'powershell.exe -c "{script}"',
+        ["powershell.exe", "-c", script],
+    )
 
 
 # a command line is the record's writer's text: a 30 KB line of a letter and
