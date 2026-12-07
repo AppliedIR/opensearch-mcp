@@ -735,7 +735,7 @@ ECS_NEW = [
     "related.hosts", "sysmon.dns.status", "registry.data.type", "registry.data.strings",
     "destination.port", "destination.ip", "process.entity_id", "process.hash.md5", "rule.name",
     "registry.path", "dns.question.name", "process.hash.sha256", "process.pe.imphash",
-    "process.title",
+    "process.title", "registry.value",
     "powershell.file.script_block_id", "powershell.file.script_block_text", "powershell.sequence",
     "powershell.total", "powershell.provider.name", "powershell.provider.new_state",
     "powershell.engine.new_state", "powershell.engine.previous_state", "powershell.engine.version",

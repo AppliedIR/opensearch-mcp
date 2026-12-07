@@ -47,7 +47,7 @@ NEW = {
         "winlog.logon.failure.status", "winlog.logon.failure.sub_status", "event.module",
         "registry.hive", "registry.key", "network.type", "network.protocol", "related.hosts",
         "sysmon.dns.status", "registry.data.type", "registry.data.strings",
-        "process.entity_id", "process.hash.md5", "rule.name", "registry.path",
+        "process.entity_id", "process.hash.md5", "rule.name", "registry.path", "registry.value",
         "dns.question.name", "process.hash.sha256", "process.pe.imphash", "process.title",
         "powershell.file.script_block_id", "powershell.provider.name",
         "powershell.provider.new_state", "powershell.engine.new_state",

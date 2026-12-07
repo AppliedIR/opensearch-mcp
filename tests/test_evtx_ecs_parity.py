@@ -309,6 +309,33 @@ ROWS = [
     ("source-ip", _sysmon(3, _NET), "source.ip", "192.0.2.15"),
     ("registry-path", _sysmon(13, {"TargetObject": "HKLM\\Software\\Example\\v"}),
      "registry.path", "HKLM\\Software\\Example\\v"),
+    # Sysmon 13 sets a value (MS-SYSMON): its path ends in the value's name,
+    # which is registry.value, and registry.key is the key's path without it
+    ("registry-value", _sysmon(13, {"TargetObject": "HKLM\\Software\\Example\\Run\\v"}),
+     "registry.value", "v"),
+    ("registry-key-value-set", _sysmon(13, {"TargetObject": "HKLM\\Software\\Example\\Run\\v"}),
+     "registry.key", "Software\\Example\\Run"),
+    ("registry-hive-value-set", _sysmon(13, {"TargetObject": "HKLM\\Software\\Example\\Run\\v"}),
+     "registry.hive", "HKLM"),
+    ("entity-id-value-set", _sysmon(13, {"ProcessGuid": _PGUID}), "process.entity_id", _PGUID),
+    ("pid-value-set", _sysmon(13, {"ProcessId": "4242"}), "process.pid", 4242),
+    ("rule-name-value-set", _sysmon(13, {"RuleName": "technique_id=T1547"}), "rule.name",
+     "technique_id=T1547"),
+    ("rule-name-placeholder-value-set", _sysmon(13, {"RuleName": "-"}), "rule.name", None),
+    ("rule-name-file", _sysmon(11, {"RuleName": "technique_id=T1105"}), "rule.name",
+     "technique_id=T1105"),
+    # a key event's path is the key's (Sysmon 12 names keys and values alike)
+    ("registry-path-object", _sysmon(12, {"TargetObject": "HKLM\\Software\\Example"}),
+     "registry.path", "HKLM\\Software\\Example"),
+    ("registry-key-object", _sysmon(12, {"TargetObject": "HKLM\\Software\\Example"}),
+     "registry.key", "Software\\Example"),
+    ("registry-value-object", _sysmon(12, {"TargetObject": "HKLM\\Software\\Example"}),
+     "registry.value", None),
+    # a Sysmon id's copy of a generic row copies a scalar, as text, and skips anything else
+    ("keyed-generic-nested", _sysmon(1, {"Image": {"Inner": "x"}}), "process.executable", None),
+    ("keyed-generic-nested-value-set", _sysmon(13, {"Image": ["a", "b"]}), "process.executable",
+     None),
+    ("keyed-generic-number", _sysmon(13, {"User": 42}), "user.name", "42"),
     ("dns-question", _sysmon(22, {"QueryName": "dc01.example.test"}), "dns.question.name",
      "dc01.example.test"),
     ("script-block-id", _rec(4104, PS_CH, PS, _SB), "powershell.file.script_block_id",
@@ -615,8 +642,8 @@ ROWS = [
 ]  # fmt: skip
 
 # every source a Sysmon id without rows of its own reads (its channel's `*` rows
-# and the generic rows), once; no Sysmon event has a LogonType, so Sysmon 1's rows
-# leave out the generic row that reads it
+# and the generic rows), once; no Sysmon event has a LogonType, so Sysmon 1's and
+# 13's rows leave out the generic row that reads it
 _BASE_DATA = {"QueryStatus": "0", "Details": "DWORD (0x00000001)", "User": "EXAMPLE\\alice",
               "SubjectUserName": "bob", "IpAddress": "192.0.2.7",
               "Image": "C:\\Windows\\System32\\cmd.exe", "CommandLine": "cmd.exe /c whoami",
@@ -639,6 +666,11 @@ _BASE_DERIVED = {"process.name": "cmd.exe", "process.parent.name": "explorer.exe
 # takes no wider row): each still writes its field from the same source
 ROWS += [(f"sysmon-kept-{field}", _sysmon(1, _BASE_DATA), field, want)
          for field, want in _BASE_ROWS.items()]  # fmt: skip
+ROWS += [(f"sysmon-13-kept-{field}", _sysmon(13, _BASE_DATA), field, want)
+         for field, want in _BASE_ROWS.items()]  # fmt: skip
+# and an id without rows of its own still takes them from the channel's `*` rows
+ROWS += [(f"sysmon-3-kept-{field}", _sysmon(3, _BASE_DATA), field, want)
+         for field, want in _BASE_ROWS.items()]  # fmt: skip
 IDS = [r[0] for r in ROWS]
 
 
@@ -649,7 +681,7 @@ def test_the_ecs_field(rec, field, want):
 
 # the Sysmon ids with rows of their own write every field they wrote before,
 # with the same value, and no other from a record their new rows don't read
-@pytest.mark.parametrize("eid", [1, 3])
+@pytest.mark.parametrize("eid", [1, 3, 13])
 def test_a_sysmon_id_given_rows_writes_what_it_wrote_before(eid):
     doc = normalize_event(_sysmon(eid, _BASE_DATA))
     got = {f: v for f, v in doc.items() if f not in HEADER | CONSTANT | RAW}
@@ -773,6 +805,24 @@ def test_every_field_written_is_declared_with_its_type(rec):
 @pytest.mark.parametrize("field", [r[2] for r in ROWS], ids=IDS)
 def test_the_field_is_declared_with_its_type(field):
     assert _typed(field) == TYPES.get(field, "keyword")
+
+
+# an ip row keeps text that isn't an address as it is (normalize._clean_ip), so
+# the field it writes leaves a malformed value out of the index, not the record
+_IP_TARGETS = sorted({
+    line.split("\t")[3] for line in (SRC / "evtx_fields.tsv").read_text().splitlines()[1:]
+    if line and line.split("\t")[6] == "ip"
+})  # fmt: skip
+
+
+@pytest.mark.parametrize("field", _IP_TARGETS)
+def test_an_ip_row_field_ignores_a_malformed_value(field):
+    assert _mapping(field) == {"type": "ip", "ignore_malformed": True}
+
+
+def test_a_record_with_a_destination_ip_that_is_no_address_keeps_it_as_text():
+    doc = normalize_event(_sysmon(3, {"DestinationIp": "not-an-ip"}))
+    assert doc.get("destination.ip") == "not-an-ip"
 
 
 _ANSWERS = [{"type": "CNAME", "data": "a.example.test"}, {"type": "A", "data": "192.0.2.4"},

@@ -175,6 +175,8 @@ _TRANSFORMS = {
     "domain": lambda v: _value(_split(v)[0]) if isinstance(v, str) else None,
     "realm_name": lambda v: _realm(v)[0] or None,
     "guid": _guid,
+    # a registry value's name: the last part of the path a value event names
+    "leaf": lambda v: _value(str(v).rpartition("\\")[2]),
     "registry_type": _registry_type,
     "registry_dword": _registry_dword,
     "sacl": _sacl,
@@ -341,9 +343,16 @@ _KEYWORD_BITS = {text: bit for bit, text in _KEYWORD_NAMES.items()}
 _FAILURE_BIT, _SUCCESS_BIT = _KEYWORD_BITS["Audit Failure"], _KEYWORD_BITS["Audit Success"]
 # every field the table names, in the order it first names them
 FIELDS_TARGETS = list(dict.fromkeys(row[0] for rows in _FIELDS.values() for row in rows))
-# the rows every record without rows of its own takes, by identity: a keyed
-# row can equal one
-_GENERIC_ROWS = {id(row) for row in _FIELDS.get(("*", "*", "*"), [])}
+
+
+def _row_key(row) -> tuple:
+    target, sources, skip, function = row
+    return target, tuple(sources), frozenset(skip), function
+
+
+# the rows every record without rows of its own takes; a keyed row the same as
+# one (a keyed id's copy of a generic row) is handled as that row is
+_GENERIC_ROWS = {_row_key(row) for row in _FIELDS.get(("*", "*", "*"), [])}
 
 
 def _rows_for(channel, provider, eid) -> tuple[list, list]:
@@ -640,7 +649,7 @@ def normalize_event(data: dict) -> dict:
             doc[target] = list(sources)
             continue
         # a generic row copies a scalar, as text; a nested value stays raw only
-        generic = id(row) in _GENERIC_ROWS
+        generic = function is not None and _row_key(row) in _GENERIC_ROWS
         for source in sources:
             value = payload.get(source)
             if generic and isinstance(value, (dict, list)):

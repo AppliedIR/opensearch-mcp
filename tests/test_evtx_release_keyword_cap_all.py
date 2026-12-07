@@ -24,6 +24,7 @@ ADDED = [
     "winlog.event_data.TicketOptionsDescription", "winlog.logon.failure.status",
     "winlog.logon.failure.sub_status", "winlog.logon.id",
     "process.entity_id", "process.hash.md5", "rule.name", "registry.path", "dns.question.name",
+    "registry.value",
     "process.hash.sha256", "process.pe.imphash", "process.title",
     "powershell.file.script_block_id", "powershell.provider.name",
     "powershell.provider.new_state", "powershell.engine.new_state",
