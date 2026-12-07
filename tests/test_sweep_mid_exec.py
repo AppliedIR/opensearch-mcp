@@ -181,6 +181,66 @@ def test_with_stat_unreadable_a_write_keeps_only_its_own_pids_start_time(status_
     assert record["pid"] == pid and "pid_start" not in record, record
 
 
+# -- the boot: start times count from boot, so a record kept across a reboot
+# can name a pid and start time a process of this boot has too --------------
+
+ANOTHER_BOOT = "00000000-0000-4000-8000-000000000000"
+
+
+def _this_boot() -> str:
+    return Path("/proc/sys/kernel/random/boot_id").read_text().strip()
+
+
+def _rewrite(**fields) -> None:
+    """The one status record, with `fields` set (None: removed)."""
+    (path,) = ingest_status._STATUS_DIR.glob("*.json")
+    data = json.loads(path.read_text())
+    for key, value in fields.items():
+        data.pop(key, None)
+        if value is not None:
+            data[key] = value
+    path.write_text(json.dumps(data))
+
+
+def test_a_run_recorded_in_this_boot_is_live(status_dir):
+    pid, w = _launchers_child()
+    try:
+        ingest_status.write_status("c1", pid, "run-boot", "running", [], {}, "t0")
+        ingest_status.mark_hosts_confirmed("c1", pid, "run-boot")
+        [record] = ingest_status._STATUS_DIR.glob("*.json")
+        data = json.loads(record.read_text())
+        assert (data["pid_start"], data["boot_id"]) == (_started(pid), _this_boot())
+        assert _status_of(pid) == "running"
+    finally:
+        os.close(w)
+        os.waitpid(pid, 0)
+
+
+def test_a_record_from_another_boot_is_not_live_though_its_pid_and_start_match(status_dir):
+    pid, w = _launchers_child()
+    try:
+        ingest_status.write_status("c1", pid, "run-boot", "running", [], {}, "t0")
+        _rewrite(boot_id=ANOTHER_BOOT)
+        assert _status_of(pid) == "failed"
+    finally:
+        os.close(w)
+        os.waitpid(pid, 0)
+
+
+@pytest.mark.parametrize("start, live", [("its own", True), ("an earlier process's", False)])
+def test_a_record_with_no_boot_id_is_judged_by_its_start_time(status_dir, start, live):
+    """Written before boot ids were kept: as before, by its start time."""
+    pid, w = _launchers_child()
+    try:
+        ingest_status.write_status("c1", pid, "run-boot", "running", [], {}, "t0")
+        own = _started(pid)
+        _rewrite(boot_id=None, pid_start=own if live else own - 1)
+        assert _status_of(pid) == ("running" if live else "failed")
+    finally:
+        os.close(w)
+        os.waitpid(pid, 0)
+
+
 def test_a_process_that_only_reused_the_pid_is_not_an_earlier_versions_run():
     """A record with no start time (an earlier version's) is matched by the run
     id in the environ. Another program's "ready" line comes once it runs as

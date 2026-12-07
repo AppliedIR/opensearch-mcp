@@ -73,8 +73,10 @@ def write_status(
     confirmed = False
     # Read from /proc each write: a record an earlier process with this pid
     # left at this path never lends this one its start time. The record's own
-    # is kept only when /proc can't be read.
+    # is kept only when /proc can't be read. The boot goes with the start
+    # time: start times count from boot, so they repeat across reboots.
     start = _start_time(pid)
+    boot = _boot_id() if start is not None else None
     if path.exists():
         try:
             existing = json.loads(path.read_text())
@@ -83,6 +85,7 @@ def write_status(
             confirmed = existing.get("hosts_confirmed") is True
             if start is None and existing.get("pid") == pid:
                 start = existing.get("pid_start")
+                boot = existing.get("boot_id")
         except (json.JSONDecodeError, OSError):
             pass  # Unreadable existing file — fall through to write
     data = {
@@ -101,6 +104,8 @@ def write_status(
     }
     if start is not None:  # the process's identity: see _is_process_alive
         data["pid_start"] = start
+    if boot is not None:  # the boot that start time counts from: see _other_boot
+        data["boot_id"] = boot
     if run_id and pid == os.getpid() and not _in_own_environ(run_id):
         # A run id the worker made itself (a CLI run, or one image of an
         # archive) isn't in its /proc/<pid>/environ, so the sweep can't
@@ -143,6 +148,9 @@ def mark_hosts_confirmed(case_id: str, pid: int, run_id: str) -> None:
                 "hosts": [], "totals": {}}  # fmt: skip
     if (start := _start_time(pid)) is not None:  # as write_status: from /proc
         data["pid_start"] = start
+        data.pop("boot_id", None)
+        if (boot := _boot_id()) is not None:
+            data["boot_id"] = boot
     if data.get("status") == AWAITING:
         data["status"] = "running"
     data["hosts_confirmed"] = True
@@ -318,7 +326,12 @@ def read_active_ingests() -> list[dict]:
             pid = data.get("pid", 0)
             # A self-made run id gets the PID-only check (alive, not a zombie).
             run_id = data.get("run_id", "") if data.get("run_id_from_env", True) else ""
-            if pid and not _is_process_alive(pid, run_id, data.get("pid_start")):
+            # The boot first: a record from before a reboot names no process
+            # of this boot, whatever its pid and start time match now.
+            if pid and (
+                _other_boot(data.get("boot_id"))
+                or not _is_process_alive(pid, run_id, data.get("pid_start"))
+            ):
                 data["status"] = "failed"
                 prev_error = data.get("error") or ""
                 data["error"] = "process_died_unexpectedly: " + (
@@ -397,6 +410,23 @@ def _start_time(pid: int) -> int | None:
         return int(stat[stat.rindex(b")") + 2 :].split()[19])  # fields 3.. follow "comm) "
     except (OSError, ValueError, IndexError):
         return None
+
+
+def _boot_id() -> str | None:
+    """This boot's id (/proc/sys/kernel/random/boot_id): a new one each boot.
+    None if unreadable."""
+    try:
+        return Path("/proc/sys/kernel/random/boot_id").read_text().strip() or None
+    except OSError:
+        return None
+
+
+def _other_boot(boot: str | None) -> bool:
+    """Whether a record's `boot` is another boot's than this one. A record
+    with none (written before boot ids were kept), or a boot id that can't be
+    read now, is judged by its start time, else its run id, as before."""
+    now = _boot_id() if boot is not None else None
+    return now is not None and now != boot
 
 
 def _is_process_alive(pid: int, run_id: str, start: int | None = None) -> bool:
