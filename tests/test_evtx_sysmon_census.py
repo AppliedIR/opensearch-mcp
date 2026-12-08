@@ -177,19 +177,38 @@ WANT = {
 CASES = [(eid, field, want) for eid, fields in WANT.items() for field, want in fields.items()]
 
 # each id's ECS categorization: what the Sysmon page says the event is, in
-# ECS event.category and event.type allowed values (event.yml, ECS 8.17)
+# ECS event.category and event.type allowed values (event.yml, ECS 8.17),
+# values in this order
+_REGISTRY = (["configuration", "registry"], ["change"])
 KIND = {
     1: (["process"], ["start"]), 2: (["file"], ["change"]),
-    3: (["network"], ["connection", "start"]), 5: (["process"], ["end"]),
-    6: (["driver"], ["start"]), 7: (["library"], ["start"]),
+    3: (["network"], ["start", "connection", "protocol"]),
+    4: (["process"], ["change"]), 5: (["process"], ["end"]),
+    6: (["driver"], ["start"]), 7: (["process"], ["change"]),
+    8: (["process"], ["change"]), 9: (["process"], ["access"]),
     10: (["process"], ["access"]), 11: (["file"], ["creation"]),
-    13: (["registry"], ["change"]), 14: (["registry"], ["change"]),
-    15: (["file"], ["creation"]), 16: (["configuration"], ["change"]),
-    23: (["file"], ["deletion"]), 26: (["file"], ["deletion"]),
-    29: (["file"], ["creation"]),
+    12: _REGISTRY, 13: _REGISTRY, 14: _REGISTRY,
+    15: (["file"], ["access"]), 16: (["configuration"], ["change"]),
+    17: (["file"], ["creation"]), 18: (["file"], ["access"]),
+    19: (["process"], ["info"]), 20: (["process"], ["change"]),
+    21: (["process"], ["access"]),
+    22: (["network"], ["connection", "protocol", "info"]),
+    23: (["file"], ["deletion"]), 25: (["process"], ["change"]),
+    26: (["file"], ["deletion"]), 27: (["file"], ["creation"]),
+    28: (["file"], ["creation"]), 29: (["file"], ["creation"]),
 }  # fmt: skip
-CASES += [(eid, "event.category", category) for eid, (category, _) in KIND.items()]
-CASES += [(eid, "event.type", kind) for eid, (_, kind) in KIND.items()]
+
+
+@pytest.mark.parametrize("eid", sorted(SCHEMA), ids=[f"sysmon-{e}" for e in sorted(SCHEMA)])
+def test_a_sysmon_event_carries_its_ecs_category_and_type(eid):
+    doc = normalize_event(_record(eid))
+    got = (doc.get("event.category"), doc.get("event.type"))
+    assert got == KIND.get(eid, (None, None))
+
+
+def test_an_unknown_sysmon_id_carries_no_category():
+    doc = normalize_event(_sysmon(255, {"UtcTime": VALUES["UtcTime"]}))
+    assert "event.category" not in doc and "event.type" not in doc
 
 
 def _same(got, want):
