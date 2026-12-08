@@ -167,7 +167,9 @@ WANT = {
     15: {**_FILE_HASH, "related.hash": _HASHED},
     23: {**_PROCESS_HASH, "sysmon.file.archived": True, "sysmon.file.is_executable": False,
          "related.hash": _HASHED},
+    24: {"sysmon.file.archived": True},
     26: {**_PROCESS_HASH, "sysmon.file.is_executable": False, "related.hash": _HASHED},
+    28: {"sysmon.file.is_executable": False},
     29: {**_FILE_HASH, "file.pe.imphash": IMPHASH.lower(),
          "related.hash": [*_HASHED, IMPHASH.lower()]},
 }  # fmt: skip
