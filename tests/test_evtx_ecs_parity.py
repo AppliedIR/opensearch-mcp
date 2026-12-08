@@ -383,6 +383,24 @@ ROWS = [
      "process.entity_id", _PGUID.upper()),
     ("entity-id-braced-upper", _sysmon(1, {"ProcessGuid": _PGUID.upper()}),
      "process.entity_id", _PGUID.upper()),
+    # a created process's parent: Sysmon 1's ParentProcessGuid (the captured
+    # Sysmon manifest's event 1 names it), the same GUID form
+    ("parent-entity-id", _sysmon(1, {"ParentProcessGuid": _PGUID}),
+     "process.parent.entity_id", _PGUID.upper()),
+    ("parent-entity-id-bare-lower", _sysmon(1, {"ParentProcessGuid": _PGUID.strip("{}")}),
+     "process.parent.entity_id", _PGUID.upper()),
+    ("parent-entity-id-placeholder", _sysmon(1, {"ParentProcessGuid": "-"}),
+     "process.parent.entity_id", None),
+    # Sysmon 8 (CreateRemoteThread) and 10 (ProcessAccess) name no ProcessGuid:
+    # process.* is the source process, its GUID SourceProcessGuid on 8 and
+    # SourceProcessGUID on 10, as the captured Sysmon manifest spells them
+    ("entity-id-remote-thread", _sysmon(8, {"SourceProcessGuid": _PGUID}),
+     "process.entity_id", _PGUID.upper()),
+    ("entity-id-process-access", _sysmon(10, {"SourceProcessGUID": _PGUID}),
+     "process.entity_id", _PGUID.upper()),
+    ("entity-id-process-access-not-target",
+     _sysmon(10, {"SourceProcessGUID": _PGUID, "TargetProcessGUID": _ACT}),
+     "process.entity_id", _PGUID.upper()),
     ("pid", _sysmon(1, {"ProcessId": "12732"}), "process.pid", 12732),
     ("md5", _sysmon(1, {"Hashes": "MD5=12BBD805189F0097AC8014343A02BCEF,SHA256=AA"}),
      "process.hash.md5", "12bbd805189f0097ac8014343a02bcef"),
