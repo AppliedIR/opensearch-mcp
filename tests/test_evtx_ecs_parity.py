@@ -246,9 +246,10 @@ ROWS = [
      "0x3031e"),
     ("logon-id-unpaged-4756", _sec(4756, {"SubjectLogonId": "0x3031e"}), "winlog.logon.id",
      "0x3031e"),
-    # no Microsoft Learn event page names the field for this id, so no row reads it
+    # no Microsoft Learn event page names the field for this id, but the measured
+    # records' Subject carries it (CAPTURE-CRED), so its row reads it
     ("logon-id-unpaged-5379", _sec(5379, {"SubjectLogonId": "0x3031e"}), "winlog.logon.id",
-     None),
+     "0x3031e"),
     ("service-name-tgt", _sec(4768, {"ServiceName": "krbtgt"}), "service.name", "krbtgt"),
     ("service-name-ticket", _sec(4769, {"ServiceName": "HOST01$"}), "service.name", "HOST01$"),
     ("service-name-renew", _sec(4770, {"ServiceName": "krbtgt"}), "service.name", "krbtgt"),
