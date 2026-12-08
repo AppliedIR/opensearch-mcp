@@ -107,3 +107,6 @@ MSL5061	Microsoft Learn	https://learn.microsoft.com/en-us/previous-versions/wind
 MAN-CRED	Provider manifest: Security 5379, "a user performs a read operation on stored credentials"
 CAPTURE-CRED	Measured records: Security event 5379, with SubjectLogonId; ReadOperation is a %%N token
 CAPTURE-GUID	Measured records: Security 4625, Sysmon 13; Windows and pyevtx-rs give braced lower GUIDs
+MAN-SYSMON	Provider manifest: Microsoft-Windows-Sysmon, Sysmon 15.22 (wevtutil gp), task messages
+MAN-PS	Provider manifest: Microsoft-Windows-PowerShell 5.1 (wevtutil gp), task messages
+MAN-PS-CLASSIC	Provider manifest: PowerShell 5.1, the Windows PowerShell log (wevtutil gp), tasks

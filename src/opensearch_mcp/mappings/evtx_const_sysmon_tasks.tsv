@@ -1,0 +1,31 @@
+code	text	cite
+1	Process Create (rule: ProcessCreate)	MAN-SYSMON
+2	File creation time changed (rule: FileCreateTime)	MAN-SYSMON
+3	Network connection detected (rule: NetworkConnect)	MAN-SYSMON
+4	Sysmon service state changed	MAN-SYSMON
+5	Process terminated (rule: ProcessTerminate)	MAN-SYSMON
+6	Driver loaded (rule: DriverLoad)	MAN-SYSMON
+7	Image loaded (rule: ImageLoad)	MAN-SYSMON
+8	CreateRemoteThread detected (rule: CreateRemoteThread)	MAN-SYSMON
+9	RawAccessRead detected (rule: RawAccessRead)	MAN-SYSMON
+10	Process accessed (rule: ProcessAccess)	MAN-SYSMON
+11	File created (rule: FileCreate)	MAN-SYSMON
+12	Registry object added or deleted (rule: RegistryEvent)	MAN-SYSMON
+13	Registry value set (rule: RegistryEvent)	MAN-SYSMON
+14	Registry object renamed (rule: RegistryEvent)	MAN-SYSMON
+15	File stream created (rule: FileCreateStreamHash)	MAN-SYSMON
+16	Sysmon config state changed	MAN-SYSMON
+17	Pipe Created (rule: PipeEvent)	MAN-SYSMON
+18	Pipe Connected (rule: PipeEvent)	MAN-SYSMON
+19	WmiEventFilter activity detected (rule: WmiEvent)	MAN-SYSMON
+20	WmiEventConsumer activity detected (rule: WmiEvent)	MAN-SYSMON
+21	WmiEventConsumerToFilter activity detected (rule: WmiEvent)	MAN-SYSMON
+22	Dns query (rule: DnsQuery)	MAN-SYSMON
+23	File Delete archived (rule: FileDelete)	MAN-SYSMON
+24	Clipboard changed (rule: ClipboardChange)	MAN-SYSMON
+25	Process Tampering (rule: ProcessTampering)	MAN-SYSMON
+26	File Delete logged (rule: FileDeleteDetected)	MAN-SYSMON
+27	File Block Executable (rule: FileBlockExecutable)	MAN-SYSMON
+28	File Block Shredding (rule: FileBlockShredding)	MAN-SYSMON
+29	File Executable Detected (rule: FileExecutableDetected)	MAN-SYSMON
+255	Error report	MAN-SYSMON

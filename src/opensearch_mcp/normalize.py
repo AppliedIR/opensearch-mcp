@@ -538,9 +538,28 @@ _LEVEL_NAMES = load_constant_table(_MAPPINGS / "evtx_const_levels.tsv", _code)
 _OPCODE_NAMES = load_constant_table(_MAPPINGS / "evtx_const_opcodes.tsv", _code)
 _TASK_NAMES = load_constant_table(_MAPPINGS / "evtx_const_security_tasks.tsv", _code)
 # Each provider's task names by task number, from its cited table (a provider's
-# manifest names its tasks): the event's action and task. A provider it lacks has
-# neither
-_TASK_TABLES: dict[str, dict] = {_AUDITING: _TASK_NAMES}
+# manifest names its tasks, and Windows renders a task as its message there): the
+# event's task, and its action unless _ACTION_TABLES has the provider. A provider
+# it lacks has neither
+_TASK_TABLES: dict[str, dict] = {
+    _AUDITING: _TASK_NAMES,
+    "Microsoft-Windows-Sysmon": load_constant_table(
+        _MAPPINGS / "evtx_const_sysmon_tasks.tsv", _code
+    ),
+    "Microsoft-Windows-PowerShell": load_constant_table(
+        _MAPPINGS / "evtx_const_powershell_tasks.tsv", _code
+    ),
+    "PowerShell": load_constant_table(
+        _MAPPINGS / "evtx_const_classic_powershell_tasks.tsv", _code
+    ),
+}
+# The action a provider's event has, by event id, from its cited table: a Sysmon
+# event's title on Microsoft's Sysmon page. An id it lacks has no action
+_ACTION_TABLES: dict[str, dict] = {
+    "Microsoft-Windows-Sysmon": load_constant_table(
+        _MAPPINGS / "evtx_const_sysmon_actions.tsv", _code
+    ),
+}
 # The outcome a provider's event id always has, by event id, from its cited
 # table. The record's audit keywords, where set, come first
 _OUTCOME_TABLES: dict[str, dict] = {}
@@ -683,6 +702,8 @@ def _header(system: dict, provider_name: str, eid=None) -> dict:
     keywords = _num(system.get("Keywords")) or 0
     opcode, level = system.get("Opcode"), system.get("Level")
     task = _TASK_TABLES.get(provider_name, {}).get(_num(system.get("Task")))
+    actions = _ACTION_TABLES.get(provider_name)
+    action = task if actions is None else actions.get(eid)
     correlation, execution = _attrs(system.get("Correlation")), _attrs(system.get("Execution"))
     if keywords & _FAILURE_BIT:
         outcome = "failure"
@@ -695,7 +716,7 @@ def _header(system: dict, provider_name: str, eid=None) -> dict:
         "event.provider": provider_name or None,
         "event.kind": "event",
         "event.outcome": outcome,
-        "event.action": task,
+        "event.action": action,
         "winlog.task": task,
         "winlog.provider_guid": _guid(_attrs(system.get("Provider")).get("Guid") or ""),
         "winlog.record_id": str(record_id) if record_id else None,

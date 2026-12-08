@@ -1,0 +1,31 @@
+code	text	cite
+1	Process creation	MS-SYSMON
+2	A process changed a file creation time	MS-SYSMON
+3	Network connection	MS-SYSMON
+4	Sysmon service state changed	MS-SYSMON
+5	Process terminated	MS-SYSMON
+6	Driver loaded	MS-SYSMON
+7	Image loaded	MS-SYSMON
+8	CreateRemoteThread	MS-SYSMON
+9	RawAccessRead	MS-SYSMON
+10	ProcessAccess	MS-SYSMON
+11	FileCreate	MS-SYSMON
+12	RegistryEvent (Object create and delete)	MS-SYSMON
+13	RegistryEvent (Value Set)	MS-SYSMON
+14	RegistryEvent (Key and Value Rename)	MS-SYSMON
+15	FileCreateStreamHash	MS-SYSMON
+16	ServiceConfigurationChange	MS-SYSMON
+17	PipeEvent (Pipe Created)	MS-SYSMON
+18	PipeEvent (Pipe Connected)	MS-SYSMON
+19	WmiEvent (WmiEventFilter activity detected)	MS-SYSMON
+20	WmiEvent (WmiEventConsumer activity detected)	MS-SYSMON
+21	WmiEvent (WmiEventConsumerToFilter activity detected)	MS-SYSMON
+22	DNSEvent (DNS query)	MS-SYSMON
+23	FileDelete (File Delete archived)	MS-SYSMON
+24	ClipboardChange (New content in the clipboard)	MS-SYSMON
+25	ProcessTampering (Process image change)	MS-SYSMON
+26	FileDeleteDetected (File Delete logged)	MS-SYSMON
+27	FileBlockExecutable	MS-SYSMON
+28	FileBlockShredding	MS-SYSMON
+29	FileExecutableDetected	MS-SYSMON
+255	Error	MS-SYSMON

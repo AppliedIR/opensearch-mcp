@@ -1,0 +1,22 @@
+code	text	cite
+0	None	MAN-PS
+1	Connect	MAN-PS
+2	Execute a Remote Command	MAN-PS
+3	Serialize or deserialize remoting payload	MAN-PS
+4	PowerShell Console Startup	MAN-PS
+5	Workflow Hosting	MAN-PS
+6	Workflow Execution	MAN-PS
+7	Workflow Persistence	MAN-PS
+8	Workflow Validation	MAN-PS
+9	Configuration	MAN-PS
+100	Starting Engine	MAN-PS
+101	Stopping Engine	MAN-PS
+102	Starting Command	MAN-PS
+103	Stopping Command	MAN-PS
+104	Starting Provider	MAN-PS
+105	Stopping Provider	MAN-PS
+106	Executing Pipeline	MAN-PS
+110	PowerShell Scheduled Jobs	MAN-PS
+111	PowerShell Named Pipe IPC	MAN-PS
+120	PowerShell ISE Operation	MAN-PS
+130	Amsi State	MAN-PS
