@@ -13,8 +13,8 @@ from opensearch_mcp.normalize import normalize_event
 from opensearch_mcp.parse_evtx import _normalise_data
 
 AUDITING = "Microsoft-Windows-Security-Auditing"
-# pyevtx-rs gives a GUID braced and in lower case, as Windows renders it, and the
-# header writes it so; a GUID in any other form is written braced and in lower case
+# pyevtx-rs gives a GUID braced and in lower case, as Windows renders it; the
+# header writes it, and a GUID in any other form, braced and in upper case
 GUID = "{a0c1853b-5c40-4b15-8766-3cf1c58f985a}"
 ACTIVITY = "{915b49c3-26de-44e7-bf92-87630a614404}"
 RELATED = "6F0E1D2C-3B4A-4596-8778-695A4B3C2D1E"
@@ -47,15 +47,15 @@ HEADER = {
     "event.outcome": "success",
     "event.action": "Logon",
     "winlog.task": "Logon",
-    "winlog.provider_guid": GUID,
+    "winlog.provider_guid": GUID.upper(),
     "winlog.record_id": "12345",
     "winlog.computer_name": "WS01.example.test",
     "winlog.version": 2,
     "winlog.opcode": "Info",
     "winlog.keywords": ["Audit Success", "Classic"],
     "log.level": "information",
-    "winlog.activity_id": ACTIVITY,
-    "winlog.related_activity_id": "{" + RELATED.lower() + "}",
+    "winlog.activity_id": ACTIVITY.upper(),
+    "winlog.related_activity_id": "{" + RELATED + "}",
     "winlog.process.pid": 676,
     "winlog.process.thread.id": 1234,
 }

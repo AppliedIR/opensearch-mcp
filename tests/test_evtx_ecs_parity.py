@@ -215,6 +215,11 @@ def _guided(rec, guid):
 # (Security; the Sysmon records' Correlation is empty); Sysmon ProcessGuid 3 of 3.
 # None carries a RelatedActivityID, and no PowerShell record was rendered.
 # pyevtx-rs gives the same fields, in the same form, for the same eight records.
+# The records store these GUIDs as 16 binary bytes, which have no case, so lower
+# case is how this render writes them, not part of the record. The ECS GUID fields
+# (provider_guid, activity_id, related_activity_id, Sysmon's process.entity_id)
+# are written braced and in upper case, the form of Microsoft's 4624 sample event.
+# The event data's GUIDs are kept as the parse gives them.
 _PROV = "{0f1e2d3c-4b5a-6978-8796-a5b4c3d2e1f0}"
 _ACT = "{1c2d3e4f-5a6b-4c7d-8e9f-0a1b2c3d4e5f}"
 _CORR = {"#attributes": {"ActivityID": _ACT}}
@@ -373,7 +378,11 @@ ROWS = [
     ("keyword-provider-bit-alone", _sys(_sec(4624, {}), Keywords="0x1"), "winlog.keywords",
      None),
     ("opcode-receive", _sys(_sec(4624, {}), Opcode="240"), "winlog.opcode", "Receive"),
-    ("entity-id", _sysmon(1, {"ProcessGuid": _PGUID}), "process.entity_id", _PGUID),
+    ("entity-id", _sysmon(1, {"ProcessGuid": _PGUID}), "process.entity_id", _PGUID.upper()),
+    ("entity-id-bare-lower", _sysmon(1, {"ProcessGuid": _PGUID.strip("{}")}),
+     "process.entity_id", _PGUID.upper()),
+    ("entity-id-braced-upper", _sysmon(1, {"ProcessGuid": _PGUID.upper()}),
+     "process.entity_id", _PGUID.upper()),
     ("pid", _sysmon(1, {"ProcessId": "12732"}), "process.pid", 12732),
     ("md5", _sysmon(1, {"Hashes": "MD5=12BBD805189F0097AC8014343A02BCEF,SHA256=AA"}),
      "process.hash.md5", "12bbd805189f0097ac8014343a02bcef"),
@@ -410,7 +419,8 @@ ROWS = [
      _sysmon(13, {"TargetObject": "\\REGISTRY\\A\\{0f1e2d3c}\\Root\\v"}), "registry.value", "v"),
     ("registry-key-app-hive-value-set",
      _sysmon(13, {"TargetObject": "\\REGISTRY\\A\\{0f1e2d3c}\\Root\\v"}), "registry.key", None),
-    ("entity-id-value-set", _sysmon(13, {"ProcessGuid": _PGUID}), "process.entity_id", _PGUID),
+    ("entity-id-value-set", _sysmon(13, {"ProcessGuid": _PGUID}), "process.entity_id",
+     _PGUID.upper()),
     ("pid-value-set", _sysmon(13, {"ProcessId": "4242"}), "process.pid", 4242),
     ("rule-name-value-set", _sysmon(13, {"RuleName": "technique_id=T1547"}), "rule.name",
      "technique_id=T1547"),
@@ -482,7 +492,8 @@ ROWS = [
      "process.hash.md5", None),
     ("imphash-not-process", _sysmon(7, {"Hashes": "IMPHASH=0C68"}), "process.pe.imphash", None),
     # the process a Sysmon event is about, in any of its events
-    ("entity-id-network", _sysmon(3, {"ProcessGuid": _PGUID}), "process.entity_id", _PGUID),
+    ("entity-id-network", _sysmon(3, {"ProcessGuid": _PGUID}), "process.entity_id",
+     _PGUID.upper()),
     ("pid-network", _sysmon(3, {"ProcessId": "4"}), "process.pid", 4),
     ("rule-name-registry", _sysmon(13, {"RuleName": "technique_id=T1112"}), "rule.name",
      "technique_id=T1112"),
@@ -766,19 +777,34 @@ ROWS = [
     # holds on the code before this change: a SACL with no ACE gives no line
     ("sacl-no-ace", _sec(4907, {"OldSd": "S:AI", "NewSd": _SACL}),
      "winlog.event_data.OldSdSacl0Description", None),
-    # the record header's fields on each channel: a GUID braced and in lower case,
+    # the record header's fields on each channel: a GUID braced and in upper case,
     # a standard opcode or keyword bit by its name, a Security-Auditing task by
     # its name (as task and action), the record number as text
-    ("provider-guid-security", _guided(_sec(4624, {}), _PROV), "winlog.provider_guid", _PROV),
-    ("provider-guid-sysmon", _guided(_sysmon(1, {}), _PROV), "winlog.provider_guid", _PROV),
+    ("provider-guid-security", _guided(_sec(4624, {}), _PROV), "winlog.provider_guid",
+     _PROV.upper()),
+    ("provider-guid-sysmon", _guided(_sysmon(1, {}), _PROV), "winlog.provider_guid",
+     _PROV.upper()),
     ("provider-guid-powershell", _guided(_rec(4104, PS_CH, PS, _SB), _PROV),
-     "winlog.provider_guid", _PROV),
-    ("provider-guid-other-form", _guided(_sec(4624, {}), _PROV.strip("{}").upper()),
-     "winlog.provider_guid", _PROV),
+     "winlog.provider_guid", _PROV.upper()),
+    ("provider-guid-bare-upper", _guided(_sec(4624, {}), _PROV.strip("{}").upper()),
+     "winlog.provider_guid", _PROV.upper()),
+    ("provider-guid-bare-lower", _guided(_sec(4624, {}), _PROV.strip("{}")),
+     "winlog.provider_guid", _PROV.upper()),
+    ("provider-guid-braced-upper", _guided(_sec(4624, {}), _PROV.upper()),
+     "winlog.provider_guid", _PROV.upper()),
     ("activity-id-security", _sys(_sec(4624, {}), Correlation=_CORR), "winlog.activity_id",
-     _ACT),
+     _ACT.upper()),
     ("activity-id-powershell", _sys(_rec(4104, PS_CH, PS, _SB), Correlation=_CORR),
-     "winlog.activity_id", _ACT),
+     "winlog.activity_id", _ACT.upper()),
+    ("activity-id-bare-lower",
+     _sys(_sec(4624, {}), Correlation={"#attributes": {"ActivityID": _ACT.strip("{}")}}),
+     "winlog.activity_id", _ACT.upper()),
+    ("related-activity-id-braced-lower",
+     _sys(_sec(4624, {}), Correlation={"#attributes": {"RelatedActivityID": _ACT}}),
+     "winlog.related_activity_id", _ACT.upper()),
+    # a value that is not a GUID is kept as it is
+    ("provider-guid-not-a-guid", _guided(_sec(4624, {}), "not-a-guid"),
+     "winlog.provider_guid", "not-a-guid"),
     ("opcode-powershell", _sys(_rec(4104, PS_CH, PS, _SB), Opcode="1"), "winlog.opcode",
      "Start"),
     ("keyword-powershell", _sys(_rec(4104, PS_CH, PS, _SB), Keywords="0x40000000000000"),
