@@ -118,6 +118,23 @@ def test_an_opt_in_naming_the_cluster_the_user_s_home_names_is_refused(tmp_path)
     assert "OPENSEARCH_MCP_TEST_URL" in out, out
 
 
+@pytest.mark.parametrize(
+    "url",
+    [
+        "https://127.1:9201",
+        "https://0.0.0.0:9201",
+        "https://[::ffff:127.0.0.1]:9201",
+        "https://localhost.:9201",
+    ],
+    ids=["127.1", "0.0.0.0", "v4-mapped", "localhost-dot"],
+)
+def test_an_opt_in_naming_the_user_s_cluster_by_another_name_is_refused(tmp_path, url):
+    body = "def test_child():\n    pass\n"
+    rc, out = _run(tmp_path, body, home=_home(tmp_path, SCRATCH), **_opt_in(url))
+    assert rc != 0 and "passed" not in out, out
+    assert "OPENSEARCH_MCP_TEST_URL" in out, out
+
+
 def _opt_in(url: str) -> dict:
     return {
         "OPENSEARCH_MCP_INTEGRATION": "1",
