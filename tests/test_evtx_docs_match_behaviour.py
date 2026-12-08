@@ -41,6 +41,7 @@ def test_registry_data_follows_the_value_kind():
 
 def test_logon_type_zero_is_named():
     assert "`0` (`System`)" in _row("D16")
+    assert _row("D16").startswith("| D16 | In Security 4624, 4625, 4626, 4627 and 4634, ")
     named = normalize._transform("named:logon_types")
     assert named("0") == "System"
     assert named("10") == "RemoteInteractive"
