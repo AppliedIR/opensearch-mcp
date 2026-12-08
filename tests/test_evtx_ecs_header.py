@@ -149,8 +149,9 @@ CLASSIC, CLASSIC_CH = "PowerShell", "Windows PowerShell"
 # Measured: Sysmon 13 record 4097 renders task 13 "Registry value set (rule:
 # RegistryEvent)", and Sysmon 12 record 4130 task 12 "Registry object added or
 # deleted (rule: RegistryEvent)". The PowerShell rows' task numbers are the <Task>
-# their event ids carry in our captured records (4104 2, 4103 106; classic 400 4,
-# 600 6, 800 8), not the manifest's event definitions, which give 4104 102 and 4103
+# their event ids carry in every one of our captured records (4104 2 in 245, 4103 106
+# in 93; classic 400 4 in 15, 600 6 in 92, 800 8 in 95; the same in each of the four
+# capture runs), not the manifest's event definitions, which give 4104 102 and 4103
 # 0 (the classic manifest has none); each row's text is the manifest's message for
 # that number. No rendered PowerShell record was captured
 @pytest.mark.parametrize(
