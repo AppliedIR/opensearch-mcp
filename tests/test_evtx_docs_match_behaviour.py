@@ -119,6 +119,8 @@ def test_the_dns_question_name_is_the_whole_query_name():
     for part in ("subdomain", "registered_domain", "top_level_domain"):
         assert f"`dns.question.{part}`" in row
     assert "are not written (D7). |" in row
+    assert row.endswith("The other three would bundle a third-party list (D7). |")
+    assert "They would bundle a third-party list." in _row("D7")
     name = "Host01.Sub.Example.co.uk"
     doc = _sysmon(22, {"QueryName": name, "QueryStatus": "0"})
     assert doc["dns.question.name"] == name
