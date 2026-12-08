@@ -435,6 +435,47 @@ def test_a_background_mapping_the_probe_limit_cuts_leaves_the_mapping_as_it_was(
         assert named["error"].startswith("not started:"), named
 
 
+EACH = 4  # seconds the cluster takes to map one index
+
+
+def test_a_background_mapping_the_probe_limit_cuts_part_way_keeps_each_index_whole(gateway):
+    """Three indices to map, each taking 4 s, after a refresh that took 1.5 s of the
+    probe limit: the first two are mapped and keep it, the third is not started and
+    keeps the mapping it had. One request an index at most, the mapping ends within
+    the probe limit, and the run returns with no error raised."""
+    from opensearchpy import ConnectionTimeout
+
+    clock = gateway["clock"]
+    cluster = Mapped(clock=clock, n=10)
+    _slow_refresh(cluster, clock, 1.5)
+    names = ["case-c1-0", "case-c1-1", "case-c1-2"]
+    mappings = dict.fromkeys(names, "text")  # each index's mapping before the run
+    cluster.cat.indices.side_effect = lambda **k: cluster._log(
+        "list", k, [{"index": n} for n in names]
+    )
+    done = []  # the time each mapping request ended
+
+    def put_mapping(index, **kw):
+        cluster._log("map", kw, None)
+        limit = kw.get("request_timeout") or 10  # none given: the client's own 10 s
+        clock.t += min(EACH, limit)
+        done.append(clock.t - 1000.0)
+        if limit < EACH:
+            raise ConnectionTimeout("TIMEOUT", "timed out", None)
+        mappings[index] = "keyword"
+        return {}
+
+    cluster.indices.put_mapping.side_effect = put_mapping
+    res = _background(cluster)
+    assert mappings == {"case-c1-0": "keyword", "case-c1-1": "keyword", "case-c1-2": "text"}
+    tried = [c.kwargs["index"] for c in cluster.indices.put_mapping.call_args_list]
+    assert len(tried) == len(set(tried)), tried
+    assert done and max(done) <= PROBE, done
+    assert "error" not in res, res
+    (named,) = res["_mapped"]
+    assert named["index"] == "case-c1-2" and named["error"].startswith("not started:"), named
+
+
 def test_a_mapping_the_time_limit_leaves_no_time_for_is_not_started(gateway, monkeypatch):
     gateway["clock"].step = 1.25  # the versions' read; the clear then ends 0.75 s before 240
     cluster = _slow_clear(gateway, monkeypatch, clear_for=119)  # two tasks: done at 239.25 s
