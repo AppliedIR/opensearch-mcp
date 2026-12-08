@@ -54,9 +54,13 @@ def test_the_status_directory_is_not_under_the_original_home(tmp_path):
     assert not seen["status_dir"].startswith(str(original)), seen
 
 
-def test_the_cluster_settings_are_linked_into_the_test_home(tmp_path):
+def test_the_test_home_has_no_cluster_settings_unless_the_opt_in_wrote_them(tmp_path):
+    """The original home's opensearch.yaml never reaches the test home: it holds one
+    only when the run names a scratch cluster (tests/conftest.py)."""
     original, seen = _child(tmp_path)
-    assert seen["cluster_config"] == str(original / ".vhir" / "opensearch.yaml"), seen
+    assert seen["cluster_config"] != str(original / ".vhir" / "opensearch.yaml"), seen
+    if os.environ.get("OPENSEARCH_MCP_INTEGRATION") != "1":
+        assert seen["cluster_config"] == "", seen
 
 
 @pytest.mark.skipif(not _PROBE, reason="runs only in the child started above")
