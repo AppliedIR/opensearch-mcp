@@ -673,6 +673,9 @@ ROWS = [
      "DNS_ERROR_RCODE_NAME_ERROR"),
     ("dns-status-no-records", _sysmon(22, {"QueryStatus": "9501"}), "sysmon.dns.status",
      "DNS_INFO_NO_RECORDS"),
+    # 123, a status captured Sysmon DNS queries carry, is on the 0-499 page
+    ("dns-status-invalid-name", _sysmon(22, {"QueryStatus": "123"}), "sysmon.dns.status",
+     "ERROR_INVALID_NAME"),
     # holds on the code before this change: a code the table lacks, or no status, gives none
     ("dns-status-unknown", _sysmon(22, {"QueryStatus": "8999"}), "sysmon.dns.status", None),
     ("dns-status-none", _sysmon(22, {"QueryName": "dc01.example.test"}), "sysmon.dns.status",

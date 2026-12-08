@@ -35,7 +35,9 @@ def sddl():
 # --- the DNS query status table -------------------------------------------------
 
 LOW = "**ERROR\\_SUCCESS**\n\n0 (0x0)\n\nThe operation completed successfully.\n\n" \
-      "**ERROR\\_INVALID\\_FUNCTION**\n\n1 (0x1)\n\nIncorrect function.\n"  # fmt: skip
+      "**ERROR\\_INVALID\\_FUNCTION**\n\n1 (0x1)\n\nIncorrect function.\n\n" \
+      "**ERROR\\_INVALID\\_NAME**\n\n123 (0x7B)\n\nThe filename, directory name, or volume " \
+      "label syntax is incorrect.\n"  # fmt: skip
 MID = "**ERROR\\_TIMEOUT**\n\n1460 (0x5B4)\n\nThis operation returned because the timeout...\n"
 HIGH = "**DNS\\_ERROR\\_RCODE\\_NAME\\_ERROR**\n\n9003 (0x232B)\n\nDNS name does not exist.\n\n" \
        "**DNS\\_INFO\\_NO\\_RECORDS**\n\n9501 (0x251D)\n\nNo records found.\n"  # fmt: skip
@@ -51,6 +53,7 @@ def test_dns_status_takes_the_wanted_codes_and_every_dns_code_in_order(dns, tmp_
     assert dns.build(_dns_pages(tmp_path)).splitlines() == [
         "code\ttext\tcite",
         "0\tERROR_SUCCESS\tMS-SEC-0-499",
+        "123\tERROR_INVALID_NAME\tMS-SEC-0-499",
         "1460\tERROR_TIMEOUT\tMS-SEC-1300-1699",
         "9003\tDNS_ERROR_RCODE_NAME_ERROR\tMS-SEC-9000-11999",
         "9501\tDNS_INFO_NO_RECORDS\tMS-SEC-9000-11999",
