@@ -58,7 +58,8 @@ class TestNormalizeEvent:
         assert doc["user.name"] == "jsmith"
         assert "user.effective.name" not in doc  # 4624 has rows; none names it
         assert doc["source.ip"] == "10.0.0.50"
-        assert doc["winlog.logon.type"] == "3"
+        assert doc["winlog.logon.type"] == "Network"
+        assert doc["winlog.event_data"]["LogonType"] == "3"
 
     def test_event_id_with_qualifiers(self):
         data = {

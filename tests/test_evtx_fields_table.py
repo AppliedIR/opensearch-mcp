@@ -265,9 +265,9 @@ ROWS = [
     ("m-member", "F4732", "user.target.id", f"{DOM}-1004"),
     # the constants
     ("c-auth", "F4624", "event.category", ["authentication"]),
-    ("t-logon", "T4624", "winlog.logon.type", "10"),
-    ("t-failed", "T4625", "winlog.logon.type", "10"),
-    ("t-logoff", "T4634", "winlog.logon.type", "10"),
+    ("t-logon", "T4624", "winlog.logon.type", "RemoteInteractive"),
+    ("t-failed", "T4625", "winlog.logon.type", "RemoteInteractive"),
+    ("t-logoff", "T4634", "winlog.logon.type", "RemoteInteractive"),
     ("c-session", "F4672", "event.category", ["session"]),
     ("c-config", "F4697", "event.category", ["configuration"]),
     ("c-config-policy", "F4719", "event.category", ["configuration"]),
@@ -996,8 +996,9 @@ _SECOND = {"User": "EXAMPLE\\jdoe", "SubjectUserName": "alice", "Address": "192.
            "NewProcessName": "C:\\Tools\\a.exe",
            "ParentProcessName": "C:\\Tools\\p.exe"}  # fmt: skip
 # user.name and user.domain come from one source: TargetUserName "jdoe" has no domain.
-# No `*` row names user.effective.*: SubjectUserName "alice" gives none
-_WANT = ["jdoe", ABSENT, ABSENT, "192.0.2.10", "3", "C:\\Tools\\a.exe", "a.exe -x",
+# No `*` row names user.effective.*: SubjectUserName "alice" gives none. LogonType 3
+# is named as Microsoft's 4624 logon type table names it
+_WANT = ["jdoe", ABSENT, ABSENT, "192.0.2.10", "Network", "C:\\Tools\\a.exe", "a.exe -x",
          "C:\\Tools\\p.exe", "C:\\Data\\f.txt", "Get-Date"]  # fmt: skip
 _WANT2 = ["jdoe", "EXAMPLE", ABSENT, "192.0.2.11", ABSENT, "C:\\Tools\\a.exe", ABSENT,
           "C:\\Tools\\p.exe", ABSENT, ABSENT]  # fmt: skip

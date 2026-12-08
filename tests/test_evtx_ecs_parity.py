@@ -311,7 +311,34 @@ ROWS = [
     ("generic-nested", _ud({"User": {"Inner": "x"}}), "user.name", None),
     ("generic-nested-executable", _ud({"Image": ["a", "b"]}), "process.executable", None),
     ("generic-number-as-text", _ud({"User": 42}), "user.name", "42"),
-    ("generic-number-logon-type", _ud({"LogonType": 3}), "winlog.logon.type", "3"),
+    ("generic-number-logon-type", _ud({"LogonType": 3}), "winlog.logon.type", "Network"),
+    # a logon type is the name Microsoft's 4624 logon type table gives its code, on
+    # every row that writes it; a code the table lacks, or a value that isn't a
+    # code, is kept as written (those rows hold on the code before this change)
+    ("logon-type-system", _sec(4624, {"LogonType": "0"}), "winlog.logon.type", "System"),
+    ("logon-type-failed", _sec(4625, {"LogonType": "3"}), "winlog.logon.type", "Network"),
+    ("logon-type-logoff", _sec(4634, {"LogonType": "13"}), "winlog.logon.type",
+     "CachedUnlock"),
+    ("logon-type-unknown", _sec(4624, {"LogonType": "6"}), "winlog.logon.type", "6"),
+    ("logon-type-one", _sec(4624, {"LogonType": "1"}), "winlog.logon.type", "1"),
+    ("logon-type-security-kept", _sec(5058, {"LogonType": "12"}), "winlog.logon.type",
+     "CachedRemoteInteractive"),
+    ("logon-type-appreadiness",
+     _rec(209, "Microsoft-Windows-AppReadiness/Admin", "Microsoft-Windows-AppReadiness",
+          {"LogonType": "2"}), "winlog.logon.type", "Interactive"),
+    ("logon-type-appreadiness-op",
+     _rec(106, "Microsoft-Windows-AppReadiness/Operational", "Microsoft-Windows-AppReadiness",
+          {"LogonType": "11"}), "winlog.logon.type", "CachedInteractive"),
+    ("logon-type-wmi",
+     _rec(5859, "Microsoft-Windows-WMI-Activity/Operational", "Microsoft-Windows-WMI-Activity",
+          {"LogonType": "5"}), "winlog.logon.type", "Service"),
+    ("logon-type-perflib",
+     _rec(0, "Microsoft-Windows-Perflib/Operational", "Microsoft-Windows-Perflib",
+          {"LogonType": "4"}), "winlog.logon.type", "Batch"),
+    ("logon-type-generic", _gen({"LogonType": "9"}), "winlog.logon.type", "NewCredentials"),
+    ("logon-type-generic-word", _gen({"LogonType": "Regular"}), "winlog.logon.type",
+     "Regular"),
+    ("logon-type-generic-unknown", _ud({"LogonType": 6}), "winlog.logon.type", "6"),
     # a level the record doesn't give, or doesn't give as a number, is no level
     ("level-missing", _sec(4624, {}), "log.level", None),
     ("level-not-a-number", _sys(_sec(4624, {}), Level="high"), "log.level", None),
@@ -979,7 +1006,8 @@ ROWS += [(f"null-sid-{field}-{eid}", _rec(eid, "Security", provider, {source: "S
 # 5059, 5061) repeat each row they took before: the channel's `*` row and the
 # generic rows, each writing its field from the same source, but for the
 # SubjectUserName row no id keeps, and the user rows only 4826 keeps
-_SEC_KEPT = {"winlog.logon.id": "0x3e7", "source.ip": "192.0.2.7", "winlog.logon.type": "2",
+_SEC_KEPT = {"winlog.logon.id": "0x3e7", "source.ip": "192.0.2.7",
+             "winlog.logon.type": "Interactive",
              "process.executable": "C:\\Windows\\System32\\cmd.exe",
              "process.command_line": "cmd.exe /c whoami",
              "process.parent.executable": "C:\\Windows\\explorer.exe",
@@ -1506,7 +1534,7 @@ CONSTANTS = ["levels", "opcodes", "keywords", "security_tasks", "modules",
              "dns_status", "ace_types", "ace_flags", "ace_rights", "sid_aliases",
              "kerberos_ticket_options", "kerberos_encryption_types", "kerberos_tgt_status",
              "kerberos_service_ticket_status", "kerberos_preauth_status",
-             "ntlm_status", "msobjs"]  # fmt: skip
+             "ntlm_status", "msobjs", "logon_types"]  # fmt: skip
 
 
 def _lines(path) -> list[str]:
@@ -1607,6 +1635,24 @@ def test_a_kerberos_status_table_names_rfc_4120s_codes(name):
     got = {c: (t, cite) for c, t, cite in _tsv(f"evtx_const_{name}.tsv")}
     cites = {r[0]: r[1:] for r in _tsv("evtx_fields_cites.tsv")} if from_rfc else {}
     assert (got, cites.get("RFC4120")) == (want, ["IETF", url] if from_rfc else None)
+
+
+# Microsoft's 4624 page, "Logon types and descriptions": each code and its Logon Title
+LOGON_TYPES = {"0": "System", "2": "Interactive", "3": "Network", "4": "Batch",
+               "5": "Service", "7": "Unlock", "8": "NetworkCleartext", "9": "NewCredentials",
+               "10": "RemoteInteractive", "11": "CachedInteractive",
+               "12": "CachedRemoteInteractive", "13": "CachedUnlock"}  # fmt: skip
+
+
+def test_the_logon_type_table_is_microsofts_4624_table():
+    got = {c: (t, cite) for c, t, cite in _tsv("evtx_const_logon_types.tsv")}
+    assert got == {c: (t, "MSL4624") for c, t in LOGON_TYPES.items()}
+
+
+def test_every_logon_type_row_names_its_code():
+    rows = [r for r in _tsv("evtx_fields.tsv") if r[3] == "winlog.logon.type"]
+    want = [[*r[:6], "named:logon_types", r[7]] for r in rows]
+    assert (rows, len(rows) > 1, {r[4] for r in rows}) == (want, True, {"LogonType"})
 
 
 def test_the_kerberos_status_tables_give_a_code_one_name():
