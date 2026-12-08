@@ -1017,6 +1017,13 @@ def _derive(doc: dict, names=()) -> None:
     ]
     if resolved:
         doc["dns.resolved_ip"] = list(dict.fromkeys(resolved))
+    # A PTR record's data is a host name (RFC 1035 3.3.12): a related host. No
+    # other type's data is one here, a CNAME's included
+    pointed = [
+        a["data"]
+        for a in (answers if isinstance(answers, list) else [])
+        if isinstance(a, dict) and a.get("type") == "PTR"
+    ]
     if doc.get("file.path"):
         directory, name = ntpath.split(str(doc["file.path"]))
         parts = {"file.name": name, "file.directory": directory}
@@ -1041,7 +1048,8 @@ def _derive(doc: dict, names=()) -> None:
         "related.ip": [doc.get("source.ip"), doc.get("destination.ip"), *resolved],
         "related.hash": hashes,
         "related.hosts": [
-            doc.get(k) for k in ("source.domain", "destination.domain", "dns.question.name")
+            *(doc.get(k) for k in ("source.domain", "destination.domain", "dns.question.name")),
+            *pointed,
         ],
     }
     # A related.* list holds values to pivot on, so it drops "" and "-": "-" is the
