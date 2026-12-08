@@ -771,6 +771,22 @@ ROWS = [
      "2024-01-15T10:30:00.123456Z"),
     ("sysmon-timestamp-unparsed", _sysmon(1, {"UtcTime": "not a time"}), "@timestamp",
      "2024-01-15T10:30:00.123456Z"),
+    # only the exact form stands: anything else a date parser would still take
+    # (spacing, unpadded fields, other digits, trailing text) gives the record time
+    *[(f"sysmon-timestamp-{name}", _sysmon(1, {"UtcTime": value}), "@timestamp",
+       "2024-01-15T10:30:00.123456Z") for name, value in (
+        ("two-spaces", "2026-12-07  16:06:02.206"),
+        ("unpadded", "2026-1-7 1:6:2.2"),
+        ("unpadded-day", "2026-12-7 16:06:02.206"),
+        ("tab", "2026-12-07\t16:06:02.206"),
+        ("wide-digits", "２０２６-12-07 16:06:02.206"),
+        ("trailing-text", "2026-12-07 16:06:02.206 x"),
+        ("leading-space", " 2026-12-07 16:06:02.206"),
+        ("no-fraction", "2026-12-07 16:06:02"),
+        ("seven-digit-fraction", "2026-12-07 16:06:02.2060000"),
+    )],
+    ("sysmon-timestamp-utctime-6-digit", _sysmon(1, {"UtcTime": "2026-12-07 16:06:02.206123"}),
+     "@timestamp", "2026-12-07T16:06:02.206123Z"),
     ("security-timestamp-record", _sec(4624, {"UtcTime": "2026-12-07 16:06:02.206"}),
      "@timestamp", "2024-01-15T10:30:00.123456Z"),
     # a script block's text with its line ends as LF and no blank edges
@@ -787,6 +803,9 @@ ROWS += [(f"subject-{f}-{eid}", _sec(eid, _SUBJ), f, want) for eid in (4717, 471
          for f, want in (("user.name", "DC01$"), ("user.domain", "EXAMPLE"),
                          ("user.id", "S-1-5-18"), ("winlog.logon.id", "0x3e7"),
                          ("user.effective.name", None))]  # fmt: skip
+# 5379's rows are its own, so its Subject's logon id needs one of them
+# (CAPTURE-CRED: the Subject block's Logon ID)
+ROWS += [("subject-winlog.logon.id-5379", _sec(5379, _SUBJ), "winlog.logon.id", "0x3e7")]
 _ACTED = {**_SUBJ, "TargetUserName": "bob", "User": "EXAMPLE\\bob"}
 ROWS += [(f"no-user-{f}-{eid}", _sec(eid, _ACTED), f, None) for eid in (5058, 5059, 5061)
          for f in ("user.name", "user.domain", "user.id", "user.effective.name")]  # fmt: skip
@@ -896,6 +915,11 @@ OWN_CASES = [(name, _own_rec(_rec(eid, channel, provider, None), {**_EVERY, **da
               for name, channel, provider, eid, data, dropped, new, ud in OWN]  # fmt: skip
 ROWS += [(f"{name}-{field}", rec, field, want)
          for name, rec, want in OWN_CASES for field, want in want.items()]  # fmt: skip
+# none of them names the account a process ran as or whose credentials were
+# used: no user.effective.* (only 4688's and 4648's rows write it)
+ROWS += [(f"{name}-no-{field}", rec, field, None) for name, rec, _ in OWN_CASES
+         for field in ("user.effective.name", "user.effective.domain", "user.effective.id")
+         ]  # fmt: skip
 
 # Security ids whose only rows of their own are message token rows (4826, 5058,
 # 5059, 5061) repeat each row they took before: the channel's `*` row and the
