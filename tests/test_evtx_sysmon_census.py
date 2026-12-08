@@ -169,6 +169,7 @@ WANT = {
     9: {"file.path": DEVICE, "file.name": "HarddiskVolume2", "file.directory": "\\Device"},
     10: {**_SOURCE, "process.thread.id": 580},
     15: {**_FILE_HASH, "related.hash": _HASHED},
+    17: {"file.name": "\\example-pipe"}, 18: {"file.name": "\\example-pipe"},
     23: {**_FILE_HASH, "sysmon.file.archived": True, "sysmon.file.is_executable": False,
          "related.hash": _HASHED},
     24: {"sysmon.file.archived": True},
@@ -306,6 +307,19 @@ def test_only_a_network_connection_carries_a_direction(eid):
                                         ("-", None)])  # fmt: skip
 def test_a_network_connection_names_its_protocol(name, want):
     assert normalize_event(_record(3, DestinationPortName=name)).get("network.protocol") == want
+
+
+# PipeName (17, 18) is the pipe's name, kept as Sysmon writes it, leading and
+# inner backslashes included; "<Anonymous Pipe>" is Sysmon's placeholder for
+# a pipe without a name, so it names no file (the raw value stays in event_data)
+@pytest.mark.parametrize("eid", [17, 18])
+@pytest.mark.parametrize("pipe, want", [("\\wkssvc", "\\wkssvc"),
+                                        ("\\PIPE_EVENTROOT\\CIMV2SCM EVENT PROVIDER",
+                                         "\\PIPE_EVENTROOT\\CIMV2SCM EVENT PROVIDER"),
+                                        ("<Anonymous Pipe>", None)])  # fmt: skip
+def test_a_pipe_event_names_its_pipe(eid, pipe, want):
+    doc = normalize_event(_record(eid, PipeName=pipe))
+    assert (doc.get("file.name"), doc["winlog.event_data"]["PipeName"]) == (want, pipe)
 
 
 # Sysmon writes 27 when it blocks an executable file's creation (the Sysmon
