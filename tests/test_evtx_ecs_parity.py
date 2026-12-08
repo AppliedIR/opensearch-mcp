@@ -686,6 +686,20 @@ ROWS = [
     # holds on the code before this change: a string value names no number type
     ("registry-type-string", _sysmon(13, {"Details": "C:\\Example\\a.exe"}),
      "registry.data.type", None),
+    # measured (our own captures, Sysmon 15.22): a REG_SZ value's details are its
+    # string (record 364, "c211-sz"), and a REG_MULTI_SZ value's are "Binary Data"
+    # (reg-query-vhtest.txt:6 names m REG_MULTI_SZ; Sysmon 13 record 375 writes it
+    # "Binary Data"). Neither form names its type: a string is its own data, with no
+    # type, and "Binary Data" is no data and no type (its rows hold on the code
+    # before this change)
+    ("registry-strings-string", _sysmon(13, {"Details": "c211-sz"}),
+     "registry.data.strings", ["c211-sz"]),
+    ("registry-strings-path", _sysmon(13, {"Details": "C:\\Example\\a.exe"}),
+     "registry.data.strings", ["C:\\Example\\a.exe"]),
+    ("registry-type-binary-data", _sysmon(13, {"Details": "Binary Data"}),
+     "registry.data.type", None),
+    ("registry-strings-binary-data", _sysmon(13, {"Details": "Binary Data"}),
+     "registry.data.strings", None),
     # a SACL gives one string per ACE, in a field numbered by the ACE's place: each
     # field's tokens by Microsoft's constant names, in the ACE string's field order
     ("sacl-new", _sec(4907, {"OldSd": "S:AI", "NewSd": _SACL}),
