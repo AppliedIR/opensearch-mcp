@@ -93,6 +93,46 @@ def test_a_code_without_a_name_is_left_out(system, field):
     assert field not in normalize_event(_record(provider=provider, **system))
 
 
+EXAMPLE = "Microsoft-Windows-Example"
+
+
+def test_a_provider_with_a_tasks_table_names_its_task(monkeypatch):
+    monkeypatch.setitem(normalize._TASKS, EXAMPLE, {1: "Example Task"})
+    doc = normalize_event(_record(1, {}, provider=EXAMPLE, channel="Example", Task=1))
+    other = normalize_event(_record(1, {}, provider=EXAMPLE, channel="Example", Task=2))
+    assert (doc.get("event.action"), doc.get("winlog.task")) == ("Example Task", "Example Task")
+    assert ("event.action" in other, "winlog.task" in other) == (False, False)
+
+
+def test_a_provider_tasks_table_is_read_only_for_its_provider(monkeypatch):
+    monkeypatch.setitem(normalize._TASKS, EXAMPLE, {12544: "Example Task"})
+    assert normalize_event(FULL)["winlog.task"] == "Logon"
+
+
+def test_an_outcome_table_gives_an_id_its_outcome(monkeypatch):
+    monkeypatch.setitem(normalize._OUTCOMES, EXAMPLE, {27: "failure"})
+    doc = normalize_event(_record(27, {}, provider=EXAMPLE, channel="Example"))
+    other = normalize_event(_record(26, {}, provider=EXAMPLE, channel="Example"))
+    assert (doc.get("event.outcome"), "event.outcome" in other) == ("failure", False)
+
+
+def test_an_outcome_table_never_overrides_the_audit_keywords(monkeypatch):
+    monkeypatch.setitem(normalize._OUTCOMES, AUDITING, {4740: "failure"})
+    doc = normalize_event(_record(Keywords="0x8020000000000000"))
+    assert doc["event.outcome"] == "success"
+
+
+@pytest.mark.parametrize(
+    "value, want",
+    [("true", "egress"), ("True", "egress"), ("false", "ingress"), (" FALSE ", "ingress"),
+     ("", None), ("-", None), ("1", None)],
+)  # fmt: skip
+def test_initiated_gives_the_direction_from_the_host(value, want):
+    # ECS network.direction: a host-based event's direction from the host's
+    # point of view; a connection the host initiated is egress
+    assert normalize._transform("direction")(value) == want
+
+
 @pytest.mark.parametrize("level, want", [(1, "critical"), (2, "error"), (3, "warning"),
                                          (4, "information"), (5, "verbose")])  # fmt: skip
 def test_each_level(level, want):

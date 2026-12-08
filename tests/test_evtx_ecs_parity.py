@@ -78,7 +78,7 @@ TYPES = {"source.ip": "ip", "destination.ip": "ip", "destination.port": "long",
          "process.parent.args_count": "long", "related.ip": "ip", "dns.resolved_ip": "ip",
          "process.pid": "long", "powershell.sequence": "long", "powershell.total": "long",
          "script_block_text": "text",
-         "powershell.file.script_block_text": "text",
+         "powershell.file.script_block_text": "text", "@timestamp": "date",
          # declared before 0.6.6.3; pins the template as is
          "process.command_line": "text", "process.parent.pid": "long"}  # fmt: skip
 
@@ -109,6 +109,8 @@ _PGUID = "{4CD97B22-0E9A-63B3-1D00-000000001300}"
 _NET = {"SourceIp": "192.0.2.15", "DestinationIp": "198.51.100.10", "DestinationPort": "8080"}
 _SB = {"ScriptBlockId": "0f3c2a1e-6b7d-4e8f-9a0b-1c2d3e4f5a6b", "ScriptBlockText": "Get-Date",
        "MessageNumber": "1", "MessageTotal": "3"}  # fmt: skip
+# a script block's text as Windows stores it: CRLF line ends, blank edges
+_SBT = "\r\n  Get-Date\r\nGet-Item x  \r\n\r\n"
 _HOST = "\tHostName=ConsoleHost\r\n\tHostVersion=5.1\r\n"
 # a Windows PowerShell engine (400, 403) or provider (600) event's third item:
 # its detail lines, each key's line starting with a tab, in the measured order
@@ -739,6 +741,63 @@ ROWS = [
      "related.user", ["alice", "bob", "robert"]),
     # holds on the code before this change: the rows above are not vacuous
     ("process-name", _sec(4688, {"NewProcessName": "C:\\x.exe"}), "process.name", "x.exe"),
+    # 4739 (MSL4739): a domain policy change, in task 13569, which Microsoft's
+    # 4739 page's event XML shows and the provider names Authentication Policy Change
+    ("policy-category-4739", _sec(4739, {}), "event.category", ["configuration"]),
+    ("policy-type-4739", _sec(4739, {}), "event.type", ["change"]),
+    ("policy-action-4739", _sys(_sec(4739, {}), Task="13569"), "event.action",
+     "Authentication Policy Change"),
+    ("policy-task-4739", _sys(_sec(4739, {}), Task="13569"), "winlog.task",
+     "Authentication Policy Change"),
+    # port 0 beside an address is the port Windows wrote (MSL4624: 0 for an
+    # interactive logon); without an address it stays no port
+    ("port-zero-with-address-4624", _sec(4624, {"IpAddress": "127.0.0.1", "IpPort": "0"}),
+     "source.port", 0),
+    ("port-zero-with-address-4648", _sec(4648, {"IpAddress": "192.0.2.7", "IpPort": "0"}),
+     "source.port", 0),
+    ("port-zero-no-address", _sec(4624, {"IpAddress": "-", "IpPort": "0"}), "source.port",
+     None),
+    ("port-zero-address-absent", _sec(4648, {"IpPort": "0"}), "source.port", None),
+    ("port-with-address", _sec(4624, {"IpAddress": "192.0.2.7", "IpPort": "49152"}),
+     "source.port", 49152),
+    # Sysmon's UtcTime is when the event happened (MS-SYSMON); the record's
+    # time is the fallback
+    ("sysmon-timestamp-utctime", _sysmon(1, {"UtcTime": "2026-12-07 16:06:02.206"}),
+     "@timestamp", "2026-12-07T16:06:02.206Z"),
+    ("sysmon-timestamp-utctime-13", _sysmon(13, {"UtcTime": "2026-12-07 16:06:02.206"}),
+     "@timestamp", "2026-12-07T16:06:02.206Z"),
+    ("sysmon-timestamp-fallback", _sysmon(1, {}), "@timestamp", "2024-01-15T10:30:00.123456Z"),
+    ("sysmon-timestamp-placeholder", _sysmon(1, {"UtcTime": "-"}), "@timestamp",
+     "2024-01-15T10:30:00.123456Z"),
+    ("sysmon-timestamp-unparsed", _sysmon(1, {"UtcTime": "not a time"}), "@timestamp",
+     "2024-01-15T10:30:00.123456Z"),
+    ("security-timestamp-record", _sec(4624, {"UtcTime": "2026-12-07 16:06:02.206"}),
+     "@timestamp", "2024-01-15T10:30:00.123456Z"),
+    # a script block's text with its line ends as LF and no blank edges
+    ("script-block-text-lines", _rec(4104, PS_CH, PS, {**_SB, "ScriptBlockText": _SBT}),
+     "powershell.file.script_block_text", "Get-Date\nGet-Item x"),
+]  # fmt: skip
+
+# The actor of 4717, 4718 and 5382 is the Subject (MSL4717, MSL4718, CAPTURE-VAULT):
+# user.*, never user.effective.*. 5058, 5059 and 5061 name no user.* at all, and
+# an event with no row naming user.effective.* has none
+_SUBJ = {"SubjectUserSid": "S-1-5-18", "SubjectUserName": "DC01$",
+         "SubjectDomainName": "EXAMPLE", "SubjectLogonId": "0x3e7"}  # fmt: skip
+ROWS += [(f"subject-{f}-{eid}", _sec(eid, _SUBJ), f, want) for eid in (4717, 4718, 5382)
+         for f, want in (("user.name", "DC01$"), ("user.domain", "EXAMPLE"),
+                         ("user.id", "S-1-5-18"), ("winlog.logon.id", "0x3e7"),
+                         ("user.effective.name", None))]  # fmt: skip
+_ACTED = {**_SUBJ, "TargetUserName": "bob", "User": "EXAMPLE\\bob"}
+ROWS += [(f"no-user-{f}-{eid}", _sec(eid, _ACTED), f, None) for eid in (5058, 5059, 5061)
+         for f in ("user.name", "user.domain", "user.id", "user.effective.name")]  # fmt: skip
+ROWS += [
+    ("no-effective-generic", _gen({"SubjectUserName": "bob"}), "user.effective.name", None),
+    ("no-effective-unrowed-security", _sec(4662, _SUBJ), "user.effective.name", None),
+    ("no-effective-sysmon-1", _sysmon(1, {"SubjectUserName": "bob"}), "user.effective.name",
+     None),
+    # holds on the code before this change: the ids whose rows name it keep it
+    ("effective-name-4648", _sec(4648, {"TargetUserName": "bob"}), "user.effective.name",
+     "bob"),
 ]  # fmt: skip
 
 # every source a Sysmon id without rows of its own reads (its channel's `*` rows
@@ -855,6 +914,11 @@ IDS = [r[0] for r in ROWS]
 @pytest.mark.parametrize("rec, field, want", [r[1:] for r in ROWS], ids=IDS)
 def test_the_ecs_field(rec, field, want):
     assert normalize_event(rec).get(field) == want
+
+
+def test_a_script_blocks_raw_text_stays_as_stored():
+    doc = normalize_event(_rec(4104, PS_CH, PS, {**_SB, "ScriptBlockText": _SBT}))
+    assert doc["winlog.event_data"]["ScriptBlockText"] == _SBT
 
 
 # the Sysmon ids with rows of their own write every field they wrote before,
