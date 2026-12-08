@@ -145,6 +145,61 @@ def test_a_default_run_keeps_the_rows_that_need_no_cluster(tmp_path):
     assert done.returncode == 0, out
 
 
+# A plugin for a child collect: it prints each selected item that uses a live-cluster
+# fixture (one that makes the configured client and asks the cluster's health), and
+# counts the items left out that use one.
+LIVE_PROBE = """
+import inspect
+
+LEFT_OUT = []
+
+
+def _live(item):
+    info = getattr(item, "_fixtureinfo", None)
+    found = []
+    for name, defs in (info.name2fixturedefs if info is not None else {}).items():
+        try:
+            source = inspect.getsource(defs[-1].func) if defs else ""
+        except (OSError, TypeError):
+            source = ""
+        if "get_client()" in source and "cluster.health()" in source:
+            found.append(name)
+    return sorted(found)
+
+
+def pytest_deselected(items):
+    LEFT_OUT.extend(item for item in items if _live(item))
+
+
+def pytest_collection_finish(session):
+    for item in session.items:
+        if _live(item):
+            print("LIVE", item.nodeid, _live(item))
+    print("SELECTED", len(session.items), "LEFT_OUT_LIVE", len(LEFT_OUT))
+"""
+
+
+def test_a_default_run_selects_no_row_that_needs_a_cluster(tmp_path):
+    """The whole suite collected in a child with its settings: no selected row uses a
+    live-cluster fixture, and the probe does see such rows among those left out."""
+    (tmp_path / "live_probe.py").write_text(LIVE_PROBE)
+    env = _env(_home(tmp_path, LIVE))
+    env["PYTHONPATH"] += os.pathsep + str(tmp_path)
+    cmd = [
+        sys.executable, "-m", "pytest", "-q", "-s", "--collect-only", "-p", "no:cacheprovider",
+        "-c", str(ROOT / "pyproject.toml"), "--rootdir", str(ROOT), "-p", "live_probe",
+        str(ROOT / "tests"),
+    ]  # fmt: skip
+    done = subprocess.run(cmd, env=env, cwd=ROOT, capture_output=True, text=True, timeout=300)
+    lines = (done.stdout + done.stderr).splitlines()
+    live = [line for line in lines if line.startswith("LIVE ")]
+    counts = next((line.split() for line in lines if line.startswith("SELECTED ")), [])
+    tail = "\n".join(lines[-20:])
+    assert live == [], "\n".join(live)
+    assert done.returncode == 0 and len(counts) == 4, tail
+    assert int(counts[1]) > 0 and int(counts[3]) > 0, tail
+
+
 @pytest.mark.parametrize("url", [LIVE, "http://127.0.0.1:4508"], ids=["9200", "4508"])
 def test_an_opt_in_naming_a_live_port_is_refused(tmp_path, url):
     body = "def test_child():\n    pass\n"
