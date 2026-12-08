@@ -985,11 +985,13 @@ def _derive(doc: dict, names=()) -> None:
         doc["network.community_id"] = community_id
     if doc.get("dns.question.name"):
         doc["network.protocol"] = "dns"
+    # An address resolves the query only as an A or AAAA record's data (the
+    # IANA RR types): one in another type's data, a TXT record's, is text.
     answers = doc.get("dns.answers")
     resolved = [
         a["data"]
         for a in (answers if isinstance(answers, list) else [])
-        if isinstance(a, dict) and _ip_version(a.get("data"))
+        if isinstance(a, dict) and a.get("type") in ("A", "AAAA") and _ip_version(a.get("data"))
     ]
     if resolved:
         doc["dns.resolved_ip"] = list(dict.fromkeys(resolved))
