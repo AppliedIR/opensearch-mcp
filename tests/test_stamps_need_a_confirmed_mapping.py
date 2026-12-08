@@ -51,7 +51,8 @@ class OldIndices(Mapped):
     Each mapping request takes `each` seconds and maps it keyword; one on an index
     already mapped text is refused, as OpenSearch refuses it. A stamp written into
     an index with no mapping for the field maps it text. The refresh takes
-    `refresh` seconds."""
+    `refresh` seconds. The names in `made_mid_run` are made when the first stamp
+    write comes, with no mapping for the field (an operator's template without it)."""
 
     def __init__(self, clock, k, each, refresh, **kw):
         super().__init__(clock=clock, **kw)
@@ -59,9 +60,13 @@ class OldIndices(Mapped):
         self.mappings: dict[str, str | None] = dict.fromkeys(self.names)
         self.each, self.refresh_takes = each, refresh
         self.writes: list[tuple[str, list[str], list[str]]] = []  # (expression, reached, unmapped)
+        self.made_mid_run: list[str] = []
         self.cat.indices.side_effect = lambda **kw: self._log(
             "list", kw, [{"index": n} for n in _covered(kw["index"], self.names)]
         )
+        self.indices.get.side_effect = lambda index, **kw: {
+            n: {} for n in _covered(index, self.names)
+        }
         self.indices.put_mapping.side_effect = self._put
         self.indices.get_field_mapping.side_effect = self._fields
         self.indices.refresh.side_effect = self._refresh
@@ -72,9 +77,10 @@ class OldIndices(Mapped):
     def _put(self, index, **kw):
         self._log("map", kw, None)
         self.clock.t += self.each
-        if self.mappings[index] == "text":
+        if self.mappings[index] == "text":  # refused, with the reply OpenSearch gives
             err = {"type": "illegal_argument_exception", "reason": CONFLICT}
-            raise RequestError(400, "illegal_argument_exception", {"error": err, "status": 400})
+            info = {"error": {"root_cause": [err], **err}, "status": 400}
+            raise RequestError(400, "illegal_argument_exception", info)
         self.mappings[index] = "keyword"
         return {"acknowledged": True}
 
@@ -86,6 +92,10 @@ class OldIndices(Mapped):
 
     def update_by_query(self, index, body, **kw):
         if "ctx._source['triage.op_id'] = params.op_id" in str(body):  # a stamp write
+            for n in self.made_mid_run:
+                self.names.append(n)
+                self.mappings[n] = None
+            self.made_mid_run = []
             reached = _covered(index, self.names)
             unmapped = [n for n in reached if self.mappings[n] is None]
             self.writes.append((index, reached, unmapped))
@@ -191,3 +201,55 @@ def test_a_run_that_cannot_confirm_any_index_says_incomplete_and_why(
     assert status == "incomplete", res
     assert res["_unstamped"]["status"] == "incomplete", res.get("_unstamped")
     assert named in res["_unstamped"]["reason"], res["_unstamped"]
+
+
+@pytest.mark.parametrize("route", ["tool", "background"])
+def test_an_index_whose_checked_value_is_text_is_named_with_its_conflict_not_stamped(
+    old_indices, route
+):
+    """An index whose checked value is already mapped text (stamped before it was
+    mapped) is not confirmed: the run's mapping request is refused, it gets no stamp,
+    and the result names it, with the conflict the cluster answered."""
+    cluster = old_indices(5, 0.3, 1)
+    cluster.mappings["case-c1-registry-h01"] = "text"
+    status, res = _status(route, cluster)
+    stamped = {n for _, reached, _ in cluster.writes for n in reached}
+    assert "case-c1-registry-h01" not in stamped, cluster.writes
+    assert stamped == set(cluster.names) - {"case-c1-registry-h01"}, cluster.writes
+    assert status == "incomplete", res
+    assert res["_unstamped"]["indices"] == ["case-c1-registry-h01"], res.get("_unstamped")
+    assert CONFLICT in str(res["_unstamped"]), res["_unstamped"]
+
+
+@pytest.mark.parametrize("route", ["tool", "background"])
+def test_an_index_made_after_the_listing_gets_no_stamp_and_the_run_is_not_complete(
+    old_indices, route
+):
+    """An index the case's pattern reaches, made during the run after its listing
+    (under a template without the checked value), gets no stamp: a stamp goes only
+    to the confirmed indices, by name. The run names it, and isn't complete."""
+    cluster = old_indices(5, 0.3, 1)
+    cluster.made_mid_run = ["case-c1-registry-h99"]
+    status, res = _status(route, cluster)
+    assert cluster.mappings["case-c1-registry-h99"] is None, cluster.writes  # never stamped
+    assert all("*" not in index for index, _, _ in cluster.writes), cluster.writes
+    assert status == "incomplete", res
+    assert res["_unstamped"]["indices"] == ["case-c1-registry-h99"], res.get("_unstamped")
+
+
+LINE = 4096  # OpenSearch's default limit on a request's first line, http.max_initial_line_length
+
+
+def test_a_stamp_to_more_names_than_one_request_line_holds_is_sent_in_parts(old_indices):
+    """300 confirmed indices: the stamp goes to their names, never a pattern, in as
+    many writes as keep each request line within the cluster's limit; each index is
+    stamped."""
+    cluster = old_indices(300, 0, 0)
+    res = _background(cluster)
+    assert cluster.writes, res
+    assert all("*" not in index and len(index) < LINE - 200 for index, _, _ in cluster.writes), [
+        len(index) for index, _, _ in cluster.writes
+    ]
+    stamped = {n for _, reached, _ in cluster.writes for n in reached}
+    assert stamped == set(cluster.names), sorted(set(cluster.names) - stamped)
+    assert "_unstamped" not in res, res["_unstamped"]
