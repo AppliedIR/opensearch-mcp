@@ -14,7 +14,7 @@ from __future__ import annotations
 from test_release_keyword_cap import CAPPED, EVTX_FILE, _props
 
 ADDED = [
-    "event.module", "network.protocol", "network.type", "process.args",
+    "event.module", "network.community_id", "network.protocol", "network.type", "process.args",
     "process.parent.args", "registry.data.strings", "registry.data.type",
     "registry.hive", "registry.key", "related.hosts", "service.name", "service.type",
     "sysmon.dns.status", "triage.value", "user.changes.name", "user.target.group.domain",

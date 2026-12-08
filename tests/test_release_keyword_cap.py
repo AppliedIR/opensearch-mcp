@@ -46,6 +46,7 @@ NEW = {
         "user.changes.name", "winlog.logon.id", "service.name", "service.type",
         "winlog.logon.failure.status", "winlog.logon.failure.sub_status", "event.module",
         "registry.hive", "registry.key", "network.type", "network.protocol", "related.hosts",
+        "network.community_id",
         "sysmon.dns.status", "registry.data.type", "registry.data.strings",
         "process.entity_id", "process.hash.md5", "rule.name", "registry.path", "registry.value",
         "dns.question.name", "process.hash.sha256", "process.pe.imphash", "process.title",

@@ -66,7 +66,7 @@ DERIVED = {"process.name", "process.parent.name", "file.name", "file.directory",
            "file.extension", "registry.hive", "registry.key",
            "process.args", "process.args_count", "process.parent.args",
            "process.parent.args_count", "network.type", "network.protocol",
-           "dns.resolved_ip", "related.user", "related.ip", "related.hash",
+           "network.community_id", "dns.resolved_ip", "related.user", "related.ip", "related.hash",
            "related.hosts"}  # fmt: skip
 # the fields a cited constant table gives and no table row writes (a const
 # row's field is the row's: the guard below keeps the two apart)
@@ -1383,6 +1383,18 @@ _ANSWERS = [{"type": "CNAME", "data": "a.example.test"}, {"type": "A", "data": "
             {"type": "AAAA", "data": "2001:db8::4"}]  # fmt: skip
 _DNS = {"dns.question.name": "dc01.example.test", "dns.answers": _ANSWERS}
 
+
+def _flow(transport, src, sport, dst, dport, drop=()):
+    """A connection's 5-tuple as ECS fields, less the fields named in `drop`."""
+    flow = {"network.transport": transport, "source.ip": src, "source.port": sport,
+            "destination.ip": dst, "destination.port": dport}  # fmt: skip
+    return {k: v for k, v in flow.items() if k not in drop}
+
+
+_V4 = ("1.2.3.4", 1122, "5.6.7.8", 3344)
+_V4_BACK = ("5.6.7.8", 3344, "1.2.3.4", 1122)
+_V6 = ("2001:470:e5bf:dead:4957:2174:e82c:4887", 63943, "2607:f8b0:400c:c03::1a", 25)
+
 # The fields ECS derives from other ECS fields, each from the ECS page that
 # defines it. (id, the document before the derivation, field, value)
 DERIVE_ROWS = [
@@ -1419,6 +1431,39 @@ DERIVE_ROWS = [
      "network.type", "ipv6"),
     # holds on the code before this change: an address alone is no connection
     ("network-type-no-connection", {"source.ip": "192.0.2.15"}, "network.type", None),
+    # a connection's Community ID is the Community ID spec's v1 hash of its
+    # 5-tuple, default seed, the same from either end: the values are the spec's
+    # baseline tables and baseline_deflt.json
+    ("community-id-tcp", _flow("tcp", *_V4), "network.community_id",
+     "1:wCb3OG7yAFWelaUydu0D+125CLM="),
+    ("community-id-tcp-back", _flow("tcp", *_V4_BACK), "network.community_id",
+     "1:wCb3OG7yAFWelaUydu0D+125CLM="),
+    ("community-id-udp", _flow("udp", *_V4), "network.community_id",
+     "1:0Mu9InQx6z4ZiCZM/7HXi2WMhOg="),
+    ("community-id-udp-back", _flow("udp", *_V4_BACK), "network.community_id",
+     "1:0Mu9InQx6z4ZiCZM/7HXi2WMhOg="),
+    ("community-id-sctp", _flow("sctp", *_V4), "network.community_id",
+     "1:EKt4MsxuyaE6mL+hmrEkQ9csDD8="),
+    ("community-id-udp-dns", _flow("udp", "192.168.1.52", 54585, "8.8.8.8", 53),
+     "network.community_id", "1:d/FP5EW3wiY1vCndhwleRRKHowQ="),
+    ("community-id-same-port", _flow("sctp", "192.168.170.56", 7, "192.168.170.8", 7),
+     "network.community_id", "1:MP2EtRCAUIZvTw6MxJHLV7N7JDs="),
+    ("community-id-tcp-ipv6", _flow("tcp", *_V6), "network.community_id",
+     "1:/qFaeAR+gFe1KYjMzVDsMv+wgU4="),
+    ("community-id-tcp-ipv6-back", _flow("tcp", *_V6[2:], *_V6[:2]), "network.community_id",
+     "1:/qFaeAR+gFe1KYjMzVDsMv+wgU4="),
+    # holds on the code before this change: no hash without the whole 5-tuple,
+    # an address that isn't one, or a transport the spec hashes with ports
+    ("community-id-no-transport", _flow("tcp", *_V4, drop={"network.transport"}),
+     "network.community_id", None),
+    ("community-id-no-port", _flow("tcp", *_V4, drop={"destination.port"}),
+     "network.community_id", None),
+    ("community-id-no-address", _flow("tcp", *_V4, drop={"source.ip"}),
+     "network.community_id", None),
+    ("community-id-not-an-address", _flow("tcp", "1.2.3.4", 1122, "not-an-ip", 3344),
+     "network.community_id", None),
+    ("community-id-icmp", _flow("icmp", "1.2.3.4", 8, "5.6.7.8", 0),
+     "network.community_id", None),
     # a DNS question is the DNS application protocol
     ("network-protocol-dns", {"dns.question.name": "dc01.example.test"}, "network.protocol",
      "dns"),
