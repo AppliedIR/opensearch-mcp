@@ -562,7 +562,11 @@ _ACTION_TABLES: dict[str, dict] = {
 }
 # The outcome a provider's event id always has, by event id, from its cited
 # table. The record's audit keywords, where set, come first
-_OUTCOME_TABLES: dict[str, dict] = {}
+_OUTCOME_TABLES: dict[str, dict] = {
+    "Microsoft-Windows-Sysmon": load_constant_table(
+        _MAPPINGS / "evtx_const_sysmon_outcomes.tsv", _code
+    ),
+}
 _MODULES = load_constant_table(_MAPPINGS / "evtx_const_modules.tsv", str)
 # The SDDL tokens of an ACE string, and the SID aliases, by Microsoft's names
 _ACE_TYPES = load_constant_table(_MAPPINGS / "evtx_const_ace_types.tsv", str)
