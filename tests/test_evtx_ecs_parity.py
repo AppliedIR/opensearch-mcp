@@ -785,6 +785,13 @@ ROWS = [
         ("leading-space", " 2026-12-07 16:06:02.206"),
         ("no-fraction", "2026-12-07 16:06:02"),
         ("seven-digit-fraction", "2026-12-07 16:06:02.2060000"),
+        # the exact form, but no real time; a line end after it; not a string
+        ("february-30", "2026-02-30 16:06:02.206"),
+        ("month-13", "2026-13-07 16:06:02.206"),
+        ("hour-24", "2026-12-07 24:06:02.206"),
+        ("trailing-newline", "2026-12-07 16:06:02.206\n"),
+        ("an-int", 20261207160602),
+        ("bytes", b"2026-12-07 16:06:02.206"),
     )],
     ("sysmon-timestamp-utctime-6-digit", _sysmon(1, {"UtcTime": "2026-12-07 16:06:02.206123"}),
      "@timestamp", "2026-12-07T16:06:02.206123Z"),
