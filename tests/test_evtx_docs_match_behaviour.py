@@ -18,24 +18,61 @@ def _row(number: str) -> str:
     return row
 
 
-def _record(channel: str, provider: str, eid: int, data: dict) -> dict:
+def _record(channel: str, provider: str, eid: int, data: dict, **header) -> dict:
     head = {
         "EventID": eid,
         "Channel": channel,
         "TimeCreated": {"#attributes": {"SystemTime": "2024-01-15T10:30:00.123456Z"}},
         "Provider": {"#attributes": {"Name": provider}},
+        **header,
     }
     return normalize.normalize_event({"Event": {"System": head, "EventData": data}})
 
 
-def _sysmon(eid: int, data: dict) -> dict:
-    return _record("Microsoft-Windows-Sysmon/Operational", "Microsoft-Windows-Sysmon", eid, data)
+def _sysmon(eid: int, data: dict, **header) -> dict:
+    channel, provider = "Microsoft-Windows-Sysmon/Operational", "Microsoft-Windows-Sysmon"
+    return _record(channel, provider, eid, data, **header)
+
+
+def _readme_text() -> str:
+    return " ".join(README.split())
 
 
 def test_the_table_lists_every_recorded_difference():
     numbered = re.findall(r"^\| (D\d+) \|", DOC, re.M)
-    expected = [f"D{n}" for n in (*range(1, 27), *range(28, 38))]
-    assert [d for d in numbered if d in expected] == expected
+    assert numbered == [f"D{n}" for n in (*range(1, 27), *range(28, 38))]
+
+
+def test_a_security_task_is_named_only_from_the_task_table():
+    text = _readme_text()
+    assert (
+        "for Security, the audit subcategory that Microsoft's event pages and the "
+        "Security-Auditing manifest give each task number in "
+        "`mappings/evtx_const_security_tasks.tsv`" in text
+    )
+    assert "A task number the table lacks gives neither `winlog.task` nor `event.action`." in text
+    table = ROOT / "src" / "opensearch_mcp" / "mappings" / "evtx_const_security_tasks.tsv"
+    rows = [ln.split("\t") for ln in table.read_text().splitlines()[1:] if ln]
+    assert rows
+    auditing = "Microsoft-Windows-Security-Auditing"
+    for code, name, *_ in rows:
+        doc = _record("Security", auditing, 4624, {}, Task=int(code))
+        assert (doc.get("winlog.task"), doc.get("event.action")) == (name, name)
+    assert 99999 not in {int(code) for code, *_ in rows}
+    doc = _record("Security", auditing, 4624, {}, Task=99999)
+    assert "winlog.task" not in doc
+    assert "event.action" not in doc
+
+
+def test_the_outcome_by_id_is_sysmon_27_and_28_only():
+    assert (
+        "`event.outcome` comes from the record's audit keywords, and in a Sysmon 27 or 28 record "
+        "without them is `failure`." in _readme_text()
+    )
+    assert _sysmon(27, {})["event.outcome"] == "failure"
+    assert _sysmon(28, {})["event.outcome"] == "failure"
+    assert "event.outcome" not in _sysmon(1, {})
+    assert normalize._OUTCOME_TABLES["Microsoft-Windows-Sysmon"].keys() == {27, 28}
 
 
 def test_the_dns_status_names_the_codes_in_our_table():
@@ -67,8 +104,13 @@ def test_a_script_block_has_its_text_and_no_hash():
 
 
 def test_the_sysmon_27_outcome_is_one_value():
-    assert "Sysmon 27 `event.outcome` is one value, `failure`" in _row("D34")
-    assert normalize._OUTCOME_TABLES["Microsoft-Windows-Sysmon"][27] == "failure"
+    assert (
+        "Sysmon 27 `event.outcome` is one value: `failure`, or the outcome the record's audit "
+        "keywords give." in _row("D34")
+    )
+    assert _sysmon(27, {})["event.outcome"] == "failure"
+    # the Audit Success keyword bit, with the Classic bit
+    assert _sysmon(27, {}, Keywords="0x8020000000000000")["event.outcome"] == "success"
 
 
 def test_the_dns_question_name_is_the_whole_query_name():
@@ -76,6 +118,7 @@ def test_the_dns_question_name_is_the_whole_query_name():
     assert "Sysmon 22 `dns.question.name` is `QueryName` as Sysmon writes it" in row
     for part in ("subdomain", "registered_domain", "top_level_domain"):
         assert f"`dns.question.{part}`" in row
+    assert "are not written (D7). |" in row
     name = "Host01.Sub.Example.co.uk"
     doc = _sysmon(22, {"QueryName": name, "QueryStatus": "0"})
     assert doc["dns.question.name"] == name
@@ -146,7 +189,7 @@ def test_logon_type_zero_is_named():
 
 
 def test_the_readme_sysmon_action_example_is_the_event_title():
-    assert "where it is the event's title (for example `Process creation`)" in README
+    assert "where it is the event's title (for example `Process creation`)" in _readme_text()
     assert normalize._ACTION_TABLES["Microsoft-Windows-Sysmon"][1] == "Process creation"
 
 
