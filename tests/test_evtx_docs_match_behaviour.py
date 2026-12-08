@@ -18,9 +18,19 @@ def _row(number: str) -> str:
     return row
 
 
+def _sysmon(eid: int, data: dict) -> dict:
+    head = {
+        "EventID": eid,
+        "Channel": "Microsoft-Windows-Sysmon/Operational",
+        "TimeCreated": {"#attributes": {"SystemTime": "2024-01-15T10:30:00.123456Z"}},
+        "Provider": {"#attributes": {"Name": "Microsoft-Windows-Sysmon"}},
+    }
+    return normalize.normalize_event({"Event": {"System": head, "EventData": data}})
+
+
 def test_the_table_lists_every_recorded_difference():
     numbered = re.findall(r"^\| (D\d+) \|", DOC, re.M)
-    expected = [f"D{n}" for n in (*range(1, 27), *range(28, 37))]
+    expected = [f"D{n}" for n in (*range(1, 27), *range(28, 38))]
     assert [d for d in numbered if d in expected] == expected
 
 
@@ -43,17 +53,21 @@ def test_the_dns_question_name_is_the_whole_query_name():
     for part in ("subdomain", "registered_domain", "top_level_domain"):
         assert f"`dns.question.{part}`" in row
     name = "Host01.Sub.Example.co.uk"
-    head = {
-        "EventID": 22,
-        "Channel": "Microsoft-Windows-Sysmon/Operational",
-        "TimeCreated": {"#attributes": {"SystemTime": "2024-01-15T10:30:00.123456Z"}},
-        "Provider": {"#attributes": {"Name": "Microsoft-Windows-Sysmon"}},
-    }
-    doc = normalize.normalize_event(
-        {"Event": {"System": head, "EventData": {"QueryName": name, "QueryStatus": "0"}}}
-    )
+    doc = _sysmon(22, {"QueryName": name, "QueryStatus": "0"})
     assert doc["dns.question.name"] == name
     assert [k for k in doc if k.startswith("dns.question.")] == ["dns.question.name"]
+
+
+def test_a_file_in_a_drive_root_has_the_root_as_its_directory():
+    assert (
+        "For a file in a drive's root, `file.directory` is the root directory with its "
+        "backslash (`C:\\`)." in _row("D37")
+    )
+    doc = _sysmon(11, {"TargetFilename": "C:\\example.txt"})
+    assert doc["file.path"] == "C:\\example.txt"
+    assert doc["file.directory"] == "C:\\"
+    assert doc["file.name"] == "example.txt"
+    assert doc["file.extension"] == "txt"
 
 
 def test_the_qword_example_is_the_code_output():

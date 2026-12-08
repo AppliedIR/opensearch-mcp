@@ -39,6 +39,7 @@ opensearch-mcp writes Elastic Common Schema (ECS) fields for Windows event logs 
 | D34 | Sysmon 27 `event.outcome` is one value, `failure`. | ECS defines `event.outcome` as a single value; unlike `event.category` and `event.type`, it is not an array. |
 | D35 | These fields are written from a cited row of their event: 4616 `process.executable`, `process.name`, `process.pid`, `user.name`, `user.domain`, `user.id` and `related.user`; 4624, 4625 and 4648 `related.hosts`; 4648 `destination.domain`; 4781 `user.target.domain` and `user.target.id`; 5379 `process.pid`; Sysmon 1 `process.parent.name`; Sysmon 3, 5, 9 and 11 `process.name`. | Each is a field the event carries, named under its row's cite. |
 | D36 | Sysmon 22 `dns.question.name` is `QueryName` as Sysmon writes it, the whole name in one field. `dns.question.subdomain`, `dns.question.registered_domain` and `dns.question.top_level_domain` are not written. | The field holds the queried name exactly as the record gives it. |
+| D37 | For a file in a drive's root, `file.directory` is the root directory with its backslash (`C:\`). | On Windows a drive's root directory is `C:\`; `C:` alone names the current directory on that drive. ECS `file.directory` is the directory the file is in, drive letter included. |
 
 
 ## Field notes
