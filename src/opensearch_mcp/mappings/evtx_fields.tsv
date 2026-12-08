@@ -107,7 +107,7 @@ Security	Microsoft-Windows-Security-Auditing	4907	winlog.event_data.OldSdSacl{n}
 Microsoft-Windows-Sysmon/Operational	Microsoft-Windows-Sysmon	*	sysmon.dns.status	QueryStatus	-	code:dns_status	MS-SEC-0-499 MS-SEC-1300-1699 MS-SEC-9000-11999
 Microsoft-Windows-Sysmon/Operational	Microsoft-Windows-Sysmon	*	registry.data.type	Details	-	registry_type	MS-REGTYPES
 Microsoft-Windows-Sysmon/Operational	Microsoft-Windows-Sysmon	*	registry.data.strings	Details	-	registry_dword	ECS-REG CAPTURE-REG
-Microsoft-Windows-Sysmon/Operational	Microsoft-Windows-Sysmon	*	process.entity_id	ProcessGuid	-	none	MS-SYSMON ECS817-P CAPTURE-GUID
+Microsoft-Windows-Sysmon/Operational	Microsoft-Windows-Sysmon	*	process.entity_id	ProcessGuid	-	guid	MS-SYSMON ECS817-P CAPTURE-GUID MSL4624
 Microsoft-Windows-Sysmon/Operational	Microsoft-Windows-Sysmon	*	process.pid	ProcessId	-	int	MS-SYSMON ECS817-P
 Microsoft-Windows-Sysmon/Operational	Microsoft-Windows-Sysmon	*	rule.name	RuleName	-	none	MS-SYSMON ECS817-RULE
 Microsoft-Windows-Sysmon/Operational	Microsoft-Windows-Sysmon	*	source.ip	SourceIp,IpAddress,Address	-	ip	MS-SYSMON ECS817-SRC ECS-SRC
@@ -119,7 +119,7 @@ Microsoft-Windows-Sysmon/Operational	Microsoft-Windows-Sysmon	*	dns.question.nam
 Microsoft-Windows-Sysmon/Operational	Microsoft-Windows-Sysmon	1	process.hash.md5	Hashes	-	hashes:MD5	MS-SYSMON ECS817-H
 Microsoft-Windows-Sysmon/Operational	Microsoft-Windows-Sysmon	1	process.hash.sha256	Hashes	-	hashes:SHA256	MS-SYSMON ECS817-H
 Microsoft-Windows-Sysmon/Operational	Microsoft-Windows-Sysmon	1	process.pe.imphash	Hashes	-	hashes:IMPHASH	MS-SYSMON ECS817-PE
-Microsoft-Windows-Sysmon/Operational	Microsoft-Windows-Sysmon	1	process.entity_id	ProcessGuid	-	none	MS-SYSMON ECS817-P CAPTURE-GUID
+Microsoft-Windows-Sysmon/Operational	Microsoft-Windows-Sysmon	1	process.entity_id	ProcessGuid	-	guid	MS-SYSMON ECS817-P CAPTURE-GUID MSL4624
 Microsoft-Windows-Sysmon/Operational	Microsoft-Windows-Sysmon	1	process.pid	ProcessId	-	int	MS-SYSMON ECS817-P
 Microsoft-Windows-Sysmon/Operational	Microsoft-Windows-Sysmon	1	rule.name	RuleName	-	none	MS-SYSMON ECS817-RULE
 Microsoft-Windows-Sysmon/Operational	Microsoft-Windows-Sysmon	1	sysmon.dns.status	QueryStatus	-	code:dns_status	MS-SEC-0-499 MS-SEC-1300-1699 MS-SEC-9000-11999

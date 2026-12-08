@@ -46,12 +46,13 @@ def _long(value) -> int | None:
 
 
 def _guid(value) -> str | None:
-    """A GUID braced and in lower case, as Windows' event XML renders it and
-    pyevtx-rs gives it (CAPTURE-GUID); a GUID in another form is written so too, and
-    a value that isn't a GUID is kept as it is."""
+    """A GUID braced and in upper case, the form of Microsoft's sample event
+    (MSL4624), from any form of it; a value that isn't a GUID is kept as it is.
+    The record stores a GUID as 16 bytes, with no case: Windows' event XML and
+    pyevtx-rs render it braced lower (CAPTURE-GUID)."""
     text = str(value).strip()
     try:
-        return "{" + str(uuid.UUID(text)) + "}"
+        return "{" + str(uuid.UUID(text)).upper() + "}"
     except ValueError:
         return text or None
 
