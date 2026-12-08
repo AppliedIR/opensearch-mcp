@@ -101,6 +101,7 @@ CAPTURE-SHELL	Measured records: Shell-Core events 62170 and 62171, whose LogonTy
 CAPTURE-UPS	Measured records: User Profile Service event 67, whose LogonType is the profile's kind (Regular), not a logon type
 CAPTURE-PERF	Measured records: Perflib event 0, whose CommandLine names a performance counter set (xx WmiApRpl), with no process and no executable
 ECS817-PE	ECS	https://raw.githubusercontent.com/elastic/ecs/v8.17.0/schemas/pe.yml
+ECS817-E	ECS	https://raw.githubusercontent.com/elastic/ecs/v8.17.0/schemas/event.yml
 MSOBJS	Measured file: C:\Windows\System32\msobjs.dll, the parameter file the Security-Auditing provider names, file version 10.0.26100.9278, sha256 612f99cdd9c9e3a0c3b8104d2df390a9541c6be02c9533a0465bedbfc8492c00: its message table's text for each %%N id
 MSL4826	Microsoft Learn	https://learn.microsoft.com/en-us/previous-versions/windows/it-pro/windows-10/security/threat-protection/auditing/event-4826
 MSL5058	Microsoft Learn	https://learn.microsoft.com/en-us/previous-versions/windows/it-pro/windows-10/security/threat-protection/auditing/event-5058

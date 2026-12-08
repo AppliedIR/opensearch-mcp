@@ -295,6 +295,9 @@ def _port(value, record) -> int | None:
 
 
 _SYSMON = "Microsoft-Windows-Sysmon/Operational"
+# a record's user names that no user.* field carries but related.user holds:
+# 4624's Subject, the account that reported the logon (MSL4624)
+_RELATED_NAMES = {("Security", _AUDITING, 4624): ("SubjectUserName",)}
 # Sysmon's UtcTime as written: zero-padded ASCII digits, one space, a fraction
 _UTC_TIME = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2} [0-9]{2}:[0-9]{2}:[0-9]{2}\.[0-9]{1,6}")
 
@@ -823,11 +826,12 @@ def _community_id(doc: dict) -> str | None:
     return "1:" + base64.b64encode(digest).decode()
 
 
-def _derive(doc: dict) -> None:
+def _derive(doc: dict, names=()) -> None:
     """The fields ECS derives from others: a process's file name and
     arguments, a file's name, directory and extension, a registry path's hive
     and key, a connection's network layer and Community ID, a DNS answer's IPs, and the
-    related.* sets."""
+    related.* sets. names: the record's other user names for related.user
+    (_RELATED_NAMES)."""
     for exe, name in (
         ("process.executable", "process.name"),
         ("process.parent.executable", "process.parent.name"),
@@ -874,7 +878,8 @@ def _derive(doc: dict) -> None:
         "related.user": [
             doc.get(k)
             for k in ("user.name", "user.target.name", "user.effective.name", "user.changes.name")
-        ],
+        ]
+        + list(names),
         "related.ip": [doc.get("source.ip"), doc.get("destination.ip"), *resolved],
         "related.hash": hashes,
         "related.hosts": [
@@ -1018,7 +1023,8 @@ def normalize_event(data: dict) -> dict:
             if value is not None:
                 doc[target] = value
                 break
-    _derive(doc)
+    names = _RELATED_NAMES.get((system.get("Channel"), provider_name, eid), ())
+    _derive(doc, [payload.get(name) for name in names])
 
     # Unnamed <Data> values join the stored event data as paramN; a named
     # field of the same name keeps its value.
