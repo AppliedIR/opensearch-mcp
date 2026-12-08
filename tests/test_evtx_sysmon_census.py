@@ -8,6 +8,7 @@ is mapped per id, so each id's record carries every field its schema lists.
 
 from __future__ import annotations
 
+import time
 from pathlib import Path
 
 import pytest
@@ -355,6 +356,44 @@ def test_a_dns_query_lists_its_answers(results, answers, resolved):
     doc = normalize_event(_record(22, QueryResults=results))
     got = (doc.get("dns.answers"), doc.get("dns.resolved_ip"), doc.get("related.ip"))
     assert got == (answers, resolved, resolved)
+
+
+# An answer is at most 1,024 characters, and a query's answers at most 65,536:
+# past either, the text is kept as written, as data alone. A DNS name is at
+# most 255 octets (RFC 1035 2.3.4) and a DNS message at most 65,535 (RFC 1035
+# 4.2.2), so a real answer is well inside both
+_ANSWER_MAX = 1024
+_RESULTS_MAX = 65536
+_OVER_ANSWER = "type: 1 " + "a" * _ANSWER_MAX
+_OVER_RESULTS = "1;" * (_RESULTS_MAX // 2 + 1)
+DNS_BOUNDS = [
+    (_OVER_ANSWER + ";", [{"data": _OVER_ANSWER}]),
+    (_OVER_RESULTS, [{"data": _OVER_RESULTS}]),
+    # whitespace between the type and its data may hold a line end; the data
+    # itself is one line
+    ("type: 12 \nHOST1;", [{"data": "HOST1", "type": "PTR"}]),
+    ("type: 12 HOST1\nHOST2;", [{"data": "type: 12 HOST1\nHOST2"}]),
+]
+
+
+@pytest.mark.parametrize("results, answers", DNS_BOUNDS, ids=["answer", "results", "gap", "lines"])
+def test_a_dns_answer_past_its_bound_is_data_alone(results, answers):
+    assert normalize_event(_record(22, QueryResults=results)).get("dns.answers") == answers
+
+
+# The time to read a query's answers grows with their length, not its square:
+# one answer of 30,000 spaces, or 30,000 answers, each normalizes in well under
+# a second (seconds per record before the bound and the parse without
+# backtracking)
+@pytest.mark.parametrize(
+    "results, seconds",
+    [("type: 1" + " " * 30000 + "\nx\ny;", 0.5), ("1;" * 30000, 2.0)],
+    ids=["spaces", "answers"],
+)
+def test_a_long_dns_answer_normalizes_quickly(results, seconds):
+    start = time.perf_counter()
+    normalize_event(_record(22, QueryResults=results))
+    assert time.perf_counter() - start < seconds
 
 
 # Sysmon writes 27 when it blocks an executable file's creation (the Sysmon
