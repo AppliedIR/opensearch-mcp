@@ -167,7 +167,7 @@ def _stamp_fields_confirmed(request, monkeypatch):
         return
     from opensearch_mcp import ops
 
-    monkeypatch.setattr(ops.StampingClient, "_into_confirmed", lambda self, index: index)
+    monkeypatch.setattr(ops.StampingClient, "_into_confirmed", lambda self, index: [index])
     yield
 
 

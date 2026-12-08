@@ -746,6 +746,43 @@ def reaches(expression: str, name: str) -> bool:
 # What a stamp write sent to no index answers: nothing matched, nothing written.
 _NOTHING_WRITTEN = {"total": 0, "updated": 0, "failures": [], "version_conflicts": 0}
 
+# The most characters of index names one stamp write names: its request line stays
+# well inside OpenSearch's default limit on it (http.max_initial_line_length, 4 KB).
+_NAMES_PER_WRITE = 3000
+
+
+def _parts(names: list[str]) -> list[str]:
+    """`names` as comma-joined parts of at most _NAMES_PER_WRITE characters each."""
+    parts: list[str] = []
+    for name in names:
+        if parts and len(parts[-1]) + 1 + len(name) <= _NAMES_PER_WRITE:
+            parts[-1] += "," + name
+        else:
+            parts.append(name)
+    return parts
+
+
+def _merged(replies: list) -> dict:
+    """The replies of one write sent in parts, as one: counts added, lists joined."""
+    out: dict = {}
+    for reply in replies:
+        for key, value in (reply if isinstance(reply, dict) else {}).items():
+            if isinstance(value, bool):
+                out[key] = out.get(key, False) or value
+            elif isinstance(value, (int, float)):
+                out[key] = out.get(key, 0) + value
+            elif isinstance(value, list):
+                out[key] = out.get(key, []) + value
+            else:
+                out.setdefault(key, value)
+    return out
+
+
+def _sets_triage(body) -> bool:
+    script = body.get("script") if isinstance(body, dict) else None
+    source = str(script.get("source", "")) if isinstance(script, dict) else ""
+    return bool(_SETS_TRIAGE.search(source))
+
 
 class StampingClient:
     """An OpenSearch client whose update_by_query scripts stamp `triage.op_id`,
@@ -753,11 +790,14 @@ class StampingClient:
     each such assignment, so a record the script leaves alone isn't stamped.
 
     Such a write (a stamp) goes only into indices whose checked-value field is
-    mapped: the run `confirm`s them, among the case's indices it listed. A stamp
-    into an index with no mapping for the field would map it dynamically as text,
-    for good. A write reaching a listed index not confirmed is sent to the
-    confirmed ones it reaches alone, named by name, or to none, and that index is
-    kept in `withheld`. Until the run confirms any, no stamp is sent."""
+    mapped keyword: the run `confirm`s them, among the case's indices it listed. A
+    stamp into an index with no mapping for the field would map it dynamically as
+    text, for good. A stamp is sent to the confirmed indices its expression reaches,
+    by name, never by the expression (which could reach an index made after the
+    listing), in parts that keep each request line within the cluster's limit; a
+    listed index it reaches that isn't confirmed is kept in `withheld`. Until the
+    run confirms any, no stamp is sent. `look_again` names the indices made after
+    the listing (`later`)."""
 
     def __init__(self, client, op_id: str):
         self._client, self.op_id = client, op_id
@@ -765,49 +805,69 @@ class StampingClient:
         self._confirmed: set[str] = set()
         self.withheld: set[str] = set()  # indices (or expressions) a stamp left out this run
         self.unconfirmed: str | None = None  # what kept the run from confirming any
+        self.every = ""  # the expression the run listed the case's indices with
+        self.later: set[str] = set()  # indices made after the listing, so never stamped
+        self.unchecked: str | None = None  # why the run couldn't look for those
+        self.sent = False  # a stamp was sent
 
     def __getattr__(self, name):
         return getattr(self._client, name)
 
-    def confirm(self, listed, confirmed, unconfirmed: str | None = None) -> None:
-        """The case's indices the run listed, and those among them whose checked-value
-        field is mapped (by the run, or already); `unconfirmed`, what kept the run from
-        confirming any (the listing or the read of the fields failed)."""
+    def confirm(self, listed, confirmed, unconfirmed: str | None = None, every="") -> None:
+        """The case's indices the run listed (`every`, the expression it listed), and
+        those among them whose checked-value field is mapped keyword (by the run, or
+        already); `unconfirmed`, what kept the run from confirming any (the listing or
+        the read of the fields failed)."""
         self._listed, self._confirmed = list(listed), set(confirmed)
-        self.unconfirmed = unconfirmed
+        self.unconfirmed, self.every = unconfirmed, every
 
-    def _into_confirmed(self, index: str) -> str | None:
-        """The index expression a stamp is sent to: `index` itself when every listed
-        index it reaches is confirmed (an index made after the listing gets the field
-        from its template); else the confirmed ones it reaches, by name; None when
-        it reaches none of them, or nothing is confirmed yet: then what it reaches is
-        kept in `withheld`, or `index` itself when it reaches no listed index."""
+    def look_again(self, names: list[str] | None, why: str = "") -> None:
+        """The case's indices listed again at the run's end (None: they couldn't be,
+        for `why`): those not in the first listing were made during the run, and got
+        no stamp from it. Nothing, when the run confirmed none: it sent no stamp."""
+        if not self._confirmed:
+            return
+        if names is None:
+            self.unchecked = why
+            return
+        self.later.update(n for n in names if n not in self._listed)
+
+    def _into_confirmed(self, index: str) -> list[str]:
+        """The index expressions a stamp reaching `index` is sent to: the confirmed
+        indices it reaches, by name, in parts (_parts); none when it reaches none of
+        them, or nothing is confirmed yet. The listed ones it reaches that aren't
+        confirmed are kept in `withheld`, or `index` itself when nothing is confirmed
+        and it reaches no listed index."""
         reached = [n for n in self._listed if reaches(index, n)]
-        left_out = [n for n in reached if n not in self._confirmed]
         if not self._confirmed:
             self.withheld.update(reached or [index])
-            return None
-        self.withheld.update(left_out)
-        if not left_out:
-            return index
-        kept = [n for n in reached if n in self._confirmed]
-        return ",".join(kept) if kept else None
+            return []
+        self.withheld.update(n for n in reached if n not in self._confirmed)
+        return _parts([n for n in reached if n in self._confirmed])
+
+    def stamp_targets(self, index: str, body) -> list[str]:
+        """The parts a write to `index` is sent as: a stamp's (_into_confirmed), or
+        `index` itself for any other write. A caller that runs each as a task sends
+        one at a time."""
+        return self._into_confirmed(index) if _sets_triage(body) else [index]
 
     def update_by_query(self, *args, **kw):
         body = kw.get("body")
-        script = body.get("script") if isinstance(body, dict) else None
-        source = str(script.get("source", "")) if isinstance(script, dict) else ""
-        if _SETS_TRIAGE.search(source):
+        if _sets_triage(body):
+            script = body["script"]
             params = {**(script.get("params") or {}), "op_id": self.op_id}
-            stamped = _SETS_TRIAGE.sub(lambda m: _STAMP + m.group(0), source)
-            script = {**script, "params": params, "source": stamped}
-            kw["body"] = {**body, "script": script}
+            stamped = _SETS_TRIAGE.sub(lambda m: _STAMP + m.group(0), str(script["source"]))
+            kw["body"] = {**body, "script": {**script, "params": params, "source": stamped}}
             if args:  # the index, given by position
                 kw["index"], args = args[0], args[1:]
-            index = self._into_confirmed(kw.get("index", ""))
-            if index is None:
+            parts = self._into_confirmed(kw.get("index", ""))
+            if not parts:
                 return dict(_NOTHING_WRITTEN)
-            kw["index"] = index
+            if len(parts) > 1 and kw.get("wait_for_completion") is False:
+                raise ValueError("a stamp run as a task is sent one part at a time")
+            self.sent = True
+            replies = [self._client.update_by_query(*args, **{**kw, "index": p}) for p in parts]
+            return replies[0] if len(replies) == 1 else _merged(replies)
         return self._client.update_by_query(*args, **kw)
 
 

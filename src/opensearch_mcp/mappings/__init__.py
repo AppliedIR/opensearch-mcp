@@ -372,6 +372,14 @@ class _Limited:
         return entry
 
 
+def _mapped_as(index_fields, field: str, wanted: dict) -> bool:
+    """Whether an index's get_field_mapping entry maps `field` with `wanted`'s type:
+    present as text (or any other type) is not mapped as wanted."""
+    found = (((index_fields or {}).get("mappings") or {}).get(field) or {}).get("mapping") or {}
+    leaf = found.get(field.rsplit(".", 1)[-1]) or {}
+    return isinstance(leaf, dict) and leaf.get("type") == wanted.get("type")
+
+
 def put_stamp_fields(
     client, audit=None, indices: str = "", props=None, limit=dict, mark_cut=False, lacking=False
 ) -> dict[str, Any]:
@@ -382,8 +390,10 @@ def put_stamp_fields(
     request's own limit; one it raises for isn't sent, and fails with its reason.
     `mark_cut` marks a timed-out index to be tried again, and names the time
     limit's cut (_Limited.failed); the server's install sets it when given a limit.
-    `lacking`: first read which indices map every field already (`present`), and
-    map only the others; `listed`, the indices found (both kept only with `lacking`,
+    `lacking`: first read which indices map every field already with its type
+    (`present`), and map only the others (one that has it as another type, such as
+    text, is sent the mapping too, and the cluster refuses it, naming the conflict);
+    `listed`, the indices found (both kept only with `lacking`,
     so the install's reply is as before). With `lacking`, `unconfirmed`
     says why no index could be confirmed when the listing failed, named none, or the
     read failed: then none is mapped."""
@@ -422,7 +432,7 @@ def put_stamp_fields(
         if isinstance(got, dict):
             present = [
                 n for n in listed
-                if all(f in ((got.get(n) or {}).get("mappings") or {}) for f in props)
+                if all(_mapped_as(got.get(n), f, props[f]) for f in props)
             ]  # fmt: skip
         results.update(listed=listed, present=present)
     unread = "unconfirmed" in results  # none is mapped: which ones lack it isn't known

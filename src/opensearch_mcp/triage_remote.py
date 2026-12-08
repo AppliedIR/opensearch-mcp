@@ -154,27 +154,76 @@ def _probe_limit(by, refresh_left: float) -> dict:
     return {"request_timeout": TimeLeft(left)}
 
 
-def _unstamped(withheld, why: str | None = None) -> dict:
+def _unstamped(stamping, mapped_failed: list) -> dict | None:
     """The run's entry for the case's indices (or index expressions, when none could
-    be listed) it sent no stamp to: their checked-value field wasn't confirmed mapped
-    keyword, and a stamp would have mapped it as text. `why`: what kept the run from
-    confirming any index."""
-    names = sorted(withheld)
-    what = (
-        f"{why}, so it couldn't confirm the triage value field is mapped keyword on the "
-        "indices named here, and wrote no stamp to them"
-        if why
-        else f"{len(names)} of the case's indices got no stamp this run: their triage "
-        "value field couldn't be mapped keyword this run (each one's reason is in _mapped)"
-    )
-    return {
+    be listed) it sent no stamp to, from its stamping client (ops.StampingClient):
+    those whose checked-value field it couldn't confirm mapped keyword, with the
+    cluster's answer to each one's mapping request that it refused or left
+    unanswered (`mapped_failed`, the run's _mapped), and those made after its
+    listing. None when there are none."""
+    withheld, later = stamping.withheld, stamping.later
+    if not (withheld or later or stamping.unchecked):
+        return None
+    errors = {
+        m["index"]: m.get("error", "")
+        for m in mapped_failed
+        if isinstance(m, dict) and m.get("index") in withheld
+        and not str(m.get("error", "")).startswith("not started")
+    }  # fmt: skip
+    parts = []
+    if stamping.unconfirmed:
+        parts.append(
+            f"{stamping.unconfirmed}, so it couldn't confirm the triage value field is "
+            "mapped keyword on the indices named here, and wrote no stamp to them"
+        )
+    elif withheld:
+        parts.append(
+            f"{len(withheld)} of the case's indices got no stamp this run: their triage "
+            "value field couldn't be mapped keyword this run (each one's reason is in _mapped)"
+        )
+    if errors:
+        parts.append(
+            f"the cluster refused or didn't answer the mapping on {len(errors)} of them, "
+            "each named with its answer in mapping_errors"
+        )
+    if later:
+        parts.append(
+            f"{len(later)} were made after the run listed the case's indices, so it sent "
+            "them no stamp"
+        )
+    if stamping.unchecked:
+        parts.append(
+            "the run couldn't list the case's indices again at its end to find any made "
+            f"during it ({stamping.unchecked}), and any such index got no stamp"
+        )
+    entry = {
         "status": "incomplete",
-        "indices": names,
+        "indices": sorted(withheld | later),
         "reason": (
-            f"{what}. A stamp into an index without that mapping would map the field as "
-            "text for good. A later run stamps each of them once it's mapped"
+            "; ".join(parts) + ". A stamp into an index without the triage value field "
+            "mapped keyword would map it as text for good. A later run stamps each of them "
+            "once it's mapped"
         ),
     }
+    if errors:
+        entry["mapping_errors"] = errors
+    return entry
+
+
+def _look_again(stamping, run, by) -> None:
+    """List the case's indices again at the run's end, once it has sent a stamp, so
+    those made during the run (never stamped: a stamp names its indices) are named.
+    `by`: the time limit the listing keeps to; none, the client's own."""
+    from opensearch_mcp.case_scope import ScopeTimeLimit, _index_names
+
+    if not stamping.sent or not stamping.every or run.unanswered is not None:
+        return
+    try:
+        names = _index_names(stamping, stamping.every, by)
+    except ScopeTimeLimit as e:
+        stamping.look_again(None, f"the tool call's time limit: {e}")
+        return
+    stamping.look_again(names, "the listing failed")
 
 
 def _cut(by, e: Exception) -> str | None:
@@ -384,8 +433,12 @@ def enrich_remote(
     held: list = []  # the run's stamping client, once made
     with watch_run() as run:
         results = _enrich(client, case_id, on_progress, audit, deadline, write_deadline, run, held)
-    if held and held[0].withheld and isinstance(results, dict):
-        results["_unstamped"] = _unstamped(held[0].withheld, held[0].unconfirmed)
+        if held and isinstance(results, dict) and "error" not in results:
+            _look_again(held[0], run, write_deadline if write_deadline is not None else deadline)
+    if held and isinstance(results, dict):
+        entry = _unstamped(held[0], results.get("_mapped") or [])
+        if entry:
+            results["_unstamped"] = entry
     return results
 
 
@@ -514,6 +567,7 @@ def _enrich(client, case_id, on_progress, audit, deadline, write_deadline, run, 
         mapped.get("listed", []),
         set(mapped.get("present", [])) | set(mapped["patched"]),
         mapped.get("unconfirmed"),
+        every,
     )
     if _ended(results, run, case_id, "mapping the checked-value field"):
         return results
@@ -1204,7 +1258,18 @@ def _ubq_to_completion(
     time.monotonic() value) ends the wait and each request at it as well. `by`
     is stricter, for a stamp write: one its first poll would cut doesn't
     start, every request it makes ends by it, and one it stops raises _TimeLimit.
-    answered (an _Answers) gets the documents it left on a version conflict."""
+    answered (an _Answers) gets the documents it left on a version conflict.
+    A stamp the client sends in parts (ops.StampingClient.stamp_targets) runs one
+    part after another, each its own task; one sent to no index writes nothing."""
+    from opensearch_mcp.ops import StampingClient
+
+    if isinstance(client, StampingClient):
+        parts = client.stamp_targets(index, body)
+        if len(parts) != 1:
+            return sum(
+                _ubq_to_completion(client, part, body, wait, poll, deadline, by, answered, **kw)
+                for part in parts
+            )
     if by is not None:
         if by - time.monotonic() < poll + 1:  # the cut below, at its first poll
             raise _TimeLimit(_NOT_STARTED)
