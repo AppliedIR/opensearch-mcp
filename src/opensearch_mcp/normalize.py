@@ -324,6 +324,18 @@ def _port(value, record) -> int | None:
     return port
 
 
+def _signature_valid(value, record) -> bool | None:
+    """ECS code_signature.valid from Sysmon's Signed (a signature is present)
+    and SignatureStatus (whether it verified): true only for a signature whose
+    status is Valid, since ECS valid is a signature verified against the
+    file's content; false for no signature or one that failed. None when
+    Signed is neither true nor false."""
+    signed = {"true": True, "false": False}.get(str(value).strip().lower())
+    if signed is None:
+        return None
+    return signed and str(record.get("SignatureStatus", "")).strip().lower() == "valid"
+
+
 _SYSMON = "Microsoft-Windows-Sysmon/Operational"
 # a record's user names that no user.* field carries but related.user holds:
 # 4624's Subject, the account that reported the logon (MSL4624)
@@ -407,6 +419,7 @@ _TRANSFORMS = {
     "direction": lambda v: {"true": "egress", "false": "ingress"}.get(str(v).strip().lower()),
     "port": _port,  # reads the record's IpAddress too
     "invocation_details": _invocation_details,
+    "signature_valid": _signature_valid,  # reads the record's SignatureStatus too
     "const": None,  # the row's sources are the value, always a list
 }
 # A DOMAIN\name split's two halves come from one source: the first the record
@@ -417,7 +430,7 @@ _PARAMETERISED = {"kv": _kv, "hashes": _hash, "ctx": _ctx, "ctx_remote": _ctx_re
 # The transforms that also read the record's other items: kvctx (800's context
 # block, read against the pipeline's command line, the first item)
 _RECORD_PARAMETERISED = {"kvctx": lambda key, v, record: _kv_context(key, v, record.get("param1"))}
-_TAKES_RECORD: set = {_port}
+_TAKES_RECORD: set = {_port, _signature_valid}
 
 
 def _code_text(table: dict, value) -> str | None:
