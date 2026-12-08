@@ -1046,7 +1046,11 @@ def test_a_script_blocks_raw_text_stays_as_stored():
 @pytest.mark.parametrize("eid", [1, 3, 13])
 def test_a_sysmon_id_given_rows_writes_what_it_wrote_before(eid):
     doc = normalize_event(_sysmon(eid, _BASE_DATA))
-    got = {f: v for f, v in doc.items() if f not in HEADER | CONSTANT | RAW}
+    got = {
+        f: v
+        for f, v in doc.items()
+        if f not in HEADER | CONSTANT | RAW | {"event.category", "event.type"}
+    }
     assert got == {**_BASE_ROWS, **_BASE_DERIVED}
 
 

@@ -25,7 +25,10 @@ from unittest.mock import MagicMock, patch
 import pytest
 from test_evtx_ecs_parity import AUD, DERIVE_ROWS, DERIVED, MSOBJS, TYPES, _typed
 from test_evtx_ecs_parity import ROWS as PARITY_ROWS
+from test_evtx_sysmon_census import _FILE_HASH as SYSMON_FILE_HASH
 from test_evtx_sysmon_census import CASES as SYSMON_CASES
+from test_evtx_sysmon_census import KIND as SYSMON_KIND
+from test_evtx_sysmon_census import VALUES as SYSMON_VALUES
 from test_evtx_sysmon_census import _record as _sysmon_record
 from test_evtx_sysmon_census import _sysmon
 
@@ -1201,10 +1204,40 @@ def test_a_keyed_sysmon_id_takes_that_field_only_from_its_own_source(eid):
     assert sorted(f for f in _OWN_SOURCE[eid] if f in doc) == []
 
 
-# the rows above and the census's each expect a value from a Sysmon row
-PARITY_ROWS = [*PARITY_ROWS, *SYSMON_KEPT,
+# every id the census knows has rows of its own, so the shared Sysmon rows
+# reach only an id the table doesn't know: it takes them as every id once did
+_SHARED_SOURCES = ("QueryStatus", "Details", "ProcessGuid", "ProcessId", "SourceIp",
+                   "DestinationIp", "DestinationPort", "TargetObject", "QueryName",
+                   "SourcePort", "SourceHostname", "DestinationHostname", "Protocol",
+                   "Hash")  # fmt: skip
+_UNKEYED = _sysmon(255, {**{n: SYSMON_VALUES[n] for n in _SHARED_SOURCES}, "RuleName": "r1"})
+_SHARED = {"sysmon.dns.status": "ERROR_SUCCESS", "registry.data.type": "REG_DWORD",
+           "registry.data.strings": ["1"], "process.entity_id": _GUID, "process.pid": 4321,
+           "rule.name": "r1", "source.ip": SYSMON_VALUES["SourceIp"],
+           "destination.ip": SYSMON_VALUES["DestinationIp"], "destination.port": 443,
+           "registry.path": SYSMON_VALUES["TargetObject"], "registry.value": "Value",
+           "dns.question.name": SYSMON_VALUES["QueryName"], "source.port": 49712,
+           "source.domain": SYSMON_VALUES["SourceHostname"],
+           "destination.domain": SYSMON_VALUES["DestinationHostname"],
+           "network.transport": "tcp", **SYSMON_FILE_HASH}  # fmt: skip
+SYSMON_UNKEYED = [(f"sysmon-unkeyed-{field}", _UNKEYED, field, want)
+                  for field, want in _SHARED.items()]  # fmt: skip
+
+
+@pytest.mark.parametrize("rec, field, want", [r[1:] for r in SYSMON_UNKEYED],
+                         ids=[r[0] for r in SYSMON_UNKEYED])  # fmt: skip
+def test_a_sysmon_id_without_rows_of_its_own_takes_the_shared_sysmon_rows(rec, field, want):
+    assert normalize_event(rec).get(field, ABSENT) == want
+
+
+# the rows above and the census's each expect a value from a Sysmon row: its
+# own fields, and its ECS category and type
+PARITY_ROWS = [*PARITY_ROWS, *SYSMON_KEPT, *SYSMON_UNKEYED,
                *[(f"sysmon-{e}-{f}", _sysmon_record(e), f, w)
-                 for e, f, w in SYSMON_CASES]]  # fmt: skip
+                 for e, f, w in SYSMON_CASES],
+               *[(f"sysmon-{e}-{f}", _sysmon_record(e), f, w)
+                 for e, (category, kind) in SYSMON_KIND.items()
+                 for f, w in (("event.category", category), ("event.type", kind))]]  # fmt: skip
 TYPES = {**TYPES, "process.parent.command_line": "text", "process.thread.id": "long",
          "file.code_signature.valid": "boolean", "sysmon.file.archived": "boolean",
          "sysmon.file.is_executable": "boolean"}  # fmt: skip
