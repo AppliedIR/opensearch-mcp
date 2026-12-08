@@ -122,10 +122,11 @@ _CONTEXT_INFO_TAIL = ["Engine Version", "Runspace ID", "Pipeline ID", "Command N
 def _context_info(value) -> dict:
     """Each key of a ContextInfo block to its value, its line ends as LF first.
     The lines before the host's command line (Host Application, which can span
-    lines) give their keys' values, the first line naming a key. The block is
-    complete when its last eleven lines are the eleven keys (_CONTEXT_INFO_TAIL),
-    one each, in that order: then the command line runs from its own line up to
-    them, and each of the eleven takes its value from its own line. In any
+    lines) give their own keys' values, the first line naming a key, and never
+    one of the eleven keys after it (_CONTEXT_INFO_TAIL). The block is complete
+    when it has a command line and its last eleven lines are the eleven keys,
+    one each, in that order: then the command line runs from its own line up
+    to them, and each of the eleven takes its value from its own line. In any
     other block the eleven have no value and the command line is the rest of
     the block. So a line inside the command line naming one of the eleven is
     the command line's, and each of the eleven is read only from a complete
@@ -133,7 +134,8 @@ def _context_info(value) -> dict:
     lines = str(value).replace("\r\n", "\n").rstrip().split("\n")
     names = [_kv_name(line) for line in lines]
     span = next((i for i, n in enumerate(names) if n == _CONTEXT_SPAN), None)
-    out = _kv_head(lines[:span], names[:span])
+    head = [None if n in _CONTEXT_INFO_TAIL else n for n in names[:span]]
+    out = _kv_head(lines[:span], head)
     if span is None:
         return out
     tail = len(lines) - len(_CONTEXT_INFO_TAIL)
