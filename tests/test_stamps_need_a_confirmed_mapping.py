@@ -22,8 +22,11 @@ import pytest
 from opensearchpy.exceptions import ConnectionError, ConnectionTimeout, RequestError
 from test_triage_every_value import Mapped, _background, gateway  # noqa: F401
 
+from opensearch_mcp import ops
 from opensearch_mcp import server as srv
 from opensearch_mcp import triage_remote as tr
+from opensearch_mcp import write_context as wc
+from opensearch_mcp.client import TimeLeft, cut_by_time_limit
 
 pytestmark = pytest.mark.stamp_gate  # the real check of which indices a stamp may go into
 
@@ -52,24 +55,33 @@ class OldIndices(Mapped):
     already mapped text is refused, as OpenSearch refuses it. A stamp written into
     an index with no mapping for the field maps it text. The refresh takes
     `refresh` seconds. The names in `made_mid_run` are made when the first stamp
-    write comes, with no mapping for the field (an operator's template without it)."""
+    write comes, those in `made_after_listing` just after the run lists the case's
+    indices, each with no mapping for the field (an operator's template without
+    it). `names`: the indices, in place of the `k` registry ones."""
 
-    def __init__(self, clock, k, each, refresh, **kw):
+    def __init__(self, clock, k, each, refresh, names=None, **kw):
         super().__init__(clock=clock, **kw)
-        self.names = [f"case-c1-registry-h{i:02d}" for i in range(k)]
+        self.names = list(names) if names else [f"case-c1-registry-h{i:02d}" for i in range(k)]
         self.mappings: dict[str, str | None] = dict.fromkeys(self.names)
         self.each, self.refresh_takes = each, refresh
         self.writes: list[tuple[str, list[str], list[str]]] = []  # (expression, reached, unmapped)
         self.made_mid_run: list[str] = []
-        self.cat.indices.side_effect = lambda **kw: self._log(
-            "list", kw, [{"index": n} for n in _covered(kw["index"], self.names)]
-        )
+        self.made_after_listing: list[str] = []
+        self.cat.indices.side_effect = self._list
         self.indices.get.side_effect = lambda index, **kw: {
             n: {} for n in _covered(index, self.names)
         }
         self.indices.put_mapping.side_effect = self._put
         self.indices.get_field_mapping.side_effect = self._fields
         self.indices.refresh.side_effect = self._refresh
+
+    def _list(self, **kw):
+        answer = [{"index": n} for n in _covered(kw["index"], self.names)]
+        for n in self.made_after_listing:
+            self.names.append(n)
+            self.mappings[n] = None
+        self.made_after_listing = []
+        return self._log("list", kw, answer)
 
     def _refresh(self, **kw):
         self.clock.t += self.refresh_takes
@@ -108,7 +120,9 @@ class OldIndices(Mapped):
 def old_indices(gateway, monkeypatch):
     """A background run's cluster of old indices, the case's names its patterns."""
     monkeypatch.setattr(tr, "_index", lambda ix, at="", deadline=None: f"case-c1-{at}*")
-    return lambda k, each, refresh: OldIndices(gateway["clock"], k, each, refresh, n=10)
+    return lambda k, each, refresh, **kw: OldIndices(
+        gateway["clock"], k, each, refresh, n=10, **kw
+    )
 
 
 def test_no_stamp_goes_into_an_index_whose_mapping_the_run_did_not_confirm(old_indices):
@@ -253,3 +267,80 @@ def test_a_stamp_to_more_names_than_one_request_line_holds_is_sent_in_parts(old_
     stamped = {n for _, reached, _ in cluster.writes for n in reached}
     assert stamped == set(cluster.names), sorted(set(cluster.names) - stamped)
     assert "_unstamped" not in res, res["_unstamped"]
+
+
+def test_a_run_whose_hits_are_only_in_an_index_made_after_its_listing_is_not_complete(
+    old_indices,
+):
+    """The run lists and confirms one index no stamp of it reaches; its hits are in
+    an evtx index made just after the listing. No stamp is sent anywhere, yet the
+    run lists the case's indices again at its end, names that index, and isn't
+    complete."""
+    cluster = old_indices(0, 0.3, 1, names=["case-c1-lnk-h1"])
+    cluster.made_after_listing = ["case-c1-evtx-h9"]
+    status, res = _status("background", cluster)
+    assert all(not reached for _, reached, _ in cluster.writes), cluster.writes
+    assert cluster.mappings["case-c1-evtx-h9"] is None, cluster.mappings
+    assert status == "incomplete", res
+    assert res["_unstamped"]["indices"] == ["case-c1-evtx-h9"], res.get("_unstamped")
+
+
+def test_an_index_under_the_case_s_own_prefix_made_during_a_pre_064_run_is_named(
+    old_indices, tmp_path, monkeypatch
+):
+    """A case with only pre-0.6.4 indices (`case-c1-*`): the run's scope leaves out the
+    case's own prefix, which matches nothing yet. An index made under it during the
+    run gets no stamp, and the listing at the run's end, over every pattern of the
+    case, names it: the run isn't complete."""
+    case = tmp_path / "c1"
+    case.mkdir()
+    yaml = "case_id: c1\ncase_uuid: 0123456789ab0123456789ab01234567\nnaming_version: 1\n"
+    (case / "CASE.yaml").write_text(yaml)
+    monkeypatch.setattr(wc, "case_dir_for", lambda cid: case if cid == "c1" else None)
+    cluster = old_indices(5, 0.3, 1)
+    cluster.made_after_listing = ["case-0123456789ab-evtx-0"]
+    status, res = _status("background", cluster)
+    assert cluster.mappings["case-0123456789ab-evtx-0"] is None, cluster.writes
+    assert status == "incomplete", res
+    assert res["_unstamped"]["indices"] == ["case-0123456789ab-evtx-0"], res.get("_unstamped")
+
+
+STAMP = {"query": {"match_all": {}}, "script": {"source": "ctx._source['triage.verdict'] = 'x'"}}
+
+
+def test_a_stamp_in_parts_near_the_time_limit_ends_within_it(gateway):
+    """A stamp to 300 names goes in parts. With 2 s of the time limit left and a
+    cluster that answers each request in 1.5 s, the second part would have 0.5 s:
+    it isn't sent. The call ends within the limit, as the time limit's cut, and the
+    names no part reached are left unstamped, the run incomplete."""
+    clock = gateway["clock"]
+    names = [f"case-c1-registry-h{i:03d}" for i in range(300)]
+
+    class Slow:  # answers each request in 1.5 s, or times out at its request limit
+        sent: list = []
+
+        def update_by_query(self, index, body, request_timeout=None, **kw):
+            self.sent.append(index)
+            took = min(1.5, float(request_timeout))
+            clock.t += took
+            if took < 1.5:
+                raise ConnectionTimeout("TIMEOUT", "timed out", None)
+            return {"updated": 1, "failures": []}
+
+    slow = Slow()
+    stamping = ops.StampingClient(slow, "op-1")
+    stamping.confirm(names, names)
+    start = clock.t
+    err = None
+    try:
+        stamping.update_by_query(
+            index="case-c1-registry*", body=STAMP, request_timeout=TimeLeft(2, start + 2)
+        )
+    except Exception as e:
+        err = e
+    assert clock.t - start <= 2, (clock.t - start, len(slow.sent))
+    assert err is not None and cut_by_time_limit(err), err
+    entry = tr._unstamped(stamping, [])
+    left = set(names) - {n for part in slow.sent for n in part.split(",")}
+    assert left and entry["status"] == "incomplete", entry
+    assert set(entry["indices"]) == left, entry
