@@ -355,6 +355,12 @@ def _code_text(table: dict, value) -> str | None:
     return table.get(_num(value))
 
 
+def _code_named(table: dict, value):
+    """The text a cited table gives a numeric code; a code the table lacks, or
+    a value that isn't a code, as written."""
+    return table.get(_num(value), value)
+
+
 def _flag_names(table: dict, value) -> list[str] | None:
     """The names of the bits a numeric value sets, in the cited table's
     order, else None. A set bit the table lacks gives no name."""
@@ -380,7 +386,12 @@ def _token_texts(table: dict, value) -> str | list[str] | None:
 
 # The transforms whose parameter names a cited constant table, as
 # name:table (mappings/evtx_const_<table>.tsv)
-_TABLE_TRANSFORMS = {"code": _code_text, "flags": _flag_names, "tokens": _token_texts}
+_TABLE_TRANSFORMS = {
+    "code": _code_text,
+    "named": _code_named,
+    "flags": _flag_names,
+    "tokens": _token_texts,
+}
 
 
 def _transform(name: str):

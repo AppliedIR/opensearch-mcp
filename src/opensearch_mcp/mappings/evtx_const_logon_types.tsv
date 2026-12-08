@@ -1,0 +1,13 @@
+code	text	cite
+0	System	MSL4624
+2	Interactive	MSL4624
+3	Network	MSL4624
+4	Batch	MSL4624
+5	Service	MSL4624
+7	Unlock	MSL4624
+8	NetworkCleartext	MSL4624
+9	NewCredentials	MSL4624
+10	RemoteInteractive	MSL4624
+11	CachedInteractive	MSL4624
+12	CachedRemoteInteractive	MSL4624
+13	CachedUnlock	MSL4624
