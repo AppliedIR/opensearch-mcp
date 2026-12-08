@@ -639,9 +639,9 @@ _END = ("\n\tEngineVersion=5\n\tRunspaceId=r\n\tPipelineId=\n\tCommandName=\n\tC
 
 # a PowerShell 4100/4103 ContextInfo block: "Key = Value" lines with CRLF ends, the
 # host's command line (Host Application) up to the eleven lines it ends with
-def _ci(app="x", connected=""):
+def _ci(app="x", connected="", script=""):
     tail = [("Engine Version", "5"), ("Runspace ID", "r"), ("Pipeline ID", "4"),
-            ("Command Name", "Get-Item"), ("Command Type", "Cmdlet"), ("Script Name", ""),
+            ("Command Name", "Get-Item"), ("Command Type", "Cmdlet"), ("Script Name", script),
             ("Command Path", ""), ("Sequence Number", "21"), ("User", "EXAMPLE\\user"),
             ("Connected User", connected), ("Shell ID", "Microsoft.PowerShell")]  # fmt: skip
     head = "        Severity = Informational\r\n        Host Name = ConsoleHost\r\n"
@@ -654,20 +654,31 @@ def _ci(app="x", connected=""):
 
 _CI_PLANT = "a\r\n        Engine Version = 9\r\n        Shell ID = evil"
 # blocks whose lines after the command line vary: a key missing, two keys
-# swapped, keys no block writes (one between the eleven, one after them)
+# swapped, keys no block writes (one between the eleven, one after them). Each
+# names a script and a Connected User, so their absence is seen
+_CI_NAMED = {"connected": "EXAMPLE\\admin", "script": "C:\\example\\a.ps1"}
+_CI_FULL = _ci(**_CI_NAMED)
 _CI_DROP = "        Command Name = Get-Item\r\n"
-_CI_MISSING = _ci().replace(_CI_DROP, "")
-_CI_SWAPPED = (_ci().replace("Engine Version = 5", "@")
+_CI_MISSING = _CI_FULL.replace(_CI_DROP, "")
+_CI_SWAPPED = (_CI_FULL.replace("Engine Version = 5", "@")
                .replace("Shell ID = Microsoft.PowerShell", "Engine Version = 5")
                .replace("@", "Shell ID = Microsoft.PowerShell"))  # fmt: skip
-_CI_EXTRA = (_ci().replace("Pipeline ID = 4\r\n", "Pipeline ID = 4\r\n        Foo Bar = 1\r\n")
+_CI_EXTRA = (_CI_FULL.replace("Pipeline ID = 4\r\n", "Pipeline ID = 4\r\n        Foo Bar = 1\r\n")
              + "        Baz = 2\r\n")  # fmt: skip
 _CI_SHORT = "        Host Application = a\r\n        Engine Version = 5\r\n"
+_CI_PLANT_DROP = _ci(app=_CI_PLANT, **_CI_NAMED).replace(_CI_DROP, "")
 # a block lacking its own User line whose command line ends in one; a whole
 # block whose command line holds lines naming two of the eleven
-_CI_USER_DROP = (_ci(app="x\r\n        User = evil")
+_CI_USER_DROP = (_ci(app="x\r\n        User = evil", **_CI_NAMED)
                  .replace("        User = EXAMPLE\\user\r\n", ""))  # fmt: skip
 _CI_USER_WHOLE = _ci(app="x\r\n        User = evil\r\n        Shell ID = evil")
+# a block with no command line line; a whole block whose lines before the
+# command line name one of the eleven
+_CI_NO_APP = _CI_FULL.replace("        Host Application = x\r\n", "")
+_CI_HEAD_USER = _CI_FULL.replace(
+    "        Host Name = ConsoleHost\r\n", "        Host Name = h\r\n        User = EVIL\\x\r\n"
+)
+_CI_NOT_WHOLE = [_CI_MISSING, _CI_SWAPPED, _CI_EXTRA, _CI_PLANT_DROP, _CI_USER_DROP, _CI_NO_APP]
 
 
 def _ci_rest(block):
@@ -754,10 +765,8 @@ TRANSFORMS = [
     ("ctx:Host Application", _CI_MISSING, _ci_rest(_CI_MISSING)),
     ("ctx:Command Name", _CI_MISSING, None), ("ctx:Engine Version", _CI_MISSING, None),
     ("ctx:User", _CI_MISSING, None), ("ctx:Host Name", _CI_MISSING, "ConsoleHost"),
-    ("ctx:Host Application", _ci(app=_CI_PLANT).replace(_CI_DROP, ""),
-     _ci_rest(_ci(app=_CI_PLANT).replace(_CI_DROP, ""))),
-    ("ctx:Engine Version", _ci(app=_CI_PLANT).replace(_CI_DROP, ""), None),
-    ("ctx:Shell ID", _ci(app=_CI_PLANT).replace(_CI_DROP, ""), None),
+    ("ctx:Host Application", _CI_PLANT_DROP, _ci_rest(_CI_PLANT_DROP)),
+    ("ctx:Engine Version", _CI_PLANT_DROP, None), ("ctx:Shell ID", _CI_PLANT_DROP, None),
     ("ctx:Host Application", _CI_SWAPPED, _ci_rest(_CI_SWAPPED)),
     ("ctx:Engine Version", _CI_SWAPPED, None), ("ctx:Shell ID", _CI_SWAPPED, None),
     ("ctx:Host Application", _CI_EXTRA, _ci_rest(_CI_EXTRA)),
@@ -773,6 +782,21 @@ TRANSFORMS = [
     ("ctx:Shell ID", _CI_USER_WHOLE, "Microsoft.PowerShell"),
     ("ctx:Host Application", _CI_USER_WHOLE,
      "x\n        User = evil\n        Shell ID = evil"),
+    # a whole block's script and Connected User; no other block gives either,
+    # nor a remote session's User
+    ("ctx:Script Name", _CI_FULL, "C:\\example\\a.ps1"),
+    ("ctx:Connected User", _CI_FULL, "EXAMPLE\\admin"),
+    ("ctx_remote:User", _CI_FULL, "EXAMPLE\\user"),
+    *[(f"ctx:{key}", block, None) for block in _CI_NOT_WHOLE
+      for key in ("Script Name", "Connected User", "User")],
+    *[("ctx_remote:User", block, None) for block in _CI_NOT_WHOLE],
+    # no command line: no value for it or the eleven; the lines before it as ever
+    ("ctx:Host Application", _CI_NO_APP, None), ("ctx:Shell ID", _CI_NO_APP, None),
+    ("ctx:Engine Version", _CI_NO_APP, None), ("ctx:Host Name", _CI_NO_APP, "ConsoleHost"),
+    # the lines before the command line give only their own keys: the eleven
+    # come from the block's own lines
+    ("ctx:User", _CI_HEAD_USER, "EXAMPLE\\user"), ("ctx:User|name", _CI_HEAD_USER, "user"),
+    ("ctx:Host Name", _CI_HEAD_USER, "h"),
     # a remote session's value: only when the block names a Connected User
     ("ctx_remote:User", _ci(), None),
     ("ctx_remote:User", _ci(connected="EXAMPLE\\admin"), "EXAMPLE\\user"),

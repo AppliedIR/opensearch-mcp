@@ -1095,30 +1095,42 @@ ROWS += [
 ]  # fmt: skip
 # 4103's ContextInfo lines after the command line give their fields only from a
 # whole block: its last eleven lines the eleven keys, one each, in the measured
-# order. Any other block (a key missing, two swapped, a key no block writes, or
-# the block's own User line missing and its command line ending in one) gives
-# none of those fields, and its command line runs to the block's end; the lines
-# before the command line, the header's SID and the Payload are read as ever
-_CTX_MISSING = _context().replace("        Command Name = Get-Item\r\n", "")
-_CTX_SWAPPED = (_context().replace("Pipeline ID = 4", "@")
+# order. Any other block (a key missing, two swapped, a key no block writes, the
+# block's own User line missing and its command line ending in one, or no
+# command line at all) gives none of those fields, and its command line runs to
+# the block's end. The lines before the command line give only their own keys,
+# never one of the eleven; the header's SID and the Payload are read as ever.
+# Each block names a script and a Connected User, so every field they make
+# (file.*, source.user.*, destination.user.*) is seen absent
+_CTX_FULL = _context(connected="EXAMPLE\\admin", script="C:\\example\\a.ps1")
+_CTX_MISSING = _CTX_FULL.replace("        Command Name = Get-Item\r\n", "")
+_CTX_SWAPPED = (_CTX_FULL.replace("Pipeline ID = 4", "@")
                 .replace("Shell ID = Microsoft.PowerShell", "Pipeline ID = 4")
                 .replace("@", "Shell ID = Microsoft.PowerShell"))  # fmt: skip
-_CTX_EXTRA = (_context().replace("        Pipeline ID", "        Foo = 1\r\n        Pipeline ID")
+_CTX_EXTRA = (_CTX_FULL.replace("        Pipeline ID", "        Foo = 1\r\n        Pipeline ID")
               + "        Bar Baz = 2\r\n")  # fmt: skip
-_CTX_USER_DROP = (_context(app=_PS_APP + "\r\n        User = evil")
+_CTX_USER_DROP = (_context(connected="EXAMPLE\\admin", script="C:\\example\\a.ps1",
+                           app=_PS_APP + "\r\n        User = evil")
                   .replace("        User = EXAMPLE\\user\r\n", ""))  # fmt: skip
+_CTX_NO_APP = _CTX_FULL.replace(f"        Host Application = {_PS_APP}\r\n", "")
 _CTX_TAIL_FIELDS = {"powershell.engine.version", "powershell.runspace_id",
                     "powershell.pipeline_id", "powershell.command.name",
                     "powershell.command.type", "event.sequence", "powershell.id", "user.name",
-                    "user.domain", "related.user"}  # fmt: skip
+                    "user.domain", "related.user", *_P4103_REMOTE_WANT}  # fmt: skip
 _CTX_VARIED = {"missing": _CTX_MISSING, "swapped": _CTX_SWAPPED, "extra": _CTX_EXTRA,
-               "user-drop": _CTX_USER_DROP}  # fmt: skip
+               "user-drop": _CTX_USER_DROP, "no-app": _CTX_NO_APP}  # fmt: skip
 for _name, _ctx in _CTX_VARIED.items():
     _rec4103 = _ps(4103, {"ContextInfo": _ctx, "UserData": "", "Payload": _INVOKED})
-    _rest = _ctx.replace("\r\n", "\n").rstrip().partition("Host Application = ")[2]
+    _rest = _ctx.replace("\r\n", "\n").rstrip().partition("Host Application = ")[2] or None
     ROWS += [(f"ps-4103-ctx-{_name}-{f}", _rec4103, f,
               None if f in _CTX_TAIL_FIELDS else _rest if f == "process.command_line" else want)
-             for f, want in _P4103_WANT.items()]  # fmt: skip
+             for f, want in {**_P4103_WANT, **_P4103_REMOTE_WANT}.items()]  # fmt: skip
+# a whole block whose lines before the command line name one of the eleven: the
+# block's own line gives it
+_CTX_HEAD_USER = _CTX_FULL.replace("        Host ID", "        User = EVIL\\x\r\n        Host ID")
+_REC_HEAD_USER = _ps(4103, {"ContextInfo": _CTX_HEAD_USER, "UserData": "", "Payload": _INVOKED})
+ROWS += [(f"ps-4103-ctx-head-user-{f}", _REC_HEAD_USER, f, want)
+         for f, want in {**_P4103_WANT, **_P4103_REMOTE_WANT}.items()]  # fmt: skip
 # a whole block whose command line holds lines naming two of the eleven: each
 # field from the block's own line, those lines the command line's
 _CTX_WHOLE_APP = _PS_APP + "\r\n        User = evil\r\n        Shell ID = evil"
