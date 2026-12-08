@@ -522,20 +522,35 @@ def _in_place(cells) -> bool:
 _IN_PLACE_TARGETS = {c[3] for c in (_table_rows() or [[]])[1:] if _in_place(c)}
 # the message tokens as stored, each its own property of the template
 TOKEN_RAW = sorted({c[3] for c in (_table_rows() or [[]])[1:] if c[6:7] == ["tokens_raw"]})
+# the (provider, event id, field) a row may write though _derive writes the
+# field too: _derive fills these only from dns.question.name and file.path,
+# which these Sysmon events don't carry
+ROW_WRITTEN_DERIVED = {
+    ("Microsoft-Windows-Sysmon", "3", "network.protocol"),
+    ("Microsoft-Windows-Sysmon", "17", "file.name"),
+    ("Microsoft-Windows-Sysmon", "18", "file.name"),
+}
 
 
 def test_every_target_is_in_the_template_and_none_is_derived():
     """A {n} target is in the template when its own rule, ahead of the raw
     event-data rule, maps its fields; a target written in place takes the raw
-    event-data rule."""
+    event-data rule. A row writes no field _derive writes, but for the events
+    named above, where _derive leaves the row's value as it is."""
     rows = _table_rows()[1:]
     targets = {c[3] for c in rows if not _in_place(c)}
     absent = [t for t in targets if t not in TPROPS
               and _resolve(NARROW, t.replace("{n}", "0")) is None]  # fmt: skip
     in_place = {c[3] for c in rows if _in_place(c)}
     unruled = [t for t in in_place if t in TPROPS or _resolve(NARROW + [RAW], t) != RAW_MAPPING]
-    derived = (targets | in_place) & DERIVED
-    assert (sorted(absent), sorted(unruled), sorted(derived)) == ([], [], [])
+    derived = {(c[1], i, c[3]) for c in rows if c[3] in DERIVED for i in c[2].split(",")}
+    assert (sorted(absent), sorted(unruled), sorted(derived - ROW_WRITTEN_DERIVED)) == ([], [], [])
+    kept = []
+    for _, eid, field in sorted(ROW_WRITTEN_DERIVED):
+        doc = {**normalize_event(_sysmon_record(int(eid))), field: "row-value"}
+        normalize._derive(doc)
+        kept.append((eid, doc[field], sorted(doc.keys() & {"dns.question.name", "file.path"})))
+    assert kept == [(eid, "row-value", []) for _, eid, _ in sorted(ROW_WRITTEN_DERIVED)]
 
 
 # documents that between them reach every branch of _derive: the derivation
