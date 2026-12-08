@@ -1,0 +1,145 @@
+"""The test suite never reaches a live cluster.
+
+Each row runs pytest in a child process with this suite's conftest and settings, and
+HOME set to a stand-in for the user's own home: its .vhir/opensearch.yaml names a
+cluster on 127.0.0.1. Every row that could connect replaces the socket's connect with
+a stub that records the address and refuses, so no connection is ever made: the
+rows read what the stub, the guard or the child's report says."""
+
+from __future__ import annotations
+
+import os
+import socket
+import subprocess
+import sys
+from pathlib import Path
+
+import pytest
+
+ROOT = Path(__file__).resolve().parents[1]
+LIVE = "https://127.0.0.1:9200"  # the stand-in home's cluster, on the live port
+SCRATCH = "https://127.0.0.1:9201"  # a scratch cluster's address
+
+# A child test: the default client, every connect stubbed. It prints each address
+# a connect was attempted to, and the host the client was made for.
+CONNECTS = """
+import socket
+
+ATTEMPTS = []
+
+
+def stub(self, address):
+    ATTEMPTS.append(address)
+    raise ConnectionRefusedError("stub")
+
+
+def {name}():
+    real = socket.socket.connect
+    socket.socket.connect = stub
+    try:
+        from opensearch_mcp.client import get_client
+
+        try:
+            client = get_client()
+        except FileNotFoundError:
+            client = None
+        hosts = client.transport.hosts if client is not None else None
+        print("HOSTS", hosts)
+        if client is not None:
+            try:
+                client.info(request_timeout=1)
+            except Exception:
+                pass
+    finally:
+        socket.socket.connect = real
+    print("ATTEMPTS", ATTEMPTS)
+"""
+
+
+def _home(tmp_path: Path, host: str) -> Path:
+    home = tmp_path / "home"
+    (home / ".vhir").mkdir(parents=True)
+    (home / ".vhir" / "opensearch.yaml").write_text(f"host: {host}\nuser: u\npassword: p\n")
+    return home
+
+
+def _run(tmp_path: Path, body: str, *args: str, home: Path, **env: str):
+    """pytest in a child process: this suite's conftest and pyproject settings, a
+    test file of `body`, HOME `home`, and `env` added."""
+    test = tmp_path / "test_child.py"
+    test.write_text(body)
+    child = {k: v for k, v in os.environ.items() if not k.startswith("OPENSEARCH_MCP_")}
+    child.update(HOME=str(home), PYTHONPATH=str(ROOT / "tests"), **env)
+    for var in ("SUDO_USER", "VHIR_CASE_DIR", "VHIR_AUDIT_DIR"):
+        child.pop(var, None)
+    cmd = [
+        sys.executable, "-m", "pytest", "-q", "-s", "-p", "no:cacheprovider",
+        "-c", str(ROOT / "pyproject.toml"), "--rootdir", str(ROOT), "-p", "conftest",
+        str(test), *args,
+    ]  # fmt: skip
+    done = subprocess.run(
+        cmd, env=child, cwd=tmp_path, capture_output=True, text=True, timeout=120
+    )
+    return done.returncode, done.stdout + done.stderr
+
+
+def _ports(out: str) -> list:
+    line = next((x for x in out.splitlines() if x.startswith("ATTEMPTS ")), "")
+    return [port for port in (9200, 4508) if f", {port})" in line]
+
+
+def test_a_default_run_never_connects_to_the_cluster_the_user_s_home_names(tmp_path):
+    rc, out = _run(tmp_path, CONNECTS.format(name="test_child"), home=_home(tmp_path, LIVE))
+    assert rc == 0, out
+    assert "ATTEMPTS " in out, out
+    assert _ports(out) == [], out  # no connect to the live port was even attempted
+
+
+def test_the_cluster_tests_are_left_out_of_a_default_run(tmp_path):
+    body = "import pytest\n\n\n@pytest.mark.integration\ndef test_child():\n    pass\n"
+    rc, out = _run(tmp_path, body, home=_home(tmp_path, LIVE))
+    assert "1 deselected" in out and "passed" not in out, out
+
+
+@pytest.mark.parametrize("url", [LIVE, "http://127.0.0.1:4508"], ids=["9200", "4508"])
+def test_an_opt_in_naming_a_live_port_is_refused(tmp_path, url):
+    body = "def test_child():\n    pass\n"
+    home = _home(tmp_path, SCRATCH)
+    rc, out = _run(tmp_path, body, home=home, **_opt_in(url))
+    assert rc != 0 and "passed" not in out, out
+    assert "OPENSEARCH_MCP_TEST_URL" in out, out
+
+
+def test_an_opt_in_naming_the_cluster_the_user_s_home_names_is_refused(tmp_path):
+    body = "def test_child():\n    pass\n"
+    rc, out = _run(tmp_path, body, home=_home(tmp_path, SCRATCH), **_opt_in(SCRATCH))
+    assert rc != 0 and "passed" not in out, out
+    assert "OPENSEARCH_MCP_TEST_URL" in out, out
+
+
+def _opt_in(url: str) -> dict:
+    return {
+        "OPENSEARCH_MCP_INTEGRATION": "1",
+        "OPENSEARCH_MCP_TEST_URL": url,
+        "OPENSEARCH_MCP_TEST_USER": "u",
+        "OPENSEARCH_MCP_TEST_PASSWORD": "p",
+    }
+
+
+def test_the_cluster_tests_run_against_the_scratch_cluster_the_opt_in_names(tmp_path):
+    marked = "\n\n@pytest.mark.integration\ndef test_child():\n    _child()\n"
+    body = "import pytest\n" + CONNECTS.format(name="_child") + marked
+    home = _home(tmp_path, LIVE)
+    rc, out = _run(tmp_path, body, "-m", "integration", home=home, **_opt_in(SCRATCH))
+    assert rc == 0 and "1 passed" in out, out
+    hosts = next((x for x in out.splitlines() if x.startswith("HOSTS ")), "")
+    assert "'port': 9201" in hosts and "'port': 9200" not in hosts, out
+    assert _ports(out) == [], out
+
+
+def test_the_guard_refuses_a_connection_to_a_live_port():
+    """Checked first that the guard is in place, so no row here makes a real connect."""
+    assert getattr(socket.socket.connect, "test_guard", False), socket.socket.connect
+    for port in (9200, 4508):
+        with socket.socket() as s, pytest.raises(ConnectionRefusedError, match="test guard"):
+            s.connect(("127.0.0.1", port))
