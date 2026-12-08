@@ -1,0 +1,8 @@
+code	text	cite
+100	Service startup	MAN-EVENTLOG
+101	Event processing	MAN-EVENTLOG
+103	Service shutdown	MAN-EVENTLOG
+104	Log clear	MAN-EVENTLOG
+105	Log automatic backup	MAN-EVENTLOG
+108	System Abnormal Shutdown	MAN-EVENTLOG
+109	Service Usage Audit	MAN-EVENTLOG

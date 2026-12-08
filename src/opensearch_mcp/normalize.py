@@ -779,6 +779,9 @@ _TASK_TABLES: dict[str, dict] = {
     "PowerShell": load_constant_table(
         _MAPPINGS / "evtx_const_classic_powershell_tasks.tsv", _code
     ),
+    "Microsoft-Windows-Eventlog": load_constant_table(
+        _MAPPINGS / "evtx_const_eventlog_tasks.tsv", _code
+    ),
 }
 # The action a provider's event has, by event id, from its cited table: a Sysmon
 # event's title on Microsoft's Sysmon page. An id it lacks has no action

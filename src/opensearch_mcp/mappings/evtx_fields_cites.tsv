@@ -122,3 +122,4 @@ ECS817-NET	ECS	https://raw.githubusercontent.com/elastic/ecs/v8.17.0/schemas/net
 CAPTURE-SYSMON-SCHEMA	Measured file: the event schema Sysmon v15.22 prints with sysmon -s (schemaversion 4.91), sha256 f4ec71407ef35b269d9b000453054f205ab0ea0e275b8e277ba4919c1e4d1f0a: each event id's data field names
 IANA-DNS-RR	IANA	https://www.iana.org/assignments/dns-parameters#dns-parameters-4
 MAN-SEC	Provider manifest: Microsoft-Windows-Security-Auditing, Windows 10.0.26100 (wevtutil gp), sha256 f822e416933151b1b6dd5fa7a454fefd55187eb9440b6973644074c1e716ea1c: task and event messages
+MAN-EVENTLOG	Provider manifest: Microsoft-Windows-Eventlog, Windows 10.0.26300 (wevtutil gp), sha256 cc09a1a9af971e61f1e6f23088b5273abbf92bb4e3fa7c5e5c4efda644933517: task messages
