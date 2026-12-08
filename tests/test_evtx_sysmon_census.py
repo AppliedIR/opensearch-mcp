@@ -305,11 +305,22 @@ def test_only_a_network_connection_carries_a_direction(eid):
 
 # DestinationPortName (3) is the destination port's service name, the
 # connection's application protocol, lowercase in ECS; Sysmon writes "-" when
-# the port has no name
-@pytest.mark.parametrize("name, want", [("LLMNR", "llmnr"), ("netbios-ns", "netbios-ns"),
-                                        ("-", None)])  # fmt: skip
-def test_a_network_connection_names_its_protocol(name, want):
-    assert normalize_event(_record(3, DestinationPortName=name)).get("network.protocol") == want
+# the port has no name, and then the source port's name (SourcePortName) is
+# the protocol's, as on a connection to a named local port
+PORT_NAMES = [
+    ("LLMNR", "-", "llmnr"),
+    ("netbios-ns", "-", "netbios-ns"),
+    ("https", "ms-wbt-server", "https"),
+    ("-", "ms-wbt-server", "ms-wbt-server"),
+    ("-", "NetBIOS-SSN", "netbios-ssn"),
+    ("-", "-", None),
+]
+
+
+@pytest.mark.parametrize("destination, source, want", PORT_NAMES)
+def test_a_network_connection_names_its_protocol(destination, source, want):
+    record = _record(3, DestinationPortName=destination, SourcePortName=source)
+    assert normalize_event(record).get("network.protocol") == want
 
 
 # Signed (6, 7) says whether the file has a signature, SignatureStatus whether
@@ -335,6 +346,18 @@ def test_a_signature_is_valid_only_when_it_verified(eid, signed, status, want):
         want,
         status,
     )
+
+
+# IMPHASH as 32 zeros is Sysmon's placeholder for an image with no import hash,
+# no digest of the file: it fills no imphash field and no related.hash (the
+# raw Hashes value keeps it); the record's other hashes are still written
+@pytest.mark.parametrize("eid", [1, 6, 7, 27, 29])
+def test_an_all_zero_imphash_is_not_a_hash(eid):
+    doc = normalize_event(_record(eid, Hashes=f"MD5={MD5},SHA256={SHA256},IMPHASH={'0' * 32}"))
+    imphash = sorted(k for k in doc if k.endswith(".imphash"))
+    assert (imphash, "0" * 32 in doc.get("related.hash", [])) == ([], False)
+    assert MD5.lower() in doc["related.hash"]
+    assert "IMPHASH=" + "0" * 32 in doc["winlog.event_data.Hashes"]
 
 
 # PipeName (17, 18) is the pipe's name, kept as Sysmon writes it, leading and
