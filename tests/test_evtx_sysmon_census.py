@@ -8,10 +8,14 @@ is mapped per id, so each id's record carries every field its schema lists.
 
 from __future__ import annotations
 
+from pathlib import Path
+
 import pytest
 
+from opensearch_mcp import normalize
 from opensearch_mcp.normalize import normalize_event
 
+MAPPINGS = Path(normalize.__file__).resolve().parent / "mappings"
 SYSMON_CH, SYSMON = "Microsoft-Windows-Sysmon/Operational", "Microsoft-Windows-Sysmon"
 
 # each event id's EventData names, in schema order (sysmon -s, schema 4.91)
@@ -293,6 +297,29 @@ def test_a_network_connection_carries_its_direction(initiated, want):
 @pytest.mark.parametrize("eid", sorted(set(SCHEMA) - {3}))
 def test_only_a_network_connection_carries_a_direction(eid):
     assert "network.direction" not in normalize_event(_record(eid, Initiated="true"))
+
+
+# Sysmon writes 27 when it blocks an executable file's creation (the Sysmon
+# page): a file creation that failed (ECS event.outcome). No other id records
+# a result
+def test_a_blocked_executable_file_is_a_failure():
+    assert normalize_event(_record(27)).get("event.outcome") == "failure"
+
+
+@pytest.mark.parametrize("eid", sorted(set(SCHEMA) - {27}))
+def test_no_other_sysmon_id_carries_an_outcome(eid):
+    assert "event.outcome" not in normalize_event(_record(eid))
+
+
+OUTCOMES = MAPPINGS / "evtx_const_sysmon_outcomes.tsv"
+
+
+def test_the_sysmon_outcome_table_is_cited():
+    cites = {line.split("\t")[0] for line in (MAPPINGS / "evtx_fields_cites.tsv").open()}
+    rows = [line.rstrip("\n").split("\t") for line in OUTCOMES.open() if line.strip()]
+    bad = [r for r in rows[1:] if len(r) != 3 or not r[2] or set(r[2].split()) - cites]
+    banned = [r for r in rows[1:] if set(r[-1].split()) & {"ECM", "WLB"}]
+    assert (rows[0], bad, banned, len(rows) > 1) == (["code", "text", "cite"], [], [], True)
 
 
 # Sysmon writes "-" for a name it couldn't resolve: no domain, not "-"
