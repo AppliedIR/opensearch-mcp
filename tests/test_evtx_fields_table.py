@@ -283,8 +283,10 @@ ROWS = [
     ("c-gchange", "F4756", "event.type", ["group", "change"]),
     ("c-uinfo", "F4798", "event.type", ["user", "info"]),
     ("c-access", "F5140", "event.type", ["access"]),
-    # an id Microsoft documents no page for: no source for a constant
-    ("c-undocumented", "F5379", ("event.category", "event.type"), ABSENT),
+    # no Microsoft page, but its provider's message (a user's read of the stored
+    # credentials) is an iam event about a user that changes nothing
+    ("c-cred", "F5379", "event.category", ["iam"]),
+    ("c-cred-type", "F5379", "event.type", ["user", "info"]),
     ("c-deletion", "U1102", "event.type", ["deletion"]),
 ]  # fmt: skip
 # each id's category and type, compared as sets: its Microsoft event page,
@@ -293,6 +295,7 @@ CATEGORISED = [
     ("F4611", ["iam"], ["admin", "change"]),
     ("F4672", ["session"], ["info"]),
     ("F4697", ["configuration"], ["creation"]),
+    ("F5379", ["iam"], ["user", "info"]),
     ("C4778", ["session"], ["start"]),
     ("C4779", ["session"], ["end"]),
 ]  # fmt: skip
