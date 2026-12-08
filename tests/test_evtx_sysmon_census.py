@@ -1,0 +1,235 @@
+"""Each Sysmon event's own EventData fields land in their ECS fields.
+
+The field names per event id are Sysmon's own (Sysmon v15.22, schema 4.91, as
+`sysmon -s` prints them); the values are synthetic. A source name that means a
+different thing in another event id (Hashes, ImageLoaded, Company, SourceImage)
+is mapped per id, so each id's record carries every field its schema lists.
+"""
+
+from __future__ import annotations
+
+import pytest
+
+from opensearch_mcp.normalize import normalize_event
+
+SYSMON_CH, SYSMON = "Microsoft-Windows-Sysmon/Operational", "Microsoft-Windows-Sysmon"
+
+# each event id's EventData names, in schema order (sysmon -s, schema 4.91)
+SCHEMA = {
+    1: "RuleName,UtcTime,ProcessGuid,ProcessId,Image,FileVersion,Description,Product,Company,"
+    "OriginalFileName,CommandLine,CurrentDirectory,User,LogonGuid,LogonId,TerminalSessionId,"
+    "IntegrityLevel,Hashes,ParentProcessGuid,ParentProcessId,ParentImage,ParentCommandLine,"
+    "ParentUser",
+    2: "RuleName,UtcTime,ProcessGuid,ProcessId,Image,TargetFilename,CreationUtcTime,"
+    "PreviousCreationUtcTime,User",
+    3: "RuleName,UtcTime,ProcessGuid,ProcessId,Image,User,Protocol,Initiated,SourceIsIpv6,"
+    "SourceIp,SourceHostname,SourcePort,SourcePortName,DestinationIsIpv6,DestinationIp,"
+    "DestinationHostname,DestinationPort,DestinationPortName",
+    4: "UtcTime,State,Version,SchemaVersion",
+    5: "RuleName,UtcTime,ProcessGuid,ProcessId,Image,User",
+    6: "RuleName,UtcTime,ImageLoaded,Hashes,Signed,Signature,SignatureStatus",
+    7: "RuleName,UtcTime,ProcessGuid,ProcessId,Image,ImageLoaded,FileVersion,Description,"
+    "Product,Company,OriginalFileName,Hashes,Signed,Signature,SignatureStatus,User",
+    8: "RuleName,UtcTime,SourceProcessGuid,SourceProcessId,SourceImage,TargetProcessGuid,"
+    "TargetProcessId,TargetImage,NewThreadId,StartAddress,StartModule,StartFunction,"
+    "SourceUser,TargetUser",
+    9: "RuleName,UtcTime,ProcessGuid,ProcessId,Image,Device,User",
+    10: "RuleName,UtcTime,SourceProcessGUID,SourceProcessId,SourceThreadId,SourceImage,"
+    "TargetProcessGUID,TargetProcessId,TargetImage,GrantedAccess,CallTrace,SourceUser,"
+    "TargetUser",
+    11: "RuleName,UtcTime,ProcessGuid,ProcessId,Image,TargetFilename,CreationUtcTime,User",
+    12: "RuleName,EventType,UtcTime,ProcessGuid,ProcessId,Image,TargetObject,User",
+    13: "RuleName,EventType,UtcTime,ProcessGuid,ProcessId,Image,TargetObject,Details,User",
+    14: "RuleName,EventType,UtcTime,ProcessGuid,ProcessId,Image,TargetObject,NewName,User",
+    15: "RuleName,UtcTime,ProcessGuid,ProcessId,Image,TargetFilename,CreationUtcTime,Hash,"
+    "Contents,User",
+    16: "UtcTime,Configuration,ConfigurationFileHash",
+    17: "RuleName,EventType,UtcTime,ProcessGuid,ProcessId,PipeName,Image,User",
+    18: "RuleName,EventType,UtcTime,ProcessGuid,ProcessId,PipeName,Image,User",
+    19: "RuleName,EventType,UtcTime,Operation,User,EventNamespace,Name,Query",
+    20: "RuleName,EventType,UtcTime,Operation,User,Name,Type,Destination",
+    21: "RuleName,EventType,UtcTime,Operation,User,Consumer,Filter",
+    22: "RuleName,UtcTime,ProcessGuid,ProcessId,QueryName,QueryStatus,QueryResults,Image,User",
+    23: "RuleName,UtcTime,ProcessGuid,ProcessId,User,Image,TargetFilename,Hashes,IsExecutable,"
+    "Archived",
+    24: "RuleName,UtcTime,ProcessGuid,ProcessId,Image,Session,ClientInfo,Hashes,Archived,User",
+    25: "RuleName,UtcTime,ProcessGuid,ProcessId,Image,Type,User",
+    26: "RuleName,UtcTime,ProcessGuid,ProcessId,User,Image,TargetFilename,Hashes,IsExecutable",
+    27: "RuleName,UtcTime,ProcessGuid,ProcessId,User,Image,TargetFilename,Hashes",
+    28: "RuleName,UtcTime,ProcessGuid,ProcessId,User,Image,TargetFilename,Hashes,IsExecutable",
+    29: "RuleName,UtcTime,ProcessGuid,ProcessId,User,Image,TargetFilename,Hashes",
+}
+
+MD5, SHA256 = "0123456789ABCDEF0123456789ABCDEF", "89ABCDEF" * 8
+IMPHASH = "FEDCBA9876543210FEDCBA9876543210"
+HASHES = f"MD5={MD5},SHA256={SHA256},IMPHASH={IMPHASH}"
+LOADED = "C:\\Windows\\System32\\drivers\\example.sys"
+SOURCE_IMAGE = "C:\\Program Files\\Example\\source.exe"
+PARENT_LINE = "C:\\Windows\\explorer.exe /factory"
+DEVICE = "\\Device\\HarddiskVolume2"
+_GUID = "{4CD97B22-0E9A-63B3-1D00-000000001300}"
+
+# one synthetic value per EventData name, whichever event carries it
+VALUES = {
+    "RuleName": "-", "UtcTime": "2024-01-15 10:30:00.123", "ProcessGuid": _GUID,
+    "ProcessId": "4321", "Image": "C:\\Windows\\System32\\cmd.exe",
+    "FileVersion": "10.0.19041.1 (WinBuild.160101.0800)",
+    "Description": "Windows Command Processor",
+    "Product": "Microsoft Windows Operating System", "Company": "Microsoft Corporation",
+    "OriginalFileName": "Cmd.Exe", "CommandLine": "cmd.exe /c whoami",
+    "CurrentDirectory": "C:\\Users\\alice\\", "User": "EXAMPLE\\alice", "LogonGuid": _GUID,
+    "LogonId": "0x3e7", "TerminalSessionId": "1", "IntegrityLevel": "High", "Hashes": HASHES,
+    "ParentProcessGuid": _GUID, "ParentProcessId": "1200",
+    "ParentImage": "C:\\Windows\\explorer.exe", "ParentCommandLine": PARENT_LINE,
+    "ParentUser": "EXAMPLE\\alice", "TargetFilename": "C:\\Temp\\a.txt",
+    "CreationUtcTime": "2024-01-15 10:29:00.000",
+    "PreviousCreationUtcTime": "2023-01-15 10:29:00.000", "Protocol": "tcp",
+    "Initiated": "true", "SourceIsIpv6": "false", "SourceIp": "192.0.2.15",
+    "SourceHostname": "ws01.example.test", "SourcePort": "49712", "SourcePortName": "-",
+    "DestinationIsIpv6": "false", "DestinationIp": "198.51.100.10",
+    "DestinationHostname": "srv.example.test", "DestinationPort": "443",
+    "DestinationPortName": "https", "State": "Started", "Version": "15.22",
+    "SchemaVersion": "4.91", "ImageLoaded": LOADED, "Signed": "true",
+    "Signature": "Example Corp", "SignatureStatus": "Valid", "SourceProcessGuid": _GUID,
+    "SourceProcessId": "4084", "SourceImage": SOURCE_IMAGE, "TargetProcessGuid": _GUID,
+    "TargetProcessId": "1040", "TargetImage": "C:\\Windows\\System32\\PING.EXE",
+    "NewThreadId": "7788", "StartAddress": "0x00007FF6A1B21000", "StartModule": "-",
+    "StartFunction": "-", "SourceUser": "EXAMPLE\\alice", "TargetUser": "EXAMPLE\\bob",
+    "SourceProcessGUID": _GUID, "SourceThreadId": "580", "TargetProcessGUID": _GUID,
+    "GrantedAccess": "0x1410", "CallTrace": "C:\\Windows\\SYSTEM32\\ntdll.dll+9d204",
+    "Device": DEVICE, "EventType": "SetValue",
+    "TargetObject": "HKLM\\SOFTWARE\\Example\\Value", "Details": "DWORD (0x00000001)",
+    "NewName": "HKLM\\SOFTWARE\\Example\\Renamed", "Hash": HASHES, "Contents": "-",
+    "Configuration": "C:\\Windows\\config.xml", "ConfigurationFileHash": f"SHA256={SHA256}",
+    "PipeName": "\\example-pipe", "Operation": "Created", "EventNamespace": "root\\CIMV2",
+    "Name": "example", "Query": "SELECT * FROM __InstanceModificationEvent",
+    "Type": "Log File", "Destination": "C:\\Temp\\wmi.log", "Consumer": "example",
+    "Filter": "example", "QueryName": "www.example.test", "QueryStatus": "0",
+    "QueryResults": "-", "IsExecutable": "false", "Archived": "true", "Session": "1",
+    "ClientInfo": "-",
+}  # fmt: skip
+
+
+def _sysmon(eid, data):
+    head = {
+        "EventID": eid,
+        "Channel": SYSMON_CH,
+        "Computer": "WS01.example.test",
+        "TimeCreated": {"#attributes": {"SystemTime": "2024-01-15T10:30:00.123456Z"}},
+        "Provider": {"#attributes": {"Name": SYSMON}},
+        "EventRecordID": 4242,
+    }
+    return {"Event": {"System": head, "EventData": data}}
+
+
+def _record(eid, **override):
+    data = {name: VALUES[name] for name in SCHEMA[eid].split(",")}
+    return _sysmon(eid, {**data, **override})
+
+
+_FILE_HASH = {"file.hash.md5": MD5.lower(), "file.hash.sha256": SHA256.lower()}
+_PROCESS_HASH = {"process.hash.md5": MD5.lower(), "process.hash.sha256": SHA256.lower()}
+_HASHED = [MD5.lower(), SHA256.lower()]
+_LOADED = {"file.path": LOADED, "file.name": "example.sys",
+           "file.directory": "C:\\Windows\\System32\\drivers",
+           "file.extension": "sys"}  # fmt: skip
+_SIGNED = {"file.code_signature.valid": True, "file.code_signature.subject_name": "Example Corp",
+           "file.code_signature.status": "Valid"}  # fmt: skip
+_SOURCE = {"process.executable": SOURCE_IMAGE, "process.name": "source.exe", "process.pid": 4084}
+
+# each id's EventData field, in its ECS field (ECS: process, file, hash, pe,
+# code_signature, source, destination, network; Sysmon's own sysmon.file.*)
+WANT = {
+    1: {"process.parent.command_line": PARENT_LINE,
+        "process.parent.args": ["C:\\Windows\\explorer.exe", "/factory"],
+        "process.parent.args_count": 2, "process.parent.pid": 1200,
+        "process.pe.company": "Microsoft Corporation",
+        "process.pe.description": "Windows Command Processor",
+        "process.pe.file_version": "10.0.19041.1 (WinBuild.160101.0800)",
+        "process.pe.original_file_name": "Cmd.Exe",
+        "process.pe.product": "Microsoft Windows Operating System",
+        "process.working_directory": "C:\\Users\\alice\\"},
+    3: {"source.domain": "ws01.example.test", "source.port": 49712,
+        "destination.domain": "srv.example.test", "network.transport": "tcp",
+        "network.type": "ipv4"},
+    6: {**_LOADED, **_FILE_HASH, "file.pe.imphash": IMPHASH.lower(), **_SIGNED,
+        "related.hash": [*_HASHED, IMPHASH.lower()]},
+    7: {**_LOADED, **_FILE_HASH, "file.pe.imphash": IMPHASH.lower(), **_SIGNED,
+        "file.pe.company": "Microsoft Corporation",
+        "file.pe.description": "Windows Command Processor",
+        "file.pe.file_version": "10.0.19041.1 (WinBuild.160101.0800)",
+        "file.pe.original_file_name": "Cmd.Exe",
+        "file.pe.product": "Microsoft Windows Operating System",
+        "related.hash": [*_HASHED, IMPHASH.lower()]},
+    8: dict(_SOURCE),
+    9: {"file.path": DEVICE, "file.name": "HarddiskVolume2", "file.directory": "\\Device"},
+    10: {**_SOURCE, "process.thread.id": 580},
+    15: {**_FILE_HASH, "related.hash": _HASHED},
+    23: {**_PROCESS_HASH, "sysmon.file.archived": True, "sysmon.file.is_executable": False,
+         "related.hash": _HASHED},
+    26: {**_PROCESS_HASH, "sysmon.file.is_executable": False, "related.hash": _HASHED},
+    29: {**_FILE_HASH, "file.pe.imphash": IMPHASH.lower(),
+         "related.hash": [*_HASHED, IMPHASH.lower()]},
+}  # fmt: skip
+
+CASES = [(eid, field, want) for eid, fields in WANT.items() for field, want in fields.items()]
+
+
+def _same(got, want):
+    """related.* are sets: their order is not the claim."""
+    if isinstance(want, list) and isinstance(got, list):
+        return sorted(map(str, got)) == sorted(map(str, want))
+    return got == want and type(got) is type(want)
+
+
+@pytest.mark.parametrize(
+    "eid, field, want", CASES, ids=[f"sysmon-{eid}-{field}" for eid, field, _ in CASES]
+)
+def test_a_sysmon_field_lands_in_its_ecs_field(eid, field, want):
+    got = normalize_event(_record(eid)).get(field)
+    assert _same(got, want), (got, want)
+
+
+# a field a mapped source gives in another id isn't written from that source
+# here: Hashes is the process's in 1, 23 and 26 and the file's in 6, 7 and 29;
+# Company and its kin the process's in 1 and the loaded file's in 7
+NOT_HERE = [
+    (1, ("file.hash.md5", "file.hash.sha256", "file.pe.imphash", "file.pe.company")),
+    (7, ("process.hash.md5", "process.hash.sha256", "process.pe.company")),
+    (23, ("file.hash.md5", "file.hash.sha256")),
+    (29, ("process.hash.md5", "process.hash.sha256")),
+]
+
+
+@pytest.mark.parametrize("eid, fields", NOT_HERE, ids=[f"sysmon-{e}" for e, _ in NOT_HERE])
+def test_a_mapped_source_writes_only_its_own_ids_field(eid, fields):
+    doc = normalize_event(_record(eid))
+    assert [f for f in fields if f in doc] == []
+
+
+# Sysmon writes "-" for a name it couldn't resolve: no domain, not "-"
+def test_an_unresolved_host_name_writes_no_domain():
+    doc = normalize_event(_record(3, SourceHostname="-", DestinationHostname="-"))
+    assert "source.domain" not in doc and "destination.domain" not in doc
+    assert doc.get("source.port") == 49712
+
+
+# the fields every id wrote before: the process it is about, its user, a
+# target file and a registry object, wherever the schema has their source
+@pytest.mark.parametrize("eid", sorted(SCHEMA))
+def test_every_sysmon_id_still_writes_its_shared_fields(eid):
+    names = set(SCHEMA[eid].split(","))
+    doc = normalize_event(_record(eid))
+    want = {
+        "process.executable": "Image" in names and VALUES["Image"],
+        "process.entity_id": "ProcessGuid" in names and _GUID,
+        "process.pid": "ProcessId" in names and 4321,
+        "user.name": "User" in names and "alice",
+        "user.domain": "User" in names and "EXAMPLE",
+        "file.path": "TargetFilename" in names and VALUES["TargetFilename"],
+        "registry.path": "TargetObject" in names and VALUES["TargetObject"],
+    }
+    want = {f: v for f, v in want.items() if v}
+    if eid in (6, 7, 9):  # file.path is the loaded image's or the device's
+        want.pop("file.path", None)
+    assert {f: doc.get(f) for f in want} == want
