@@ -326,20 +326,31 @@ def test_a_pipe_event_names_its_pipe(eid, pipe, want):
 # "type: N data" for another record, N an IANA RR type named from the cited
 # table (the code as written when the table lacks it). An address is an A
 # record's data, or an AAAA record's when it is IPv6 (the IANA RR types); an
-# IPv4-mapped address is its IPv4 address, as in every ip field. "-" is no answer
+# IPv4-mapped address is its IPv4 address, as in every ip field. Every address
+# is typed, the unspecified ones too (a resolver can answer 0.0.0.0 or ::), and
+# each typed address is a resolved ip. N is a 16-bit RR type: "type: N data"
+# with N past 65535, or with more digits than a 16-bit number has, is data alone.
+# "-" is no answer
+LONG_TYPE = "type: " + "1" * 5000 + " example"
 DNS = [
-    ("type: 12 T1-WIN;", [{"data": "T1-WIN", "type": "PTR"}], None),
+    ("type: 12 HOST1;", [{"data": "HOST1", "type": "PTR"}], None),
     ("::1;::ffff:127.0.0.1;",
      [{"data": "::1", "type": "AAAA"}, {"data": "127.0.0.1", "type": "A"}],
      ["::1", "127.0.0.1"]),
     ("fe80::581e:4c6c:1680:9091;", [{"data": "fe80::581e:4c6c:1680:9091", "type": "AAAA"}],
      ["fe80::581e:4c6c:1680:9091"]),
     ("type: 65280 example;", [{"data": "example", "type": "65280"}], None),
+    ("type: 65535 example;", [{"data": "example", "type": "65535"}], None),
+    ("type: 65536 example;", [{"data": "type: 65536 example"}], None),
+    ("type: 000012 example;", [{"data": "type: 000012 example"}], None),
+    (LONG_TYPE + ";", [{"data": LONG_TYPE}], None),
+    ("::;0.0.0.0;", [{"data": "::", "type": "AAAA"}, {"data": "0.0.0.0", "type": "A"}],
+     ["::", "0.0.0.0"]),
     ("-", None, None),
 ]  # fmt: skip
 
 
-@pytest.mark.parametrize("results, answers, resolved", DNS)
+@pytest.mark.parametrize("results, answers, resolved", DNS, ids=[str(n) for n in range(len(DNS))])
 def test_a_dns_query_lists_its_answers(results, answers, resolved):
     doc = normalize_event(_record(22, QueryResults=results))
     got = (doc.get("dns.answers"), doc.get("dns.resolved_ip"), doc.get("related.ip"))
