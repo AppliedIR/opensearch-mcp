@@ -211,6 +211,18 @@ def test_an_unknown_sysmon_id_carries_no_category():
     assert "event.category" not in doc and "event.type" not in doc
 
 
+# a Sysmon event names no effective user: its schema has no subject account,
+# so even a record that carried one writes no user.effective.* from it
+_SUBJECT = {"SubjectUserName": "bob", "SubjectDomainName": "OTHER",
+            "SubjectUserSid": "S-1-5-21-1-2-3-1001", "SubjectLogonId": "0x3e7"}  # fmt: skip
+
+
+@pytest.mark.parametrize("eid", sorted(SCHEMA), ids=[f"sysmon-{e}" for e in sorted(SCHEMA)])
+def test_a_sysmon_event_names_no_effective_user(eid):
+    doc = normalize_event(_record(eid, **_SUBJECT))
+    assert sorted(f for f in doc if f.startswith("user.effective.")) == []
+
+
 def _same(got, want):
     """related.* are sets: their order is not the claim."""
     if isinstance(want, list) and isinstance(got, list):
