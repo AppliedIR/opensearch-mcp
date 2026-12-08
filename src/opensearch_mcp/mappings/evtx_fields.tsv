@@ -306,7 +306,7 @@ Windows PowerShell	PowerShell	800	user.name	param2	-	kvctx:UserId|name	MAN-PS-CL
 Windows PowerShell	PowerShell	800	user.domain	param2	-	kvctx:UserId|domain	MAN-PS-CLASSIC CAP-PS ECS-UU
 Windows PowerShell	PowerShell	800	powershell.sequence	param2	-	kvctx:DetailSequence|int	MAN-PS-CLASSIC CAP-PS
 Windows PowerShell	PowerShell	800	powershell.total	param2	-	kvctx:DetailTotal|int	MAN-PS-CLASSIC CAP-PS
-Windows PowerShell	PowerShell	800	powershell.command.value	param1	-	text_lines	MAN-PS-CLASSIC CAP-PS
+Windows PowerShell	PowerShell	800	powershell.command.value	param1	-	text_lines_lead	MAN-PS-CLASSIC CAP-PS
 Windows PowerShell	PowerShell	800	powershell.command.invocation_details	param3	-	invocation_details	MAN-PS-CLASSIC CAP-PS
 Microsoft-Windows-AppReadiness/Admin	Microsoft-Windows-AppReadiness	209,211,240,241	source.ip	IpAddress,Address	-	ip	ECS-SRC CAPTURE-APPR
 Microsoft-Windows-AppReadiness/Admin	Microsoft-Windows-AppReadiness	209,211,240,241	process.executable	Image,NewProcessName	-	none	ECS-P CAPTURE-APPR

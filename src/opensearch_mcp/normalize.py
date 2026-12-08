@@ -71,30 +71,35 @@ def _kv_name(line: str) -> str | None:
     return name.strip() if sep else None
 
 
-def _kv_block(text: str, spans=_KV_SPANS, ends=_KV_TAIL) -> dict:
+def _kv_head(lines: list[str], names: list) -> dict:
+    """Each key the lines name to its value: the first line naming it."""
+    out: dict = {}
+    for name, line in zip(names, lines):
+        if name is not None and name not in out:
+            out[name] = line.partition("=")[2].strip() or None
+    return out
+
+
+def _kv_block(text: str) -> dict:
     """Each key of a block of Key=Value lines, the shape PowerShell writes its
     host and context details in, to its value: the first line whose name,
     before its first "=", is the key. A block naming the host's command line
-    (one of `spans`: HostApplication, which can span lines) is read from its
-    end: when its last lines are the ones it ends with (`ends`: _KV_TAIL's
-    eight), the command line runs from its own line up to them. Otherwise the
-    command line is the rest of the block, and those lines have no value. So
-    no line inside the command line ends it or names a field, whatever key it
-    names. Linear in the block's size."""
+    (HostApplication, which can span lines) is read from its end: when its last
+    lines are the eight it ends with (_KV_TAIL), the command line runs from its
+    own line up to them. Otherwise the command line is the rest of the block,
+    and the eight have no value. So no line inside the command line ends it or
+    names a field, whatever key it names. Linear in the block's size."""
     lines = text.rstrip().split("\n")
     names = [_kv_name(line) for line in lines]
-    span = next((i for i, n in enumerate(names) if n in spans), None)
-    out: dict = {}
-    for name, line in zip(names[:span], lines[:span]):
-        if name is not None and name not in out:
-            out[name] = line.partition("=")[2].strip() or None
+    span = next((i for i, n in enumerate(names) if n in _KV_SPANS), None)
+    out = _kv_head(lines[:span], names[:span])
     if span is None:
         return out
-    tail = len(lines) - len(ends)
-    whole = tail > span and names[tail:] == ends
+    tail = len(lines) - len(_KV_TAIL)
+    whole = tail > span and names[tail:] == _KV_TAIL
     value = "\n".join(lines[span : tail if whole else len(lines)]).partition("=")[2]
     out.setdefault(names[span], value.strip() or None)
-    for name, line in zip(ends, lines[tail:] if whole else []):
+    for name, line in zip(_KV_TAIL, lines[tail:] if whole else []):
         out.setdefault(name, line.partition("=")[2].strip() or None)
     return out
 
@@ -108,17 +113,47 @@ def _kv(key: str, value) -> str | None:
 # lines, CRLF ends, the host's command line (Host Application, which can span
 # lines) the fifth, and these eleven lines, one each, after it (measured: every
 # captured 4100 and 4103 record)
-_CONTEXT_SPANS = frozenset({"Host Application"})
-_CONTEXT_INFO_TAIL = ["Engine Version", "Runspace ID", "Pipeline ID", "Command Name",
-                      "Command Type", "Script Name", "Command Path", "Sequence Number",
-                      "User", "Connected User", "Shell ID"]  # fmt: skip
+_CONTEXT_SPAN = "Host Application"
+_CONTEXT_INFO_TAIL = frozenset({"Engine Version", "Runspace ID", "Pipeline ID", "Command Name",
+                                "Command Type", "Script Name", "Command Path", "Sequence Number",
+                                "User", "Connected User", "Shell ID"})  # fmt: skip
+# a key line's name in a ContextInfo block: words, one space between
+_CONTEXT_NAME = re.compile(r"\w+(?: \w+)*")
 
 
 def _context_info(value) -> dict:
-    """Each key of a ContextInfo block to its value, read as `_kv_block` reads
-    a block, its line ends as LF first."""
-    text = str(value).replace("\r\n", "\n")
-    return _kv_block(text, _CONTEXT_SPANS, _CONTEXT_INFO_TAIL)
+    """Each key of a ContextInfo block to its value, its line ends as LF first.
+    The lines before the host's command line (Host Application, which can span
+    lines) give their keys' values, the first line naming a key. The lines
+    after it are read by their keys, in any order, from the block's end: the
+    block's last lines, each a key line (`_CONTEXT_NAME`) naming a key none of
+    the others names, back to the first line that isn't one or until the
+    eleven keys (_CONTEXT_INFO_TAIL) are all named. The command line runs from
+    its own line up to them. Of those lines, the eleven's give their values; a
+    key the block lacks has no value, and any other key is not read. So a line
+    inside the command line naming a key the block's own lines name is the
+    command line's. Linear in the block's size."""
+    lines = str(value).replace("\r\n", "\n").rstrip().split("\n")
+    names = [_kv_name(line) for line in lines]
+    span = next((i for i, n in enumerate(names) if n == _CONTEXT_SPAN), None)
+    out = _kv_head(lines[:span], names[:span])
+    if span is None:
+        return out
+    tail, named = len(lines), set()
+    while tail - 1 > span and not _CONTEXT_INFO_TAIL <= named:
+        name = names[tail - 1]
+        if name is None or name in named or name == _CONTEXT_SPAN:
+            break
+        if not _CONTEXT_NAME.fullmatch(name):
+            break
+        named.add(name)
+        tail -= 1
+    value = "\n".join(lines[span:tail]).partition("=")[2]
+    out.setdefault(_CONTEXT_SPAN, value.strip() or None)
+    for name, line in zip(names[tail:], lines[tail:]):
+        if name in _CONTEXT_INFO_TAIL:
+            out.setdefault(name, line.partition("=")[2].strip() or None)
+    return out
 
 
 def _ctx(key: str, value) -> str | None:
@@ -368,36 +403,48 @@ def _utc_time(payload) -> str | None:
     return value.replace(" ", "T") + "Z"
 
 
-# A pipeline detail line: its kind, the command it is about in parentheses, its
-# text after ": " (measured: CommandInvocation, ParameterBinding and
-# TerminatingError lines in 4103 Payload and 800's third item)
-_DETAIL_LINE = re.compile(r"([A-Za-z]+)\((.*?)\): (.*)")
-# a ParameterBinding line's text: the parameter's name, then its value
-_BOUND = re.compile(r'name="(.*?)"; value="(.*)"')
+# A pipeline detail item's first line: its kind, the command it is about in
+# parentheses, its text after ": " (the kinds measured in 4103 Payload and 800's
+# third item: CommandInvocation, ParameterBinding, TerminatingError)
+_DETAIL_ITEM = re.compile(r"(CommandInvocation|ParameterBinding|TerminatingError)\((.*?)\): (.*)")
+# a ParameterBinding's text: the parameter's name, then its value, which can
+# span lines
+_BOUND = re.compile(r"name=(.*?); value=(.*)", re.DOTALL)
 
 
 def _invocation_details(value) -> list[dict] | None:
-    """A pipeline's detail lines as a list, one object per line, blank lines
-    skipped: a line of a kind is its type, related_command and value (the text,
-    one pair of surrounding quotes removed), and a parameter binding's name; a
-    line of no kind is its value alone. No line gives None."""
+    """A pipeline's details as a list, one object per item, its line ends as
+    LF and the ones it starts or ends with dropped. An item starts at a line of
+    a kind (`_DETAIL_ITEM`) and takes every line after it up to the next such
+    line, blank lines too, so a value written over lines is whole: its type,
+    related_command and value (its text after ": "), a ParameterBinding's text
+    split into its name and value. Each is as written, quotes and whitespace
+    kept. Lines before the first item are one object, their value alone. Text
+    of whitespace alone gives None."""
+    text = str(value).replace("\r\n", "\n").strip("\n")
+    if not text.strip():
+        return None
+    items: list[list[str]] = []
+    for line in text.split("\n"):
+        if not items or _DETAIL_ITEM.fullmatch(line):
+            items.append([line])
+        else:
+            items[-1].append(line)
     details = []
-    for line in str(value).replace("\r\n", "\n").split("\n"):
-        if not line.strip():
-            continue
-        kind = _DETAIL_LINE.fullmatch(line)
+    for first, *rest in items:
+        kind = _DETAIL_ITEM.fullmatch(first)
         if kind is None:
-            details.append({"value": line})
+            details.append({"value": "\n".join([first, *rest])})
             continue
         item = {"type": kind[1], "related_command": kind[2]}
-        text, bound = kind[3], _BOUND.fullmatch(kind[3])
+        written = "\n".join([kind[3], *rest])
+        bound = _BOUND.fullmatch(written) if kind[1] == "ParameterBinding" else None
         if bound:
             item.update(name=bound[1], value=bound[2])
         else:
-            quoted = len(text) >= 2 and text[0] == text[-1] == '"'
-            item["value"] = text[1:-1] if quoted else text
+            item["value"] = written
         details.append(item)
-    return details or None
+    return details
 
 
 # What a row's transform makes of a source value; None means no value
@@ -423,6 +470,8 @@ _TRANSFORMS = {
     "tokens_raw": lambda v: v if _holds_tokens(v) else None,
     # text with Windows' CRLF line ends as LF, its blank edges trimmed
     "text_lines": lambda v: str(v).replace("\r\n", "\n").strip() or None,
+    # the same, its leading whitespace kept: a command's text as written
+    "text_lines_lead": lambda v: str(v).replace("\r\n", "\n").rstrip() or None,
     # ECS network.direction of a host's event, from the host's point of view:
     # a connection it initiated is egress, one it accepted ingress
     "direction": lambda v: {"true": "egress", "false": "ingress"}.get(str(v).strip().lower()),
@@ -562,8 +611,8 @@ def _transform(name: str):
     KeyError on a name that isn't one, a parameter that is empty or has
     spaces around it, or a constant table that isn't there (ValueError on
     one it can't trust). Steps joined by "|" apply in order, each to what the
-    one before it made, None ending them; only the first may read the record
-    or be const's."""
+    one before it made, None ending them; only the first may read the record,
+    and none may be const."""
     if name in _TRANSFORMS:
         return _TRANSFORMS[name]
     if "|" in name:
