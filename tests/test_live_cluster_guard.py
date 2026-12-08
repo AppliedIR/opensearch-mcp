@@ -69,7 +69,8 @@ def _run(tmp_path: Path, body: str, *args: str, home: Path, **env: str):
     test = tmp_path / "test_child.py"
     test.write_text(body)
     child = {k: v for k, v in os.environ.items() if not k.startswith("OPENSEARCH_MCP_")}
-    child.update(HOME=str(home), PYTHONPATH=str(ROOT / "tests"), **env)
+    path = os.pathsep.join([str(ROOT / "src"), str(ROOT / "tests")])  # the tree under test
+    child.update(HOME=str(home), PYTHONPATH=path, **env)
     for var in ("SUDO_USER", "VHIR_CASE_DIR", "VHIR_AUDIT_DIR"):
         child.pop(var, None)
     cmd = [
