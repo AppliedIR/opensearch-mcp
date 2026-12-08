@@ -13,10 +13,11 @@ from opensearch_mcp.normalize import normalize_event
 from opensearch_mcp.parse_evtx import _normalise_data
 
 AUDITING = "Microsoft-Windows-Security-Auditing"
-# pyevtx-rs gives a GUID unbraced; the header writes it braced and upper case
-GUID = "A0C1853B-5C40-4B15-8766-3CF1C58F985A"
-ACTIVITY = "915B49C3-26DE-44E7-BF92-87630A614404"
-RELATED = "6f0e1d2c-3b4a-4596-8778-695a4b3c2d1e"
+# pyevtx-rs gives a GUID braced and in lower case, as Windows renders it, and the
+# header writes it so; a GUID in any other form is written braced and in lower case
+GUID = "{a0c1853b-5c40-4b15-8766-3cf1c58f985a}"
+ACTIVITY = "{915b49c3-26de-44e7-bf92-87630a614404}"
+RELATED = "6F0E1D2C-3B4A-4596-8778-695A4B3C2D1E"
 
 
 def _record(eid=4740, data=None, provider=AUDITING, channel="Security", **system):
@@ -46,15 +47,15 @@ HEADER = {
     "event.outcome": "success",
     "event.action": "Logon",
     "winlog.task": "Logon",
-    "winlog.provider_guid": "{" + GUID + "}",
+    "winlog.provider_guid": GUID,
     "winlog.record_id": "12345",
     "winlog.computer_name": "WS01.example.test",
     "winlog.version": 2,
     "winlog.opcode": "Info",
     "winlog.keywords": ["Audit Success", "Classic"],
     "log.level": "information",
-    "winlog.activity_id": "{" + ACTIVITY + "}",
-    "winlog.related_activity_id": "{" + RELATED.upper() + "}",
+    "winlog.activity_id": ACTIVITY,
+    "winlog.related_activity_id": "{" + RELATED.lower() + "}",
     "winlog.process.pid": 676,
     "winlog.process.thread.id": 1234,
 }
@@ -63,6 +64,22 @@ HEADER = {
 def test_the_header_fields():
     doc = normalize_event(FULL)
     assert {k: doc.get(k) for k in HEADER} == HEADER
+
+
+# holds on the code before this change: a GUID-typed and a FILETIME-typed event
+# data value are kept as pyevtx-rs gives them, braced lower case and seven decimals
+@pytest.mark.parametrize(
+    "eid, provider, channel, key, value",
+    [(1, "Microsoft-Windows-Sysmon", "Microsoft-Windows-Sysmon/Operational",
+      "ProcessGuid", "{4cd97b22-0e9a-63b3-1d00-000000001300}"),
+     (4616, AUDITING, "Security", "NewTime", "2026-12-02T15:42:00.3560000Z")],
+    ids=["guid", "filetime"],
+)  # fmt: skip
+def test_a_typed_event_data_value_is_kept_as_the_parse_gives_it(
+    eid, provider, channel, key, value
+):
+    doc = normalize_event(_record(eid, {key: value}, provider=provider, channel=channel))
+    assert doc["winlog.event_data"][key] == value
 
 
 def test_a_failure_keyword_is_a_failure_outcome():

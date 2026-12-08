@@ -105,7 +105,8 @@ def _sysmon(eid, data):
 
 # 4000 hex digits: a decimal string of it is past Python's 4300-digit limit
 _LONG_DWORD = "DWORD (0x" + "f" * 4000 + ")"
-_PGUID = "{4CD97B22-0E9A-63B3-1D00-000000001300}"
+# a GUID-typed value as pyevtx-rs gives it: braced and in lower case
+_PGUID = "{4cd97b22-0e9a-63b3-1d00-000000001300}"
 _NET = {"SourceIp": "192.0.2.15", "DestinationIp": "198.51.100.10", "DestinationPort": "8080"}
 _SB = {"ScriptBlockId": "0f3c2a1e-6b7d-4e8f-9a0b-1c2d3e4f5a6b", "ScriptBlockText": "Get-Date",
        "MessageNumber": "1", "MessageTotal": "3"}  # fmt: skip
@@ -197,9 +198,19 @@ def _guided(rec, guid):
     return rec
 
 
-# synthetic GUIDs, unbraced and in lower case as pyevtx-rs gives the System block's
-_PROV = "0f1e2d3c-4b5a-6978-8796-a5b4c3d2e1f0"
-_ACT = "1c2d3e4f-5a6b-4c7d-8e9f-0a1b2c3d4e5f"
+# synthetic GUIDs, braced and in lower case as pyevtx-rs gives the System block's
+# (measured with evtx 0.15.0 and 0.17.0 on captured Windows 11 binaries, the same
+# form as Windows renders them); no binary evtx is committed here, so the records
+# are the parse's measured output, not the binary parse itself. The measured
+# records (CAPTURE-GUID), each value the same in the parse and in Windows' event XML:
+#   Security 4625, record 1722: Provider Guid {54849625-5478-4994-a5ba-3e3b0328c30d},
+#     ActivityID {900a6ae3-85f0-0002-676b-0a90f085dd01}
+#   Sysmon 13, record 4097: Provider Guid {5770385f-c22a-43e0-bf4c-06f5698ffbd9},
+#     ProcessGuid {326e15a7-d96a-6b16-0a01-000000000600}
+#   and, in the parse only (no Windows render of it was taken), Security 4616,
+#   record 237: NewTime 2026-12-02T15:42:00.3560000Z, seven decimals as SystemTime
+_PROV = "{0f1e2d3c-4b5a-6978-8796-a5b4c3d2e1f0}"
+_ACT = "{1c2d3e4f-5a6b-4c7d-8e9f-0a1b2c3d4e5f}"
 _CORR = {"#attributes": {"ActivityID": _ACT}}
 
 
@@ -697,19 +708,19 @@ ROWS = [
     # holds on the code before this change: a SACL with no ACE gives no line
     ("sacl-no-ace", _sec(4907, {"OldSd": "S:AI", "NewSd": _SACL}),
      "winlog.event_data.OldSdSacl0Description", None),
-    # the record header's fields on each channel: a GUID braced and in upper case,
+    # the record header's fields on each channel: a GUID braced and in lower case,
     # a standard opcode or keyword bit by its name, a Security-Auditing task by
     # its name (as task and action), the record number as text
-    ("provider-guid-security", _guided(_sec(4624, {}), _PROV), "winlog.provider_guid",
-     "{" + _PROV.upper() + "}"),
-    ("provider-guid-sysmon", _guided(_sysmon(1, {}), _PROV), "winlog.provider_guid",
-     "{" + _PROV.upper() + "}"),
+    ("provider-guid-security", _guided(_sec(4624, {}), _PROV), "winlog.provider_guid", _PROV),
+    ("provider-guid-sysmon", _guided(_sysmon(1, {}), _PROV), "winlog.provider_guid", _PROV),
     ("provider-guid-powershell", _guided(_rec(4104, PS_CH, PS, _SB), _PROV),
-     "winlog.provider_guid", "{" + _PROV.upper() + "}"),
+     "winlog.provider_guid", _PROV),
+    ("provider-guid-other-form", _guided(_sec(4624, {}), _PROV.strip("{}").upper()),
+     "winlog.provider_guid", _PROV),
     ("activity-id-security", _sys(_sec(4624, {}), Correlation=_CORR), "winlog.activity_id",
-     "{" + _ACT.upper() + "}"),
+     _ACT),
     ("activity-id-powershell", _sys(_rec(4104, PS_CH, PS, _SB), Correlation=_CORR),
-     "winlog.activity_id", "{" + _ACT.upper() + "}"),
+     "winlog.activity_id", _ACT),
     ("opcode-powershell", _sys(_rec(4104, PS_CH, PS, _SB), Opcode="1"), "winlog.opcode",
      "Start"),
     ("keyword-powershell", _sys(_rec(4104, PS_CH, PS, _SB), Keywords="0x40000000000000"),
