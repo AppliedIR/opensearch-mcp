@@ -9,7 +9,7 @@ Usage:
 The source is Microsoft's System Error Codes pages, from the MicrosoftDocs/win32
 repository at commit bc82a65f74ef2c4f2f44a3d7db5f7cfebfdc3583:
 
-    desktop-src/Debug/system-error-codes--0-499-.md          (code 0)
+    desktop-src/Debug/system-error-codes--0-499-.md          (codes 0 and 123)
     desktop-src/Debug/system-error-codes--1300-1699-.md      (code 1460)
     desktop-src/Debug/system-error-codes--9000-11999-.md     (every code)
 
@@ -25,7 +25,7 @@ import sys
 from pathlib import Path
 
 PAGES = [  # (page, cite key, the codes taken, or None for every code)
-    ("system-error-codes--0-499-", "MS-SEC-0-499", {0}),
+    ("system-error-codes--0-499-", "MS-SEC-0-499", {0, 123}),
     ("system-error-codes--1300-1699-", "MS-SEC-1300-1699", {1460}),
     ("system-error-codes--9000-11999-", "MS-SEC-9000-11999", None),
 ]
