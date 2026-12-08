@@ -175,7 +175,8 @@ ROWS = [
     ("d-id", "R688D", "user.id", f"{DOM}-1001"),
     ("d-eff-absent", "R688D", ("user.effective.name",), ABSENT),
     ("d-effdom-absent", "R688D", ("user.effective.domain",), ABSENT),
-    ("d-effid-absent", "R688D", ("user.effective.id",), ABSENT),
+    # the NULL SID is a SID as written: only "-" is no value
+    ("d-effid-null-sid", "R688D", "user.effective.id", "S-1-0-0"),
     ("d-proc", "R688D", "process.name", "cmd.exe"),
     ("d-exe", "R688D", "process.executable", "C:\\Windows\\System32\\cmd.exe"),
     ("d-pid", "R688D", "process.pid", 0x1A2C),

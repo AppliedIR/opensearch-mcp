@@ -725,9 +725,9 @@ ROWS = [
      "process.executable", "C:\\Windows\\System32\\lsass.exe"),
     ("effective-id-4688", _sec(4688, {"TargetUserSid": _MEMBER["MemberSid"]}),
      "user.effective.id", _MEMBER["MemberSid"]),
-    # the NULL SID is no account
+    # the NULL SID is a SID as written: only "-" is no value
     ("effective-id-null-sid", _sec(4688, {"TargetUserSid": "S-1-0-0"}), "user.effective.id",
-     None),
+     "S-1-0-0"),
     ("target-name-created", _sec(4720, {"TargetUserName": "bob"}), "user.target.name", "bob"),
     ("target-domain-created", _sec(4720, {"TargetDomainName": "EXAMPLE"}),
      "user.target.domain", "EXAMPLE"),
@@ -921,6 +921,27 @@ ROWS += [(f"{name}-{field}", rec, field, want)
 ROWS += [(f"{name}-no-{field}", rec, field, None) for name, rec, _ in OWN_CASES
          for field in ("user.effective.name", "user.effective.domain", "user.effective.id")
          ]  # fmt: skip
+
+# the NULL SID is a SID as written, kept by every row that reads a SID: only "-"
+# is no value (one id from each such row)
+ROWS += [(f"null-sid-{field}-{eid}", _rec(eid, "Security", provider, {source: "S-1-0-0"}),
+          field, "S-1-0-0") for eid, provider, source, field in (
+    (4688, AUD, "TargetUserSid", "user.effective.id"),
+    (4611, AUD, "SubjectUserSid", "user.id"),
+    (4648, AUD, "SubjectUserSid", "user.id"),
+    (4781, AUD, "SubjectUserSid", "user.id"),
+    (4625, AUD, "TargetUserSid", "user.id"),
+    (4771, AUD, "TargetSid", "user.id"),
+    (1102, "Microsoft-Windows-Eventlog", "SubjectUserSid", "user.id"),
+    (4720, AUD, "TargetSid", "user.target.id"),
+    (4798, AUD, "TargetSid", "user.target.id"),
+    (4727, AUD, "TargetSid", "group.id"),
+    (4764, AUD, "TargetSid", "group.id"),
+    (4728, AUD, "MemberSid", "user.target.id"),
+    (4762, AUD, "MemberSid", "user.target.id"),
+    (4728, AUD, "TargetSid", "user.target.group.id"),
+    (4762, AUD, "TargetSid", "user.target.group.id"),
+)]  # fmt: skip
 
 # Security ids whose only rows of their own are message token rows (4826, 5058,
 # 5059, 5061) repeat each row they took before: the channel's `*` row and the
