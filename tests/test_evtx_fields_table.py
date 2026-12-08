@@ -653,6 +653,32 @@ def _ci(app="x", connected=""):
 
 
 _CI_PLANT = "a\r\n        Engine Version = 9\r\n        Shell ID = evil"
+# blocks whose lines after the command line vary: a key missing, two keys
+# swapped, keys no block writes (one between the eleven, one after them)
+_CI_DROP = "        Command Name = Get-Item\r\n"
+_CI_MISSING = _ci().replace(_CI_DROP, "")
+_CI_SWAPPED = (_ci().replace("Engine Version = 5", "@")
+               .replace("Shell ID = Microsoft.PowerShell", "Engine Version = 5")
+               .replace("@", "Shell ID = Microsoft.PowerShell"))  # fmt: skip
+_CI_EXTRA = (_ci().replace("Pipeline ID = 4\r\n", "Pipeline ID = 4\r\n        Foo Bar = 1\r\n")
+             + "        Baz = 2\r\n")  # fmt: skip
+_CI_SHORT = "        Host Application = a\r\n        Engine Version = 5\r\n"
+# the pipeline's details as the captures write them: a value over lines (a file
+# stream's text; a type's source code, one of its lines shaped like an item)
+_SET_CONTENT = (
+    'CommandInvocation(Set-Content): "Set-Content"\r\n'
+    'ParameterBinding(Set-Content): name="Path"; value="C:\\example\\a.txt"\r\n'
+    'ParameterBinding(Set-Content): name="Value"; value="[ZoneTransfer]\r\nZoneId=3"\r\n'
+)
+_ADD_TYPE = ('CommandInvocation(Add-Type): "Add-Type"\r\n'
+             'ParameterBinding(Add-Type): name="MemberDefinition"; value="\r\n'
+             '    [DllImport("user32.dll")]\r\n'
+             "    public static extern bool Foo(int bar);\r\n"
+             "\r\n"
+             'Foo(bar): baz"\r\n'
+             'ParameterBinding(Add-Type): name="Name"; value="Win32"\r\n')  # fmt: skip
+_CI_ITEM = {"type": "CommandInvocation"}
+_PB_ITEM = {"type": "ParameterBinding"}
 
 TRANSFORMS = [
     ("none", "-x-", "-x-"), ("hex", "0x1a2c", 0x1A2C), ("hex", "1A2C", 0x1A2C),
@@ -707,9 +733,20 @@ TRANSFORMS = [
     ("ctx:Engine Version", _ci(app=_CI_PLANT), "5"),
     ("ctx:Shell ID", _ci(app=_CI_PLANT), "Microsoft.PowerShell"),
     ("ctx:Script Name", _ci(), None), ("ctx:Connected User", _ci(), None),
-    # a block that doesn't end with the eleven lines: they have no value
-    ("ctx:Engine Version", "        Host Application = a\r\n        Engine Version = 5\r\n",
-     None),
+    # the lines after the command line are read by their keys, in any order: a
+    # key missing has no value, and a key not of the eleven is not read
+    ("ctx:Engine Version", _CI_SHORT, "5"), ("ctx:Host Application", _CI_SHORT, "a"),
+    ("ctx:Host Application", _CI_MISSING, "x"), ("ctx:Command Name", _CI_MISSING, None),
+    ("ctx:Engine Version", _CI_MISSING, "5"), ("ctx:User", _CI_MISSING, "EXAMPLE\\user"),
+    ("ctx:Host Application", _ci(app=_CI_PLANT).replace(_CI_DROP, ""),
+     _CI_PLANT.replace("\r\n", "\n")),
+    ("ctx:Engine Version", _ci(app=_CI_PLANT).replace(_CI_DROP, ""), "5"),
+    ("ctx:Shell ID", _ci(app=_CI_PLANT).replace(_CI_DROP, ""), "Microsoft.PowerShell"),
+    ("ctx:Host Application", _CI_SWAPPED, "x"), ("ctx:Engine Version", _CI_SWAPPED, "5"),
+    ("ctx:Shell ID", _CI_SWAPPED, "Microsoft.PowerShell"),
+    ("ctx:Host Application", _CI_EXTRA, "x"), ("ctx:Pipeline ID", _CI_EXTRA, "4"),
+    ("ctx:Shell ID", _CI_EXTRA, "Microsoft.PowerShell"), ("ctx:Foo Bar", _CI_EXTRA, None),
+    ("ctx:Baz", _CI_EXTRA, None),
     # a remote session's value: only when the block names a Connected User
     ("ctx_remote:User", _ci(), None),
     ("ctx_remote:User", _ci(connected="EXAMPLE\\admin"), "EXAMPLE\\user"),
@@ -719,18 +756,42 @@ TRANSFORMS = [
     ("ctx_remote:User|name", _ci(connected="EXAMPLE\\admin"), "user"),
     ("kv:SequenceNumber|int", "\tSequenceNumber=13\r\n", 13),
     ("kv:SequenceNumber|int", "\tSequenceNumber=\r\n", None),
-    # the pipeline's details: a list, one object per line
+    # the pipeline's details: a list, one object per item, its name and value as
+    # written, quotes and whitespace kept. An item starts at a line of a kind the
+    # records write (CommandInvocation, ParameterBinding, TerminatingError); any
+    # other line, blank ones too, is the item's before it, after an LF
     ("invocation_details", 'CommandInvocation(Get-Date): "Get-Date"\r\n',
-     [{"type": "CommandInvocation", "related_command": "Get-Date", "value": "Get-Date"}]),
+     [{**_CI_ITEM, "related_command": "Get-Date", "value": '"Get-Date"'}]),
     ("invocation_details", 'ParameterBinding(Get-Item): name="Path"; value="a"; b"\n',
-     [{"type": "ParameterBinding", "related_command": "Get-Item", "name": "Path",
-       "value": 'a"; b'}]),
+     [{**_PB_ITEM, "related_command": "Get-Item", "name": '"Path"', "value": '"a"; b"'}]),
+    ("invocation_details", 'ParameterBinding(Write-Host): name="Object"; value="  a  "  \r\n',
+     [{**_PB_ITEM, "related_command": "Write-Host", "name": '"Object"', "value": '"  a  "  '}]),
     ("invocation_details", 'ParameterBinding(Out-Default): "x"',
-     [{"type": "ParameterBinding", "related_command": "Out-Default", "value": "x"}]),
+     [{**_PB_ITEM, "related_command": "Out-Default", "value": '"x"'}]),
     ("invocation_details", "CommandInvocation(Get-Date): Get-Date",
-     [{"type": "CommandInvocation", "related_command": "Get-Date", "value": "Get-Date"}]),
-    ("invocation_details", "x\r\n\r\n  y z\r\n", [{"value": "x"}, {"value": "  y z"}]),
-    ("invocation_details", "\r\n", None),
+     [{**_CI_ITEM, "related_command": "Get-Date", "value": "Get-Date"}]),
+    ("invocation_details", 'TerminatingError(Get-Item): "Cannot find path"\r\n',
+     [{"type": "TerminatingError", "related_command": "Get-Item",
+       "value": '"Cannot find path"'}]),
+    ("invocation_details", _SET_CONTENT,
+     [{**_CI_ITEM, "related_command": "Set-Content", "value": '"Set-Content"'},
+      {**_PB_ITEM, "related_command": "Set-Content", "name": '"Path"',
+       "value": '"C:\\example\\a.txt"'},
+      {**_PB_ITEM, "related_command": "Set-Content", "name": '"Value"',
+       "value": '"[ZoneTransfer]\nZoneId=3"'}]),
+    ("invocation_details", _ADD_TYPE,
+     [{**_CI_ITEM, "related_command": "Add-Type", "value": '"Add-Type"'},
+      {**_PB_ITEM, "related_command": "Add-Type", "name": '"MemberDefinition"',
+       "value": '"\n    [DllImport("user32.dll")]\n    public static extern bool Foo(int bar);'
+                '\n\nFoo(bar): baz"'},
+      {**_PB_ITEM, "related_command": "Add-Type", "name": '"Name"', "value": '"Win32"'}]),
+    # lines before any item: one object, its value as written
+    ("invocation_details", "x\r\n\r\n  y z\r\n", [{"value": "x\n\n  y z"}]),
+    ("invocation_details", "\r\n", None), ("invocation_details", "  \r\n", None),
+    # a command's text: its line ends as LF, its leading whitespace kept
+    ("text_lines_lead", "  Get-Date\r\n", "  Get-Date"),
+    ("text_lines_lead", "\r\n  a\r\n    b  \r\n", "\n  a\n    b"),
+    ("text_lines_lead", " \r\n", None), ("text_lines", "  a\r\n  b \r\n", "a\n  b"),
     ("hashes:md5", "MD5=12BBD805189F0097AC8014343A02BCEF,SHA256=AA",
      "12bbd805189f0097ac8014343a02bcef"),
     ("hashes:SHA256", "MD5=12,SHA256=AB", "ab"), ("hashes:imphash", "SHA1=12,IMPHASH=CD", "cd"),

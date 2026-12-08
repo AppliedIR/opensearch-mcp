@@ -168,19 +168,22 @@ def _w800(app='powershell.exe -NoProfile -Command "Get-Date"', command="Get-Date
 
 
 _W800 = _w800()
-# the pipeline's details (800's third item, 4103's Payload): one line each, a kind
-# and its command before ": ", a ParameterBinding line's name and value, and a
-# line of no kind as written (the line kinds measured on every 800 and 4103 record)
-_INVOKED = ('CommandInvocation(Get-Item): "Get-Item"\r\n'
-            'ParameterBinding(Get-Item): name="LiteralPath"; value="C:\\example"\r\n'
-            'TerminatingError(Get-Item): "Cannot find path"\r\n'
-            "a line of no kind\r\n")  # fmt: skip
+# the pipeline's details (800's third item, 4103's Payload): one item each, a kind
+# and its command before ": ", a ParameterBinding's name and value, each as
+# written; a line of no kind is the item's before it (the kinds and shapes
+# measured on every 800 and 4103 record: a value over lines, as Set-Content's)
+_INVOKED = ('CommandInvocation(Set-Content): "Set-Content"\r\n'
+            'ParameterBinding(Set-Content): name="LiteralPath"; value="C:\\example"\r\n'
+            'ParameterBinding(Set-Content): name="Value"; value="[ZoneTransfer]\r\nZoneId=3"\r\n'
+            'TerminatingError(Set-Content): "Cannot find path"\r\n')  # fmt: skip
 _INVOKED_LIST = [
-    {"type": "CommandInvocation", "related_command": "Get-Item", "value": "Get-Item"},
-    {"type": "ParameterBinding", "related_command": "Get-Item", "name": "LiteralPath",
-     "value": "C:\\example"},
-    {"type": "TerminatingError", "related_command": "Get-Item", "value": "Cannot find path"},
-    {"value": "a line of no kind"},
+    {"type": "CommandInvocation", "related_command": "Set-Content", "value": '"Set-Content"'},
+    {"type": "ParameterBinding", "related_command": "Set-Content", "name": '"LiteralPath"',
+     "value": '"C:\\example"'},
+    {"type": "ParameterBinding", "related_command": "Set-Content", "name": '"Value"',
+     "value": '"[ZoneTransfer]\nZoneId=3"'},
+    {"type": "TerminatingError", "related_command": "Set-Content",
+     "value": '"Cannot find path"'},
 ]  # fmt: skip
 # Microsoft-Windows-PowerShell/Operational records carry the account's SID in their
 # header (System/Security@UserID: every captured 4100, 4103, 4104, 32784, 40961,
@@ -1085,8 +1088,27 @@ ROWS += [
     ("classic-800-details", _w800(details=_INVOKED), "powershell.command.invocation_details",
      _INVOKED_LIST),
     ("classic-800-details-one", _W800, "powershell.command.invocation_details",
-     [{"type": "CommandInvocation", "related_command": "Get-Date", "value": "Get-Date"}]),
+     [{"type": "CommandInvocation", "related_command": "Get-Date", "value": '"Get-Date"'}]),
+    # the command's text keeps its leading whitespace, its line ends as LF
+    ("classic-800-command-lead", _w800(command="  Get-Date\r\n  | Out-Null\r\n"),
+     "powershell.command.value", "  Get-Date\n  | Out-Null"),
 ]  # fmt: skip
+# 4103's ContextInfo lines after the command line are read by their keys, in any
+# order: a key missing has no value, a key not of the eleven is not read
+_CTX_MISSING = _context().replace("        Command Name = Get-Item\r\n", "")
+_CTX_SWAPPED = (_context().replace("Pipeline ID = 4", "@")
+                .replace("Shell ID = Microsoft.PowerShell", "Pipeline ID = 4")
+                .replace("@", "Shell ID = Microsoft.PowerShell"))  # fmt: skip
+_CTX_EXTRA = (_context().replace("        Pipeline ID", "        Foo = 1\r\n        Pipeline ID")
+              + "        Bar Baz = 2\r\n")  # fmt: skip
+_CTX_VARIED = {"missing": _CTX_MISSING, "swapped": _CTX_SWAPPED, "extra": _CTX_EXTRA}
+for _name, _ctx in _CTX_VARIED.items():
+    _rec4103 = _ps(4103, {"ContextInfo": _ctx, "UserData": "", "Payload": _INVOKED})
+    ROWS += [(f"ps-4103-ctx-{_name}-{f}", _rec4103, f, want) for f, want in _P4103_WANT.items()
+             if not (_name == "missing" and f == "powershell.command.name")]  # fmt: skip
+ROWS += [("ps-4103-ctx-missing-command-name",
+          _ps(4103, {"ContextInfo": _CTX_MISSING, "Payload": _INVOKED}),
+          "powershell.command.name", None)]  # fmt: skip
 
 # The actor of 4717, 4718 and 5382 is the Subject (MSL4717, MSL4718, CAPTURE-VAULT):
 # user.*, never user.effective.*. 5058, 5059 and 5061 name no user.* at all, and
@@ -1372,7 +1394,7 @@ _W800_COMMON = {
     "powershell.total": 1,
     "powershell.command.value": "Get-Date",
     "powershell.command.invocation_details": [
-        {"type": "CommandInvocation", "related_command": "Get-Date", "value": "Get-Date"}
+        {"type": "CommandInvocation", "related_command": "Get-Date", "value": '"Get-Date"'}
     ],
 }
 
@@ -1493,11 +1515,12 @@ _PROCESS = {"event.category": ["process"]}
            "powershell.sequence": 1, "powershell.total": 1,
            "powershell.command.value": "Get-Item -LiteralPath C:\\example | Out-Null",
            "powershell.command.invocation_details": [
-               {"type": "CommandInvocation", "related_command": "Get-Item", "value": "Get-Item"},
-               {"type": "ParameterBinding", "related_command": "Get-Item", "name": "LiteralPath",
-                "value": "C:\\example"},
+               {"type": "CommandInvocation", "related_command": "Get-Item",
+                "value": '"Get-Item"'},
+               {"type": "ParameterBinding", "related_command": "Get-Item",
+                "name": '"LiteralPath"', "value": '"C:\\example"'},
                {"type": "CommandInvocation", "related_command": "Out-Null",
-                "value": "Out-Null"}]}),
+                "value": '"Out-Null"'}]}),
 ], ids=["600", "400", "800"])  # fmt: skip
 def test_a_captured_windows_powershell_record_writes_each_field(eid, want):
     doc = normalize_event(_rec(eid, WPS_CH, WPS, {"Data": _CAPTURED[eid]}))
