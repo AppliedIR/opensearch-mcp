@@ -322,6 +322,30 @@ def test_a_pipe_event_names_its_pipe(eid, pipe, want):
     assert (doc.get("file.name"), doc["winlog.event_data"]["PipeName"]) == (want, pipe)
 
 
+# QueryResults (22) is the query's answers, each ending ";": an address, or
+# "type: N data" for another record, N an IANA RR type named from the cited
+# table (the code as written when the table lacks it). An address is an A
+# record's data, or an AAAA record's when it is IPv6 (the IANA RR types); an
+# IPv4-mapped address is its IPv4 address, as in every ip field. "-" is no answer
+DNS = [
+    ("type: 12 T1-WIN;", [{"data": "T1-WIN", "type": "PTR"}], None),
+    ("::1;::ffff:127.0.0.1;",
+     [{"data": "::1", "type": "AAAA"}, {"data": "127.0.0.1", "type": "A"}],
+     ["::1", "127.0.0.1"]),
+    ("fe80::581e:4c6c:1680:9091;", [{"data": "fe80::581e:4c6c:1680:9091", "type": "AAAA"}],
+     ["fe80::581e:4c6c:1680:9091"]),
+    ("type: 65280 example;", [{"data": "example", "type": "65280"}], None),
+    ("-", None, None),
+]  # fmt: skip
+
+
+@pytest.mark.parametrize("results, answers, resolved", DNS)
+def test_a_dns_query_lists_its_answers(results, answers, resolved):
+    doc = normalize_event(_record(22, QueryResults=results))
+    got = (doc.get("dns.answers"), doc.get("dns.resolved_ip"), doc.get("related.ip"))
+    assert got == (answers, resolved, resolved)
+
+
 # Sysmon writes 27 when it blocks an executable file's creation (the Sysmon
 # page): a file creation that failed (ECS event.outcome). 28, its sibling,
 # blocks a file shredding the same way: reasoned from the page, no 28 record
@@ -337,11 +361,13 @@ def test_no_other_sysmon_id_carries_an_outcome(eid):
 
 
 OUTCOMES = MAPPINGS / "evtx_const_sysmon_outcomes.tsv"
+DNS_TYPES = MAPPINGS / "evtx_const_dns_types.tsv"
 
 
-def test_the_sysmon_outcome_table_is_cited():
+@pytest.mark.parametrize("table", [OUTCOMES, DNS_TYPES], ids=lambda p: p.stem)
+def test_a_sysmon_constant_table_is_cited(table):
     cites = {line.split("\t")[0] for line in (MAPPINGS / "evtx_fields_cites.tsv").open()}
-    rows = [line.rstrip("\n").split("\t") for line in OUTCOMES.open() if line.strip()]
+    rows = [line.rstrip("\n").split("\t") for line in table.open() if line.strip()]
     bad = [r for r in rows[1:] if len(r) != 3 or not r[2] or set(r[2].split()) - cites]
     banned = [r for r in rows[1:] if set(r[-1].split()) & {"ECM", "WLB"}]
     assert (rows[0], bad, banned, len(rows) > 1) == (["code", "text", "cite"], [], [], True)
