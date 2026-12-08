@@ -15,7 +15,7 @@ from unittest.mock import MagicMock, patch
 
 import pytest
 
-from opensearch_mcp import case_scope
+from opensearch_mcp import case_scope, ops
 from opensearch_mcp import client as client_mod
 from opensearch_mcp import server as srv
 from opensearch_mcp import triage_remote as tr
@@ -351,13 +351,42 @@ class Mapped(Cluster):
         return super().update_by_query(index, body, **kw)
 
 
+class Confirms(Mapped):
+    """Mapped, whose listing names one index of each artifact the run stamps, under
+    the case's own prefix, so the run maps each and confirms it; `stamped` keeps the
+    listed indices each stamp write reached."""
+
+    ARTIFACTS = ("shimcache", "amcache", "evtx", "tasks", "vol-dlllist", "registry")
+
+    def __init__(self, **kw):
+        super().__init__(**kw)
+        self.listed, self.stamped = [], set()
+        self.cat.indices.side_effect = lambda **k: self._log("list", k, self._names(k["index"]))
+
+    def _names(self, expression):
+        prefix = expression.split(",")[0].rstrip("*")
+        self.listed = [f"{prefix}{a}-h1" for a in self.ARTIFACTS]
+        return [{"index": n} for n in self.listed]
+
+    def update_by_query(self, index, body, **kw):
+        if "for (f in params.f)" not in str(body):
+            self.stamped.update(n for n in self.listed if ops.reaches(index, n))
+        return super().update_by_query(index, body, **kw)
+
+
+@pytest.mark.parametrize(
+    "stand_in",
+    [Mapped, pytest.param(Confirms, marks=pytest.mark.stamp_gate, id="the-real-stamp-gate")],
+)
 @pytest.mark.parametrize("route", ROUTES)
-def test_the_value_is_mapped_before_the_first_stamp_is_written(gateway, route):
-    cluster = Mapped(n=10)
-    ROUTES[route](cluster)
+def test_the_value_is_mapped_before_the_first_stamp_is_written(gateway, route, stand_in):
+    cluster = stand_in(n=10)
+    res = ROUTES[route](cluster)
     order = [what for what, _ in cluster.sent]
     assert "map" in order and "write" in order, order
     assert order.index("map") < order.index("write"), order
+    assert "_unstamped" not in res, res["_unstamped"]
+    assert stand_in is Mapped or cluster.stamped, cluster.sent  # stamps reached the confirmed
 
 
 @pytest.mark.parametrize("spent", [0, 210], ids=["all-of-it-left", "30-s-left"])
