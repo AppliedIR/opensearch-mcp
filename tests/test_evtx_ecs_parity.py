@@ -284,11 +284,10 @@ _MEMBER = {"MemberName": "CN=bob,CN=Users,DC=example,DC=test",
 
 # One task of each audit category the captured Security-Auditing manifest (wevtutil gp)
 # names, with that manifest's message for it: (row name, carrier id, task, name). Each
-# carrier id's Microsoft page shows its task in the page's event XML. No page shows an
-# event for 12291, 14338 or 65280, so those carry 4624: the name follows the record's
-# Task alone
+# carrier id's Microsoft page shows its task in the page's event XML; 4960 is on the
+# event list of Microsoft's Audit IPsec Driver page
 _CATEGORY_TASKS = [
-    ("ipsec-driver", 4624, 12291, "IPsec Driver"),
+    ("ipsec-driver", 4960, 12291, "IPsec Driver"),
     ("group-membership", 4627, 12554, "Group Membership"),
     ("file-system", 4663, 12800, "File System"),
     ("sensitive-privilege", 4673, 13056, "Sensitive Privilege Use"),
@@ -296,8 +295,11 @@ _CATEGORY_TASKS = [
     ("mpssvc-rule", 4946, 13571, "MPSSVC Rule-Level Policy Change"),
     ("computer-account", 4741, 13825, "Computer Account Management"),
     ("ds-access", 4662, 14080, "Directory Service Access"),
-    ("other-account-logon", 4624, 14338, "Other Account Logon Events"),
-    ("not-determined", 4624, 65280, "Subcategory could not be determined"),
+    # no documented event carries 14338 (Microsoft's page for it lists none) or
+    # 65280 (no Microsoft page): a 4624 record carries them, and the name follows
+    # the record's Task alone
+    ("lookup-by-code-other-account-logon", 4624, 14338, "Other Account Logon Events"),
+    ("lookup-by-code-not-determined", 4624, 65280, "Subcategory could not be determined"),
 ]
 
 # (id, record, field, value)
@@ -1340,6 +1342,27 @@ IDS = [r[0] for r in ROWS]
 @pytest.mark.parametrize("rec, field, want", [r[1:] for r in ROWS], ids=IDS)
 def test_the_ecs_field(rec, field, want):
     assert normalize_event(rec).get(field) == want
+
+
+# every task the Security-Auditing table holds (the provider manifest's 61): a
+# Security record with that Task gives the row's name as its task and action;
+# Task 0 and a number no row holds give neither
+_SEC_TASK_TSV = (SRC / "evtx_const_security_tasks.tsv").read_text().splitlines()
+_SEC_TASK_ROWS = [line.split("\t")[:2] for line in _SEC_TASK_TSV[1:] if line]
+
+
+def test_the_security_task_table_holds_the_manifests_tasks():
+    assert len(_SEC_TASK_ROWS) == 61
+    assert len({code for code, _ in _SEC_TASK_ROWS}) == 61
+
+
+@pytest.mark.parametrize(
+    "task, want", [*_SEC_TASK_ROWS, ("0", None), ("12293", None)],
+    ids=[*(code for code, _ in _SEC_TASK_ROWS), "task-0", "unknown-12293"],
+)  # fmt: skip
+def test_a_security_task_gives_its_name(task, want):
+    out = normalize_event(_sys(_sec(4624, {}), Task=task))
+    assert (out.get("winlog.task"), out.get("event.action")) == (want, want)
 
 
 # a record's LogonType stays in its event data as written, whether or not a row
