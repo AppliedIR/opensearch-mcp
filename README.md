@@ -50,8 +50,8 @@ Evtx records are ECS-aligned. The record header gives `event.provider`, `log.lev
 `winlog.opcode`. In Security, Sysmon and PowerShell records `winlog.task` is the name of the record's task number
 from the provider's task table: for Security, the audit subcategory that Microsoft's event pages and the
 Security-Auditing manifest give each task number in `mappings/evtx_const_security_tasks.tsv`, and for Sysmon and
-PowerShell the provider manifest's name. A task number the table lacks gives neither `winlog.task` nor
-`event.action`. `event.action` is that name too, except in Sysmon records, where it is the event's title (for
+PowerShell the provider manifest's name. A task number the table lacks gives no `winlog.task`, and in Security
+and PowerShell records no `event.action` either. `event.action` is that name too, except in Sysmon records, where it is the event's title (for
 example `Process creation`). `event.outcome` comes from the record's audit keywords, and in a Sysmon 27 or 28
 record without them is `failure`.
 Each Security event with rows in

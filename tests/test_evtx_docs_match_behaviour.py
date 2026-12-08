@@ -50,7 +50,10 @@ def test_a_security_task_is_named_only_from_the_task_table():
         "Security-Auditing manifest give each task number in "
         "`mappings/evtx_const_security_tasks.tsv`" in text
     )
-    assert "A task number the table lacks gives neither `winlog.task` nor `event.action`." in text
+    assert (
+        "A task number the table lacks gives no `winlog.task`, and in Security and PowerShell "
+        "records no `event.action` either." in text
+    )
     table = ROOT / "src" / "opensearch_mcp" / "mappings" / "evtx_const_security_tasks.tsv"
     rows = [ln.split("\t") for ln in table.read_text().splitlines()[1:] if ln]
     assert rows
@@ -58,10 +61,18 @@ def test_a_security_task_is_named_only_from_the_task_table():
     for code, name, *_ in rows:
         doc = _record("Security", auditing, 4624, {}, Task=int(code))
         assert (doc.get("winlog.task"), doc.get("event.action")) == (name, name)
-    assert 99999 not in {int(code) for code, *_ in rows}
-    doc = _record("Security", auditing, 4624, {}, Task=99999)
+    # 99999 is in no provider's task table
+    for channel, provider, eid in (
+        ("Security", auditing, 4624),
+        ("Microsoft-Windows-PowerShell/Operational", "Microsoft-Windows-PowerShell", 4104),
+        ("Windows PowerShell", "PowerShell", 400),
+    ):
+        doc = _record(channel, provider, eid, {}, Task=99999)
+        assert ("winlog.task" in doc, "event.action" in doc) == (False, False), provider
+    # a Sysmon event's action is its title, by event id, whatever its task
+    doc = _sysmon(1, {}, Task=99999)
     assert "winlog.task" not in doc
-    assert "event.action" not in doc
+    assert doc["event.action"] == "Process creation"
 
 
 def test_the_outcome_by_id_is_sysmon_27_and_28_only():
