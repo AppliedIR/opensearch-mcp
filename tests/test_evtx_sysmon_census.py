@@ -415,6 +415,26 @@ def test_a_dns_query_lists_its_answers(results, answers, resolved):
     assert got == (answers, resolved, resolved)
 
 
+# A PTR answer's data is a host name (RFC 1035 3.3.12), so related.hosts holds
+# it after the query's name, each name once. Another type's data stays out of
+# related.hosts, a CNAME's too, and so does an address
+PTR_HOSTS = [
+    ("type: 12 host1.example.test;", ["4.2.0.192.in-addr.arpa", "host1.example.test"]),
+    ("type: 12 host1.example.test;type: 12 host2.example.test;192.0.2.4;",
+     ["4.2.0.192.in-addr.arpa", "host1.example.test", "host2.example.test"]),
+    ("type: 12 4.2.0.192.in-addr.arpa;", ["4.2.0.192.in-addr.arpa"]),
+    ("type: 5 alias.example.test;192.0.2.4;", ["4.2.0.192.in-addr.arpa"]),
+    ("type: 16 host1.example.test;", ["4.2.0.192.in-addr.arpa"]),
+    ("-", ["4.2.0.192.in-addr.arpa"]),
+]  # fmt: skip
+
+
+@pytest.mark.parametrize("results, hosts", PTR_HOSTS, ids=[str(n) for n in range(len(PTR_HOSTS))])
+def test_a_ptr_answer_s_name_is_a_related_host(results, hosts):
+    doc = normalize_event(_record(22, QueryName="4.2.0.192.in-addr.arpa", QueryResults=results))
+    assert doc.get("related.hosts") == hosts
+
+
 # An answer is at most 1,024 characters, and a query's answers at most 65,536:
 # past either, the text is kept as written, as data alone. A DNS name is at
 # most 255 octets (RFC 1035 2.3.4) and a DNS message at most 65,535 (RFC 1035
