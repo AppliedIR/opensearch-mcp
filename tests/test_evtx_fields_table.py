@@ -815,9 +815,9 @@ TRANSFORMS = [
     ("kv:SequenceNumber|int", "\tSequenceNumber=13\r\n", 13),
     ("kv:SequenceNumber|int", "\tSequenceNumber=\r\n", None),
     # the pipeline's details: a list, one object per item, its name and value as
-    # written, quotes and whitespace kept. An item starts at a line of a kind the
-    # records write (CommandInvocation, ParameterBinding, TerminatingError); any
-    # other line, blank ones too, is the item's before it, after an LF
+    # written, quotes and whitespace kept. A line of a kind the records write
+    # (CommandInvocation, ParameterBinding, TerminatingError) is an item; any
+    # other line, blank ones too, is an object of its own, its value alone
     ("invocation_details", 'CommandInvocation(Get-Date): "Get-Date"\r\n',
      [{**_CI_ITEM, "related_command": "Get-Date", "value": '"Get-Date"'}]),
     ("invocation_details", 'ParameterBinding(Get-Item): name="Path"; value="a"; b"\n',
@@ -836,15 +836,23 @@ TRANSFORMS = [
       {**_PB_ITEM, "related_command": "Set-Content", "name": '"Path"',
        "value": '"C:\\example\\a.txt"'},
       {**_PB_ITEM, "related_command": "Set-Content", "name": '"Value"',
-       "value": '"[ZoneTransfer]\nZoneId=3"'}]),
+       "value": '"[ZoneTransfer]'},
+      {"value": 'ZoneId=3"'}]),
     ("invocation_details", _ADD_TYPE,
      [{**_CI_ITEM, "related_command": "Add-Type", "value": '"Add-Type"'},
-      {**_PB_ITEM, "related_command": "Add-Type", "name": '"MemberDefinition"',
-       "value": '"\n    [DllImport("user32.dll")]\n    public static extern bool Foo(int bar);'
-                '\n\nFoo(bar): baz"'},
+      {**_PB_ITEM, "related_command": "Add-Type", "name": '"MemberDefinition"', "value": '"'},
+      {"value": '    [DllImport("user32.dll")]'},
+      {"value": "    public static extern bool Foo(int bar);"},
+      {"value": ""},
+      {"value": 'Foo(bar): baz"'},
       {**_PB_ITEM, "related_command": "Add-Type", "name": '"Name"', "value": '"Win32"'}]),
-    # lines before any item: one object, its value as written
-    ("invocation_details", "x\r\n\r\n  y z\r\n", [{"value": "x\n\n  y z"}]),
+    # lines before any item: one object each, its value as written; a blank line
+    # inside the details is an object too, its value empty; the blank lines at the
+    # start and end are dropped
+    ("invocation_details", "x\r\n\r\n  y z\r\n",
+     [{"value": "x"}, {"value": ""}, {"value": "  y z"}]),
+    ("invocation_details", "\r\n\r\nx\r\n  \r\ny\r\n\r\n",
+     [{"value": "x"}, {"value": "  "}, {"value": "y"}]),
     ("invocation_details", "\r\n", None), ("invocation_details", "  \r\n", None),
     # a command's text: its line ends as LF, its leading whitespace kept
     ("text_lines_lead", "  Get-Date\r\n", "  Get-Date"),

@@ -170,8 +170,9 @@ def _w800(app='powershell.exe -NoProfile -Command "Get-Date"', command="Get-Date
 _W800 = _w800()
 # the pipeline's details (800's third item, 4103's Payload): one item each, a kind
 # and its command before ": ", a ParameterBinding's name and value, each as
-# written; a line of no kind is the item's before it (the kinds and shapes
-# measured on every 800 and 4103 record: a value over lines, as Set-Content's)
+# written; a line of no kind is an object of its own, its value alone (the kinds
+# and shapes measured on every 800 and 4103 record: a value over lines, as
+# Set-Content's)
 _INVOKED = ('CommandInvocation(Set-Content): "Set-Content"\r\n'
             'ParameterBinding(Set-Content): name="LiteralPath"; value="C:\\example"\r\n'
             'ParameterBinding(Set-Content): name="Value"; value="[ZoneTransfer]\r\nZoneId=3"\r\n'
@@ -181,7 +182,8 @@ _INVOKED_LIST = [
     {"type": "ParameterBinding", "related_command": "Set-Content", "name": '"LiteralPath"',
      "value": '"C:\\example"'},
     {"type": "ParameterBinding", "related_command": "Set-Content", "name": '"Value"',
-     "value": '"[ZoneTransfer]\nZoneId=3"'},
+     "value": '"[ZoneTransfer]'},
+    {"value": 'ZoneId=3"'},
     {"type": "TerminatingError", "related_command": "Set-Content",
      "value": '"Cannot find path"'},
 ]  # fmt: skip
@@ -1132,6 +1134,52 @@ ROWS += [
     # the command's text keeps its leading whitespace, its line ends as LF
     ("classic-800-command-lead", _w800(command="  Get-Date\r\n  | Out-Null\r\n"),
      "powershell.command.value", "  Get-Date\n  | Out-Null"),
+]  # fmt: skip
+# the details' lines of no kind, as the captures write them after a binding (a
+# file stream's second line; a type's source over lines) or before any item, and
+# blank lines inside the details: each line is an object of its own, in order
+_CI_GET_DATE = {"type": "CommandInvocation", "related_command": "Get-Date", "value": '"Get-Date"'}
+_CI_OUT_NULL = {"type": "CommandInvocation", "related_command": "Out-Null", "value": '"Out-Null"'}
+_DETAIL_SHAPES = [
+    ("binding-then-one-line",
+     'CommandInvocation(Set-Content): "Set-Content"\r\n'
+     'ParameterBinding(Set-Content): name="Value"; value="[ZoneTransfer]\r\nZoneId=3"\r\n',
+     [{"type": "CommandInvocation", "related_command": "Set-Content", "value": '"Set-Content"'},
+      {"type": "ParameterBinding", "related_command": "Set-Content", "name": '"Value"',
+       "value": '"[ZoneTransfer]'},
+      {"value": 'ZoneId=3"'}]),
+    ("binding-then-two-lines",
+     'CommandInvocation(Add-Type): "Add-Type"\r\n'
+     'ParameterBinding(Add-Type): name="MemberDefinition"; value="\r\n'
+     "    public static extern bool Foo(int bar);\r\n"
+     'Foo(bar): baz"\r\n'
+     'ParameterBinding(Add-Type): name="Name"; value="Win32"\r\n',
+     [{"type": "CommandInvocation", "related_command": "Add-Type", "value": '"Add-Type"'},
+      {"type": "ParameterBinding", "related_command": "Add-Type",
+       "name": '"MemberDefinition"', "value": '"'},
+      {"value": "    public static extern bool Foo(int bar);"},
+      {"value": 'Foo(bar): baz"'},
+      {"type": "ParameterBinding", "related_command": "Add-Type", "name": '"Name"',
+       "value": '"Win32"'}]),
+    ("line-first", 'x = 1\r\nCommandInvocation(Get-Date): "Get-Date"\r\n',
+     [{"value": "x = 1"}, _CI_GET_DATE]),
+    ("two-lines-first", '  a\r\nb\r\nCommandInvocation(Get-Date): "Get-Date"\r\n',
+     [{"value": "  a"}, {"value": "b"}, _CI_GET_DATE]),
+    ("blank-between-items",
+     'CommandInvocation(Get-Date): "Get-Date"\r\n\r\nCommandInvocation(Out-Null): "Out-Null"\r\n',
+     [_CI_GET_DATE, {"value": ""}, _CI_OUT_NULL]),
+    ("blank-after-binding",
+     'ParameterBinding(Write-Host): name="Object"; value="a"\r\n\r\n'
+     'CommandInvocation(Out-Null): "Out-Null"\r\n',
+     [{"type": "ParameterBinding", "related_command": "Write-Host", "name": '"Object"',
+       "value": '"a"'},
+      {"value": ""}, _CI_OUT_NULL]),
+]  # fmt: skip
+ROWS += [
+    (f"{eid}-details-{shape}", rec(text), "powershell.command.invocation_details", want)
+    for shape, text, want in _DETAIL_SHAPES
+    for eid, rec in (("ps-4103", lambda t: _p4103(payload=t)),
+                     ("classic-800", lambda t: _w800(details=t)))
 ]  # fmt: skip
 # 4103's ContextInfo lines after the command line give their fields only from a
 # whole block: its last eleven lines the eleven keys, one each, in the measured
