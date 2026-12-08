@@ -63,16 +63,23 @@ def _home(tmp_path: Path, host: str) -> Path:
     return home
 
 
-def _run(tmp_path: Path, body: str, *args: str, home: Path, **env: str):
-    """pytest in a child process: this suite's conftest and pyproject settings, a
-    test file of `body`, HOME `home`, and `env` added."""
-    test = tmp_path / "test_child.py"
-    test.write_text(body)
+def _env(home: Path, **env: str) -> dict:
+    """A child's environment: no scratch cluster settings, HOME `home`, the tree
+    under test on the path, and `env` added."""
     child = {k: v for k, v in os.environ.items() if not k.startswith("OPENSEARCH_MCP_")}
     path = os.pathsep.join([str(ROOT / "src"), str(ROOT / "tests")])  # the tree under test
     child.update(HOME=str(home), PYTHONPATH=path, **env)
     for var in ("SUDO_USER", "VHIR_CASE_DIR", "VHIR_AUDIT_DIR"):
         child.pop(var, None)
+    return child
+
+
+def _run(tmp_path: Path, body: str, *args: str, home: Path, **env: str):
+    """pytest in a child process: this suite's conftest and pyproject settings, a
+    test file of `body`, HOME `home`, and `env` added."""
+    test = tmp_path / "test_child.py"
+    test.write_text(body)
+    child = _env(home, **env)
     cmd = [
         sys.executable, "-m", "pytest", "-q", "-s", "-p", "no:cacheprovider",
         "-c", str(ROOT / "pyproject.toml"), "--rootdir", str(ROOT), "-p", "conftest",
@@ -100,6 +107,42 @@ def test_the_cluster_tests_are_left_out_of_a_default_run(tmp_path):
     body = "import pytest\n\n\n@pytest.mark.integration\ndef test_child():\n    pass\n"
     rc, out = _run(tmp_path, body, home=_home(tmp_path, LIVE))
     assert "1 deselected" in out and "passed" not in out, out
+
+
+# The rows of two cluster test files that need no cluster: a default run keeps them.
+NO_CLUSTER = {
+    "test_ingest_counts.py": [
+        "test_counting_never_fails_the_ingest",
+        "test_an_answer_that_isnt_a_count_never_fails_the_ingest",
+        "test_an_ingest_without_counts_has_no_counts_note",
+    ],
+    "test_intel_provider_merge.py": [
+        "test_a_check_that_couldn_t_finish_says_so[count error]",
+        "test_a_check_that_couldn_t_finish_says_so[failed shards]",
+        "test_a_check_that_couldn_t_finish_says_so[timed out]",
+        "test_a_field_caps_check_that_couldn_t_finish_says_so[field_caps error]",
+        "test_a_field_caps_check_that_couldn_t_finish_says_so[field_caps failures]",
+        "test_a_removed_provider_with_no_documents_gives_no_warning",
+    ],
+}
+
+
+def test_a_default_run_keeps_the_rows_that_need_no_cluster(tmp_path):
+    """Collected in a child with this suite's settings: in those two files, the rows
+    above and only they are selected, the cluster rows are left out."""
+    cmd = [
+        sys.executable, "-m", "pytest", "-q", "--collect-only", "-p", "no:cacheprovider",
+        "-c", str(ROOT / "pyproject.toml"), "--rootdir", str(ROOT),
+        *(str(ROOT / "tests" / name) for name in NO_CLUSTER),
+    ]  # fmt: skip
+    done = subprocess.run(
+        cmd, env=_env(_home(tmp_path, LIVE)), cwd=ROOT, capture_output=True, text=True, timeout=120
+    )
+    out = done.stdout + done.stderr
+    selected = {line.strip() for line in done.stdout.splitlines() if "::" in line}
+    expected = {f"tests/{name}::{row}" for name, rows in NO_CLUSTER.items() for row in rows}
+    assert selected == expected, out
+    assert done.returncode == 0, out
 
 
 @pytest.mark.parametrize("url", [LIVE, "http://127.0.0.1:4508"], ids=["9200", "4508"])
