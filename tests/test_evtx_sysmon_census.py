@@ -348,6 +348,18 @@ def test_a_signature_is_valid_only_when_it_verified(eid, signed, status, want):
     )
 
 
+# A record that says Signed true but carries no SignatureStatus names no
+# verified signature, so the signature is not valid and no status is written
+@pytest.mark.parametrize("eid", [6, 7])
+def test_a_signature_with_no_status_is_not_valid(eid):
+    data = {name: VALUES[name] for name in SCHEMA[eid].split(",") if name != "SignatureStatus"}
+    doc = normalize_event(_sysmon(eid, {**data, "Signed": "true"}))
+    assert (doc.get("file.code_signature.valid"), doc.get("file.code_signature.status")) == (
+        False,
+        None,
+    )
+
+
 # IMPHASH as 32 zeros is Sysmon's placeholder for an image with no import hash,
 # no digest of the file: it fills no imphash field and no related.hash (the
 # raw Hashes value keeps it); the record's other hashes are still written
@@ -358,6 +370,19 @@ def test_an_all_zero_imphash_is_not_a_hash(eid):
     assert (imphash, "0" * 32 in doc.get("related.hash", [])) == ([], False)
     assert MD5.lower() in doc["related.hash"]
     assert "IMPHASH=" + "0" * 32 in doc["winlog.event_data"]["Hashes"]
+
+
+# Only the exact 32 zeros are the placeholder: a digest one character off it
+# is written as the image's import hash, in its imphash field and related.hash
+NEAR_ZERO = ["0" * 31 + "1", "0" * 31, "0" * 33]
+
+
+@pytest.mark.parametrize("eid", [1, 7])
+@pytest.mark.parametrize("digest", NEAR_ZERO, ids=["31-and-1", "31", "33"])
+def test_an_imphash_near_the_placeholder_is_a_hash(eid, digest):
+    doc = normalize_event(_record(eid, Hashes=f"MD5={MD5},SHA256={SHA256},IMPHASH={digest}"))
+    assert [doc[k] for k in doc if k.endswith(".imphash")] == [digest]
+    assert digest in doc["related.hash"]
 
 
 # PipeName (17, 18) is the pipe's name, kept as Sysmon writes it, leading and
@@ -458,14 +483,43 @@ def test_a_dns_answer_past_its_bound_is_data_alone(results, answers):
     assert normalize_event(_record(22, QueryResults=results)).get("dns.answers") == answers
 
 
+# At either bound the text is still read as records: an answer of exactly
+# 1,024 characters keeps its type, and answers of exactly 65,536 in all are
+# each their own answer
+_AT_ANSWER = "type: 1 " + "a" * (_ANSWER_MAX - len("type: 1 "))
+_AT_RESULTS = "1;" * (_RESULTS_MAX // 2)
+DNS_AT_BOUNDS = [
+    (_AT_ANSWER + ";", _AT_ANSWER, _ANSWER_MAX,
+     [{"data": _AT_ANSWER[len("type: 1 ") :], "type": "A"}]),
+    (_AT_RESULTS, _AT_RESULTS, _RESULTS_MAX, [{"data": "1"}] * (_RESULTS_MAX // 2)),
+]  # fmt: skip
+
+
+@pytest.mark.parametrize(
+    "results, at_bound, bound, answers", DNS_AT_BOUNDS, ids=["answer", "results"]
+)
+def test_a_dns_answer_at_its_bound_is_read_as_records(results, at_bound, bound, answers):
+    assert len(at_bound) == bound
+    assert normalize_event(_record(22, QueryResults=results)).get("dns.answers") == answers
+
+
 # The time to read a query's answers grows with their length, not its square:
 # one answer of 30,000 spaces, or 30,000 answers, each normalizes in well under
 # a second (seconds per record before the bound and the parse without
-# backtracking)
+# backtracking). The typed row's answers are each inside the 1,024 bound, so
+# every one is read as a "type: N data" answer
+_TYPED_SPACES = "type: 1" + " " * 1000 + "\nx\ny"
+assert len(_TYPED_SPACES) <= _ANSWER_MAX
+
+
 @pytest.mark.parametrize(
     "results, seconds",
-    [("type: 1" + " " * 30000 + "\nx\ny;", 0.5), ("1;" * 30000, 2.0)],
-    ids=["spaces", "answers"],
+    [
+        ("type: 1" + " " * 30000 + "\nx\ny;", 0.5),
+        ("1;" * 30000, 2.0),
+        ((_TYPED_SPACES + ";") * (_RESULTS_MAX // (len(_TYPED_SPACES) + 1)), 0.5),
+    ],
+    ids=["spaces", "answers", "typed"],
 )
 def test_a_long_dns_answer_normalizes_quickly(results, seconds):
     start = time.perf_counter()
