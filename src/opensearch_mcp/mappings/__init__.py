@@ -383,10 +383,13 @@ def put_stamp_fields(
     `mark_cut` marks a timed-out index to be tried again, and names the time
     limit's cut (_Limited.failed); the server's install sets it when given a limit.
     `lacking`: first read which indices map every field already (`present`), and
-    map only the others. `listed`: the indices found. With `lacking`, `unconfirmed`
+    map only the others; `listed`, the indices found (both kept only with `lacking`,
+    so the install's reply is as before). With `lacking`, `unconfirmed`
     says why no index could be confirmed when the listing failed, named none, or the
     read failed: then none is mapped."""
-    results: dict[str, Any] = {"patched": [], "failed": [], "listed": [], "present": []}
+    results: dict[str, Any] = {"patched": [], "failed": []}
+    if lacking:
+        results.update(listed=[], present=[])
     if not indices:
         return results
     props = props or {f: HOST_KEY_FIELDS[f] for f in STAMP_FIELDS}
@@ -398,14 +401,14 @@ def put_stamp_fields(
         results["failed"].append(limited.failed(indices, e, mark_cut))
         rows = None
     names = [r.get("index") for r in rows if isinstance(r, dict)] if isinstance(rows, list) else []
-    results["listed"] = sorted(n for n in names if n)
-    if lacking and not results["listed"]:
+    listed, present = sorted(n for n in names if n), []
+    if lacking and not listed:
         results["unconfirmed"] = (
             "the run couldn't list the case's indices"
             if rows is None
             else "the case's index listing named no index"
         )
-    if lacking and results["listed"]:
+    if lacking and listed:
         try:
             got = client.indices.get_field_mapping(index=indices, fields=",".join(props),
                                                    **limited())  # fmt: skip
@@ -417,12 +420,13 @@ def put_stamp_fields(
             )
             got = None
         if isinstance(got, dict):
-            results["present"] = [
-                n for n in results["listed"]
+            present = [
+                n for n in listed
                 if all(f in ((got.get(n) or {}).get("mappings") or {}) for f in props)
             ]  # fmt: skip
+        results.update(listed=listed, present=present)
     unread = "unconfirmed" in results  # none is mapped: which ones lack it isn't known
-    for index in [n for n in results["listed"] if n not in results["present"] and not unread]:
+    for index in [n for n in listed if n not in present and not unread]:
         try:
             client.indices.put_mapping(index=index, body={"properties": props}, **limited())
             results["patched"].append(index)

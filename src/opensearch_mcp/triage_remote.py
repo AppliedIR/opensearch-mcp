@@ -511,8 +511,8 @@ def _enrich(client, case_id, on_progress, audit, deadline, write_deadline, run, 
     )
     results["_mapped"] = mapped["failed"]
     client.confirm(
-        mapped["listed"],
-        set(mapped["present"]) | set(mapped["patched"]),
+        mapped.get("listed", []),
+        set(mapped.get("present", [])) | set(mapped["patched"]),
         mapped.get("unconfirmed"),
     )
     if _ended(results, run, case_id, "mapping the checked-value field"):
