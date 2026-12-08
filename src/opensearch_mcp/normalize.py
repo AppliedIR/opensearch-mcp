@@ -171,13 +171,22 @@ def _kv_context(key: str, value, command) -> str | None:
     return out.get(key)
 
 
+# Sysmon writes IMPHASH as 32 zeros for an image with no import hash: a
+# placeholder, no digest of the file, so it fills no field (the raw Hashes
+# value keeps it)
+_NO_IMPHASH = "0" * 32
+
+
 def _hash(algo: str, value) -> str | None:
     """One algorithm's digest, in lower case, from a comma list of ALGO=hex
-    pairs (Sysmon's Hashes field)."""
+    pairs (Sysmon's Hashes field); None for IMPHASH's all-zero placeholder."""
     for pair in str(value).split(","):
         name, sep, digest = pair.partition("=")
         if sep and name.strip().upper() == algo.upper():
-            return digest.strip().lower() or None
+            digest = digest.strip().lower()
+            if algo.upper() == "IMPHASH" and digest == _NO_IMPHASH:
+                return None
+            return digest or None
     return None
 
 

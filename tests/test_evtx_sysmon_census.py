@@ -357,7 +357,7 @@ def test_an_all_zero_imphash_is_not_a_hash(eid):
     imphash = sorted(k for k in doc if k.endswith(".imphash"))
     assert (imphash, "0" * 32 in doc.get("related.hash", [])) == ([], False)
     assert MD5.lower() in doc["related.hash"]
-    assert "IMPHASH=" + "0" * 32 in doc["winlog.event_data.Hashes"]
+    assert "IMPHASH=" + "0" * 32 in doc["winlog.event_data"]["Hashes"]
 
 
 # PipeName (17, 18) is the pipe's name, kept as Sysmon writes it, leading and
