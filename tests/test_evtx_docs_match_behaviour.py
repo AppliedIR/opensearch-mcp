@@ -20,7 +20,7 @@ def _row(number: str) -> str:
 
 def test_the_table_lists_every_recorded_difference():
     numbered = re.findall(r"^\| (D\d+) \|", DOC, re.M)
-    expected = [f"D{n}" for n in (*range(1, 27), *range(28, 36))]
+    expected = [f"D{n}" for n in (*range(1, 27), *range(28, 37))]
     assert [d for d in numbered if d in expected] == expected
 
 
@@ -35,6 +35,25 @@ def test_the_dns_status_example_is_the_code_output():
 def test_the_sysmon_27_outcome_is_one_value():
     assert "Sysmon 27 `event.outcome` is one value, `failure`" in _row("D34")
     assert normalize._OUTCOME_TABLES["Microsoft-Windows-Sysmon"][27] == "failure"
+
+
+def test_the_dns_question_name_is_the_whole_query_name():
+    row = _row("D36")
+    assert "Sysmon 22 `dns.question.name` is `QueryName` as Sysmon writes it" in row
+    for part in ("subdomain", "registered_domain", "top_level_domain"):
+        assert f"`dns.question.{part}`" in row
+    name = "Host01.Sub.Example.co.uk"
+    head = {
+        "EventID": 22,
+        "Channel": "Microsoft-Windows-Sysmon/Operational",
+        "TimeCreated": {"#attributes": {"SystemTime": "2024-01-15T10:30:00.123456Z"}},
+        "Provider": {"#attributes": {"Name": "Microsoft-Windows-Sysmon"}},
+    }
+    doc = normalize.normalize_event(
+        {"Event": {"System": head, "EventData": {"QueryName": name, "QueryStatus": "0"}}}
+    )
+    assert doc["dns.question.name"] == name
+    assert [k for k in doc if k.startswith("dns.question.")] == ["dns.question.name"]
 
 
 def test_the_qword_example_is_the_code_output():
