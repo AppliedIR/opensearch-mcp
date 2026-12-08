@@ -1580,7 +1580,8 @@ CONSTANTS = ["levels", "opcodes", "keywords", "security_tasks", "modules",
              "dns_status", "ace_types", "ace_flags", "ace_rights", "sid_aliases",
              "kerberos_ticket_options", "kerberos_encryption_types", "kerberos_tgt_status",
              "kerberos_service_ticket_status", "kerberos_preauth_status",
-             "ntlm_status", "msobjs", "logon_types"]  # fmt: skip
+             "ntlm_status", "msobjs", "logon_types", "sysmon_tasks", "powershell_tasks",
+             "classic_powershell_tasks", "sysmon_actions"]  # fmt: skip
 
 
 def _lines(path) -> list[str]:

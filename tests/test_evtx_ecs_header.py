@@ -139,6 +139,116 @@ def test_an_outcome_table_never_overrides_the_audit_keywords(monkeypatch):
     assert doc["event.outcome"] == "success"
 
 
+SYSMON, SYSMON_CH = "Microsoft-Windows-Sysmon", "Microsoft-Windows-Sysmon/Operational"
+PS, PS_CH = "Microsoft-Windows-PowerShell", "Microsoft-Windows-PowerShell/Operational"
+CLASSIC, CLASSIC_CH = "PowerShell", "Windows PowerShell"
+
+
+# a task as Windows renders <Task>: its message in the provider's manifest (our
+# own captures: Sysmon 15.22 and Windows PowerShell 5.1, wevtutil gp /gm:true).
+# Measured: Sysmon 13 record 4097 renders task 13 "Registry value set (rule:
+# RegistryEvent)", and Sysmon 12 record 4130 task 12 "Registry object added or
+# deleted (rule: RegistryEvent)". The PowerShell rows' tasks are the ones their
+# event ids carry in our captures; no rendered PowerShell record was captured
+@pytest.mark.parametrize(
+    "provider, channel, eid, task, text",
+    [(SYSMON, SYSMON_CH, 13, 13, "Registry value set (rule: RegistryEvent)"),
+     (SYSMON, SYSMON_CH, 12, 12, "Registry object added or deleted (rule: RegistryEvent)"),
+     (SYSMON, SYSMON_CH, 1, 1, "Process Create (rule: ProcessCreate)"),
+     (SYSMON, SYSMON_CH, 255, 255, "Error report"),
+     (PS, PS_CH, 4104, 2, "Execute a Remote Command"),
+     (PS, PS_CH, 4103, 106, "Executing Pipeline"),
+     (PS, PS_CH, 32784, 0, "None"),
+     (PS, PS_CH, 40961, 4, "PowerShell Console Startup"),
+     (PS, PS_CH, 53504, 111, "PowerShell Named Pipe IPC"),
+     (CLASSIC, CLASSIC_CH, 400, 4, "Engine Lifecycle"),
+     (CLASSIC, CLASSIC_CH, 600, 6, "Provider Lifecycle"),
+     (CLASSIC, CLASSIC_CH, 800, 8, "Pipeline Execution Details")],
+    ids=["sysmon-13-rendered", "sysmon-12-rendered", "sysmon-1", "sysmon-255", "ps-4104",
+         "ps-4103", "ps-32784-none", "ps-40961", "ps-53504", "classic-400", "classic-600",
+         "classic-800"],
+)  # fmt: skip
+def test_a_task_is_named_as_windows_renders_it(provider, channel, eid, task, text):
+    doc = normalize_event(_record(eid, {}, provider=provider, channel=channel, Task=task))
+    assert doc.get("winlog.task") == text
+
+
+# a PowerShell event's action is its task, as a Security event's is
+@pytest.mark.parametrize(
+    "provider, channel, eid, task, text",
+    [(PS, PS_CH, 4104, 2, "Execute a Remote Command"), (PS, PS_CH, 32784, 0, "None"),
+     (CLASSIC, CLASSIC_CH, 800, 8, "Pipeline Execution Details")],
+    ids=["ps-4104", "ps-32784-none", "classic-800"],
+)  # fmt: skip
+def test_a_powershell_events_action_is_its_task(provider, channel, eid, task, text):
+    doc = normalize_event(_record(eid, {}, provider=provider, channel=channel, Task=task))
+    assert (doc.get("event.action"), doc.get("winlog.task")) == (text, text)
+
+
+# a Sysmon event's action is its event's title on Microsoft's Sysmon page
+# (MS-SYSMON, v15.22), by event id
+@pytest.mark.parametrize(
+    "eid, action",
+    [(1, "Process creation"), (2, "A process changed a file creation time"),
+     (12, "RegistryEvent (Object create and delete)"), (13, "RegistryEvent (Value Set)"),
+     (22, "DNSEvent (DNS query)"), (24, "ClipboardChange (New content in the clipboard)"),
+     (25, "ProcessTampering (Process image change)"), (28, "FileBlockShredding"),
+     (255, "Error")],
+    ids=["1", "2", "12", "13", "22", "24", "25", "28", "255"],
+)  # fmt: skip
+def test_a_sysmon_events_action_is_its_title_on_microsofts_page(eid, action):
+    doc = normalize_event(_record(eid, {}, provider=SYSMON, channel=SYSMON_CH, Task=eid))
+    assert doc.get("event.action") == action
+
+
+def test_a_sysmon_events_action_comes_from_its_event_id_not_its_task():
+    doc = normalize_event(_record(13, {}, provider=SYSMON, channel=SYSMON_CH))
+    other = normalize_event(_record(13, {}, provider=SYSMON, channel=SYSMON_CH, Task=1))
+    assert (doc.get("event.action"), "winlog.task" in doc) == ("RegistryEvent (Value Set)", False)
+    assert (other["event.action"], other["winlog.task"]) == (
+        "RegistryEvent (Value Set)",
+        "Process Create (rule: ProcessCreate)",
+    )
+
+
+def test_a_sysmon_id_without_a_title_has_no_action():
+    doc = normalize_event(_record(30, {}, provider=SYSMON, channel=SYSMON_CH, Task=30))
+    assert ("event.action" in doc, "winlog.task" in doc) == (False, False)
+
+
+def _codes(table) -> list[int]:
+    return sorted(normalize.load_constant_table(normalize._MAPPINGS / table, normalize._code))
+
+
+# each table holds every task its provider's captured manifest names, and the
+# Sysmon titles every event id Microsoft's page lists
+@pytest.mark.parametrize(
+    "table, codes",
+    [("evtx_const_sysmon_tasks.tsv", [*range(1, 30), 255]),
+     ("evtx_const_powershell_tasks.tsv",
+      [*range(10), *range(100, 107), 110, 111, 120, 130]),
+     ("evtx_const_classic_powershell_tasks.tsv", [*range(1, 9)]),
+     ("evtx_const_sysmon_actions.tsv", [*range(1, 30), 255])],
+    ids=["sysmon-tasks", "powershell-tasks", "classic-powershell-tasks", "sysmon-actions"],
+)  # fmt: skip
+def test_a_provider_table_holds_every_code_its_source_names(table, codes):
+    assert _codes(table) == codes
+
+
+# a task table cites its provider's captured manifest, the titles Microsoft's page
+@pytest.mark.parametrize(
+    "table, cite",
+    [("evtx_const_sysmon_tasks.tsv", "MAN-SYSMON"),
+     ("evtx_const_powershell_tasks.tsv", "MAN-PS"),
+     ("evtx_const_classic_powershell_tasks.tsv", "MAN-PS-CLASSIC"),
+     ("evtx_const_sysmon_actions.tsv", "MS-SYSMON")],
+    ids=["sysmon-tasks", "powershell-tasks", "classic-powershell-tasks", "sysmon-actions"],
+)  # fmt: skip
+def test_a_provider_table_cites_its_source_on_every_row(table, cite):
+    lines = (normalize._MAPPINGS / table).read_text().splitlines()[1:]
+    assert {line.split("\t")[2] for line in lines if line} == {cite}
+
+
 @pytest.mark.parametrize(
     "value, want",
     [("true", "egress"), ("True", "egress"), ("false", "ingress"), (" FALSE ", "ingress"),
