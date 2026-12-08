@@ -698,8 +698,9 @@ ROWS = [
     ("registry-type-qword", _sysmon(13, {"Details": "QWORD (0x00000001-0x00000002)"}),
      "registry.data.type", "REG_QWORD"),
     # measured (our own captures, Sysmon 15.22): REG_QWORD 0x100000001 is
-    # written "QWORD (0x00000001-0x00000001)", and 0x100000002 (read back as
-    # 4294967298) "QWORD (0x00000001-0x00000002)": the high half comes first
+    # written "QWORD (0x00000001-0x00000001)" (Sysmon 13 record 342), and
+    # 0x100000002 (read back as 4294967298) "QWORD (0x00000001-0x00000002)"
+    # (Sysmon 13 record 4097): the high half comes first
     ("registry-strings-qword", _sysmon(13, {"Details": "QWORD (0x00000001-0x00000001)"}),
      "registry.data.strings", ["4294967297"]),
     ("registry-strings-qword-half-order",
