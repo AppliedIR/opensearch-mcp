@@ -10,6 +10,7 @@ ECS-P	ECS	https://www.elastic.co/guide/en/ecs/current/ecs-process.html
 ECS-SVC	ECS	https://www.elastic.co/guide/en/ecs/current/ecs-service.html
 ECS-SRC	ECS	https://www.elastic.co/guide/en/ecs/current/ecs-source.html
 PS4104	Microsoft Learn	https://learn.microsoft.com/en-us/powershell/module/microsoft.powershell.core/about/about_logging?view=powershell-5.1
+MSL1100	Microsoft Learn	https://learn.microsoft.com/en-us/previous-versions/windows/it-pro/windows-10/security/threat-protection/auditing/event-1100
 MSL1102	Microsoft Learn	https://learn.microsoft.com/en-us/previous-versions/windows/it-pro/windows-10/security/threat-protection/auditing/event-1102
 MSL4608	Microsoft Learn	https://learn.microsoft.com/en-us/previous-versions/windows/it-pro/windows-10/security/threat-protection/auditing/event-4608
 MSL4610	Microsoft Learn	https://learn.microsoft.com/en-us/previous-versions/windows/it-pro/windows-10/security/threat-protection/auditing/event-4610
@@ -118,4 +119,4 @@ ECS817-CS	ECS	https://raw.githubusercontent.com/elastic/ecs/v8.17.0/schemas/code
 ECS817-NET	ECS	https://raw.githubusercontent.com/elastic/ecs/v8.17.0/schemas/network.yml
 CAPTURE-SYSMON-SCHEMA	Measured file: the event schema Sysmon v15.22 prints with sysmon -s (schemaversion 4.91), sha256 f4ec71407ef35b269d9b000453054f205ab0ea0e275b8e277ba4919c1e4d1f0a: each event id's data field names
 IANA-DNS-RR	IANA	https://www.iana.org/assignments/dns-parameters#dns-parameters-4
-MAN-SEC	Provider manifest: Microsoft-Windows-Security-Auditing, Windows 10.0.26100 (wevtutil gp), task messages
+MAN-SEC	Provider manifest: Microsoft-Windows-Security-Auditing, Windows 10.0.26100 (wevtutil gp), task and event messages

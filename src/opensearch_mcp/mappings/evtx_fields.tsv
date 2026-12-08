@@ -65,6 +65,11 @@ Security	Microsoft-Windows-Security-Auditing	4697	event.category	configuration	-
 Security	Microsoft-Windows-Security-Auditing	4688	event.category	process	-	const	MSL4688 ECS-CAT
 Security	Microsoft-Windows-Security-Auditing	5140	event.category	network,file	-	const	MSL5140 ECS-CAT
 Security	Microsoft-Windows-Eventlog	1102	event.category	configuration	-	const	MSL1102 ECS-CAT
+Security	Microsoft-Windows-Security-Auditing	4717,4718,4902	event.category	iam,configuration	-	const	MSL4717 MSL4718 MAN-SEC ECS817-E
+Security	Microsoft-Windows-Security-Auditing	5024	event.category	process	-	const	MAN-SEC ECS817-E
+Security	Microsoft-Windows-Security-Auditing	5033	event.category	driver	-	const	MAN-SEC ECS817-E
+Security	Microsoft-Windows-Security-Auditing	5382	event.category	iam	-	const	MAN-SEC ECS817-E
+Security	Microsoft-Windows-Eventlog	1100	event.category	process	-	const	MSL1100 ECS817-E
 Security	Microsoft-Windows-Security-Auditing	4624,4625,4648,4688,4768,4769,4771,4776,4778	event.type	start	-	const	MSL4624 MSL4625 MSL4648 MSL4688 MSL4768 MSL4769 MSL4771 MSL4776 MSL4778 ECS-CAT
 Security	Microsoft-Windows-Security-Auditing	4634,4647,4779	event.type	end	-	const	MSL4634 MSL4647 MSL4779 ECS-CAT
 Security	Microsoft-Windows-Security-Auditing	4672	event.type	admin	-	const	MSL4672 ECS-CAT ECS817-E
@@ -83,6 +88,12 @@ Security	Microsoft-Windows-Security-Auditing	5379	event.type	user,info	-	const	M
 Security	Microsoft-Windows-Security-Auditing	4799	event.type	group,info	-	const	MSL4799 ECS-CAT
 Security	Microsoft-Windows-Security-Auditing	5140	event.type	access	-	const	MSL5140 ECS-CAT
 Security	Microsoft-Windows-Eventlog	1102	event.type	deletion	-	const	MSL1102 ECS-CAT
+Security	Microsoft-Windows-Security-Auditing	4717	event.type	admin,change	-	const	MSL4717 MAN-SEC ECS817-E
+Security	Microsoft-Windows-Security-Auditing	4718	event.type	admin,deletion	-	const	MSL4718 MAN-SEC ECS817-E
+Security	Microsoft-Windows-Security-Auditing	4902	event.type	admin,creation	-	const	MAN-SEC ECS817-E
+Security	Microsoft-Windows-Security-Auditing	5024,5033	event.type	start	-	const	MAN-SEC ECS817-E
+Security	Microsoft-Windows-Security-Auditing	5382	event.type	user,info	-	const	MAN-SEC ECS817-E
+Security	Microsoft-Windows-Eventlog	1100	event.type	end	-	const	MSL1100 ECS817-E
 Security	Microsoft-Windows-Security-Auditing	4624,4625,4626,4627,4634	winlog.logon.type	LogonType	-	named:logon_types	MSL4624 MSL4625 MSL4626 MSL4627 MSL4634
 Security	Microsoft-Windows-Security-Auditing	4697,4768,4769,4770,4771	service.name	ServiceName	-	none	MSL4697 MSL4768 MSL4769 MSL4770 MSL4771 ECS-SVC
 *	*	*	user.name	TargetUserName,User	-	name	ECS-U
@@ -290,14 +301,14 @@ Microsoft-Windows-Perflib/Operational	Microsoft-Windows-Perflib	0	user.domain	Ta
 Microsoft-Windows-Perflib/Operational	Microsoft-Windows-Perflib	0	source.ip	IpAddress,Address	-	ip	ECS-SRC CAPTURE-PERF
 Microsoft-Windows-Perflib/Operational	Microsoft-Windows-Perflib	0	file.path	TargetFilename	-	none	ECS-F CAPTURE-PERF
 Microsoft-Windows-Perflib/Operational	Microsoft-Windows-Perflib	0	script_block_text	ScriptBlockText	-	none	PS4104 CAPTURE-PERF
-Security	Microsoft-Windows-Security-Auditing	4626,4627,4826	user.name	TargetUserName,User	-	name	ECS-U
-Security	Microsoft-Windows-Security-Auditing	4626,4627,4826	user.domain	TargetUserName,User	-	domain	ECS-U
-Security	Microsoft-Windows-Security-Auditing	4626,4627,4826,5058,5059,5061	source.ip	IpAddress,Address	-	ip	ECS-SRC
-Security	Microsoft-Windows-Security-Auditing	4626,4627,4826,5058,5059,5061	process.executable	Image,NewProcessName	-	none	ECS-P
-Security	Microsoft-Windows-Security-Auditing	4626,4627,4826,5058,5059,5061	process.command_line	CommandLine	-	none	ECS-P
-Security	Microsoft-Windows-Security-Auditing	4626,4627,4826,5058,5059,5061	process.parent.executable	ParentImage,ParentProcessName	-	none	ECS-P
-Security	Microsoft-Windows-Security-Auditing	4626,4627,4826,5058,5059,5061	file.path	TargetFilename	-	none	ECS-F
-Security	Microsoft-Windows-Security-Auditing	4626,4627,4826,5058,5059,5061	script_block_text	ScriptBlockText	-	none	PS4104
+Security	Microsoft-Windows-Security-Auditing	4626,4627,4826,4902,5024,5033	user.name	TargetUserName,User	-	name	ECS-U
+Security	Microsoft-Windows-Security-Auditing	4626,4627,4826,4902,5024,5033	user.domain	TargetUserName,User	-	domain	ECS-U
+Security	Microsoft-Windows-Security-Auditing	4626,4627,4826,4902,5024,5033,5058,5059,5061	source.ip	IpAddress,Address	-	ip	ECS-SRC
+Security	Microsoft-Windows-Security-Auditing	4626,4627,4826,4902,5024,5033,5058,5059,5061	process.executable	Image,NewProcessName	-	none	ECS-P
+Security	Microsoft-Windows-Security-Auditing	4626,4627,4826,4902,5024,5033,5058,5059,5061	process.command_line	CommandLine	-	none	ECS-P
+Security	Microsoft-Windows-Security-Auditing	4626,4627,4826,4902,5024,5033,5058,5059,5061	process.parent.executable	ParentImage,ParentProcessName	-	none	ECS-P
+Security	Microsoft-Windows-Security-Auditing	4626,4627,4826,4902,5024,5033,5058,5059,5061	file.path	TargetFilename	-	none	ECS-F
+Security	Microsoft-Windows-Security-Auditing	4626,4627,4826,4902,5024,5033,5058,5059,5061	script_block_text	ScriptBlockText	-	none	PS4104
 Security	Microsoft-Windows-Security-Auditing	4624	winlog.event_data.ElevatedToken	ElevatedToken	-	tokens:msobjs	MSL4624 MSOBJS
 Security	Microsoft-Windows-Security-Auditing	4624	winlog.event_data.ElevatedTokenRaw	ElevatedToken	-	tokens_raw	MSL4624 MSOBJS
 Security	Microsoft-Windows-Security-Auditing	4624	winlog.event_data.ImpersonationLevel	ImpersonationLevel	-	tokens:msobjs	MSL4624 MSOBJS
