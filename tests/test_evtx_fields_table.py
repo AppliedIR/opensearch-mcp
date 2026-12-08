@@ -162,6 +162,9 @@ RECORDS = {
     **{f"F{eid}": _record(eid, FULL) for eid in _IDS},
     # a remote interactive logon, logoff or failure: the logon type
     **{f"T{eid}": _record(eid, {"LogonType": "10"}) for eid in (4624, 4625, 4634)},
+    # a logon with no subject user information (MSL4624: the NULL SID), its name
+    # the placeholder "-"
+    "S4624": _record(4624, {**FULL, "SubjectUserName": "-"}),
 }
 # a log cleared: its fields are in UserData
 U1102 = _record(1102, None, provider=EVENTLOG)
@@ -225,6 +228,11 @@ ROWS = [
     ("l-actorid", "F4634", "user.id", f"{DOM}-1002"),
     ("l-actorsid", "K4771", "user.id", f"{DOM}-1003"),  # the second source
     ("l-no-subject", "F4624", ("user.effective.name",), ABSENT),
+    # a logon's related.user also names its Subject, the account that reported
+    # the logon (MSL4624), "-" left out as in every related.* list; only 4624 takes it
+    ("l-related", "F4624", "related.user", ["asmith", "jdoe"]),
+    ("l-related-subject-placeholder", "S4624", "related.user", ["asmith"]),
+    ("l-related-4625", "F4625", "related.user", ["asmith"]),
     ("r-actor", "C4778", "user.name", "jdoe"),
     ("r-actordom", "C4779", "user.domain", "EXAMPLE"),
     ("e-actor", "U1102", "user.name", "jdoe"),
@@ -275,14 +283,20 @@ ROWS = [
     ("t-logon", "T4624", "winlog.logon.type", "RemoteInteractive"),
     ("t-failed", "T4625", "winlog.logon.type", "RemoteInteractive"),
     ("t-logoff", "T4634", "winlog.logon.type", "RemoteInteractive"),
-    ("c-session", "F4672", "event.category", ["session"]),
+    # special privileges assigned to a new logon (MSL4672): an admin-privilege
+    # iam event (ECS817-E: iam's expected types include admin)
+    ("c-privileges", "F4672", "event.category", ["iam"]),
+    # an object's auditing settings changed (MSL4907): an iam and a configuration
+    # change (ECS817-E: admin is an expected type of iam, change of both)
+    ("c-auditing-settings", "F4907", "event.category", ["iam", "configuration"]),
     ("c-config", "F4697", "event.category", ["configuration"]),
     ("c-config-policy", "F4719", "event.category", ["configuration"]),
     ("c-share", "F5140", "event.category", ["network", "file"]),
     ("c-cleared", "U1102", "event.category", ["configuration"]),
     ("c-start", "F4768", "event.type", ["start"]),
     ("c-end", "F4647", "event.type", ["end"]),
-    ("c-info", "F4672", "event.type", ["info"]),
+    ("c-privileges-type", "F4672", "event.type", ["admin"]),
+    ("c-auditing-settings-type", "F4907", "event.type", ["admin", "change"]),
     ("c-change", "F4719", "event.type", ["change"]),
     ("c-service-created", "F4697", "event.type", ["creation"]),
     ("c-create", "F4720", "event.type", ["user", "creation"]),
@@ -301,7 +315,8 @@ ROWS = [
 # and the event types ECS expects for the category
 CATEGORISED = [
     ("F4611", ["iam"], ["admin", "change"]),
-    ("F4672", ["session"], ["info"]),
+    ("F4672", ["iam"], ["admin"]),
+    ("F4907", ["iam", "configuration"], ["admin", "change"]),
     ("F4697", ["configuration"], ["creation"]),
     ("F5379", ["iam"], ["user", "info"]),
     ("C4778", ["session"], ["start"]),
