@@ -237,7 +237,7 @@ Microsoft-Windows-Sysmon/Operational	Microsoft-Windows-Sysmon	2,3,4,5,11,12,13,1
 Microsoft-Windows-Sysmon/Operational	Microsoft-Windows-Sysmon	2,3,4,5,11,12,13,14,15,16,17,18,19,20,21,22,25	file.hash.md5	Hash	-	hashes:MD5	MS-SYSMON ECS817-H
 Microsoft-Windows-Sysmon/Operational	Microsoft-Windows-Sysmon	2,3,4,5,11,12,13,14,15,16,17,18,19,20,21,22,25	file.hash.sha256	Hash	-	hashes:SHA256	MS-SYSMON ECS817-H
 Microsoft-Windows-Sysmon/Operational	Microsoft-Windows-Sysmon	3	network.direction	Initiated	-	direction	MS-SYSMON CAPTURE-SYSMON-SCHEMA ECS817-NET
-Microsoft-Windows-Sysmon/Operational	Microsoft-Windows-Sysmon	3	network.protocol	DestinationPortName	-	lower	MS-SYSMON CAPTURE-SYSMON-SCHEMA ECS817-NET
+Microsoft-Windows-Sysmon/Operational	Microsoft-Windows-Sysmon	3	network.protocol	DestinationPortName,SourcePortName	-	lower	MS-SYSMON CAPTURE-SYSMON-SCHEMA ECS817-NET
 Microsoft-Windows-Sysmon/Operational	Microsoft-Windows-Sysmon	17,18	file.name	PipeName	<Anonymous Pipe>	none	MS-SYSMON CAPTURE-SYSMON-SCHEMA ECS817-F
 Microsoft-Windows-Sysmon/Operational	Microsoft-Windows-Sysmon	22	dns.answers	QueryResults	-	dns_answers:dns_types	MS-SYSMON CAPTURE-SYSMON-SCHEMA ECS817-DNS IANA-DNS-RR
 Microsoft-Windows-PowerShell/Operational	Microsoft-Windows-PowerShell	*	powershell.file.script_block_id	ScriptBlockId	-	none	REFPARSER PS4104
