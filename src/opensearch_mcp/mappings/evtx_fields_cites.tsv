@@ -10,6 +10,7 @@ ECS-P	ECS	https://www.elastic.co/guide/en/ecs/current/ecs-process.html
 ECS-SVC	ECS	https://www.elastic.co/guide/en/ecs/current/ecs-service.html
 ECS-SRC	ECS	https://www.elastic.co/guide/en/ecs/current/ecs-source.html
 PS4104	Microsoft Learn	https://learn.microsoft.com/en-us/powershell/module/microsoft.powershell.core/about/about_logging?view=powershell-5.1
+MSL-LOGONID	Microsoft Learn, the Subject "Logon ID" field on each Security-Auditing event page (event-4672 and the pages the SubjectLogonId rows cite): "hexadecimal value that can help you correlate this event with recent events that might contain the same Logon ID". Copied wherever a Security-Auditing record carries SubjectLogonId (our rule).
 MSL1100	Microsoft Learn	https://learn.microsoft.com/en-us/previous-versions/windows/it-pro/windows-10/security/threat-protection/auditing/event-1100
 MSL1102	Microsoft Learn	https://learn.microsoft.com/en-us/previous-versions/windows/it-pro/windows-10/security/threat-protection/auditing/event-1102
 MSL4608	Microsoft Learn	https://learn.microsoft.com/en-us/previous-versions/windows/it-pro/windows-10/security/threat-protection/auditing/event-4608

@@ -95,6 +95,11 @@ Security	Microsoft-Windows-Security-Auditing	5024,5033	event.type	start	-	const	
 Security	Microsoft-Windows-Security-Auditing	5382	event.type	user,info	-	const	MAN-SEC ECS817-E
 Security	Microsoft-Windows-Eventlog	1100	event.type	end	-	const	MSL1100 ECS817-E
 Security	Microsoft-Windows-Security-Auditing	4624,4625,4626,4627,4634	winlog.logon.type	LogonType	-	named:logon_types	MSL4624 MSL4625 MSL4626 MSL4627 MSL4634
+Security	Microsoft-Windows-Security-Auditing	4624,4634,4647	winlog.logon.id	TargetLogonId	-	none	MSL4624 MSL4634 MSL4647
+Security	Microsoft-Windows-Security-Auditing	4611,4616,4625,4648,4672,4688,4697,4717,4718,4719,4720,4722,4723,4724,4725,4726,4727,4728,4729,4730,4731,4732,4733,4734,4735,4737,4738,4739,4744,4745,4746,4747,4748,4749,4750,4751,4752,4753,4754,4755,4756,4757,4758,4759,4760,4761,4762,4763,4764,4767,4781,4798,4799,4907,5140,5379,5382	winlog.logon.id	SubjectLogonId	-	none	MSL4611 MSL4616 MSL4625 MSL4648 MSL4672 MSL4688 MSL4697 MSL4717 MSL4718 MSL4719 MSL4720 MSL4722 MSL4723 MSL4724 MSL4725 MSL4726 MSL4731 MSL4732 MSL4733 MSL4734 MSL4735 MSL4738 MSL4739 MSL4749 MSL4750 MSL4751 MSL4752 MSL4753 MSL4764 MSL4767 MSL4781 MSL4798 MSL4799 MSL4907 MSL5140 MSL-ADGM MSL-ASGM CAPTURE-VAULT CAPTURE-CRED
+Security	Microsoft-Windows-Security-Auditing	4778,4779	winlog.logon.id	LogonID	-	none	MSL4778 MSL4779
+Security	Microsoft-Windows-Eventlog	1102	winlog.logon.id	SubjectLogonId	-	none	MSL1102
+Security	Microsoft-Windows-Security-Auditing	*	winlog.logon.id	SubjectLogonId	-	none	MSL4672 MSL-LOGONID
 Security	Microsoft-Windows-Security-Auditing	4697,4768,4769,4770,4771	service.name	ServiceName	-	none	MSL4697 MSL4768 MSL4769 MSL4770 MSL4771 ECS-SVC
 *	*	*	user.name	TargetUserName,User	-	name	ECS-U
 *	*	*	user.domain	TargetUserName,User	-	domain	ECS-U
@@ -342,6 +347,7 @@ Microsoft-Windows-Perflib/Operational	Microsoft-Windows-Perflib	0	user.domain	Ta
 Microsoft-Windows-Perflib/Operational	Microsoft-Windows-Perflib	0	source.ip	IpAddress,Address	-	ip	ECS-SRC CAPTURE-PERF
 Microsoft-Windows-Perflib/Operational	Microsoft-Windows-Perflib	0	file.path	TargetFilename	-	none	ECS-F CAPTURE-PERF
 Microsoft-Windows-Perflib/Operational	Microsoft-Windows-Perflib	0	script_block_text	ScriptBlockText	-	none	PS4104 CAPTURE-PERF
+Security	Microsoft-Windows-Security-Auditing	4626,4627,4826,5058,5059,5061	winlog.logon.id	SubjectLogonId	-	none	MSL4626 MSL4627 MSL4826 MSL5058 MSL5059 MSL5061
 Security	Microsoft-Windows-Security-Auditing	4626,4627,4826,4902,5024,5033	user.name	TargetUserName,User	-	name	ECS-U
 Security	Microsoft-Windows-Security-Auditing	4626,4627,4826,4902,5024,5033	user.domain	TargetUserName,User	-	domain	ECS-U
 Security	Microsoft-Windows-Security-Auditing	4626,4627,4826,4902,5024,5033,5058,5059,5061	source.ip	IpAddress,Address	-	ip	ECS-SRC
