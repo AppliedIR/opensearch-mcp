@@ -163,8 +163,9 @@ Microsoft-Windows-Sysmon/Operational	Microsoft-Windows-Sysmon	7	file.pe.descript
 Microsoft-Windows-Sysmon/Operational	Microsoft-Windows-Sysmon	7	file.pe.file_version	FileVersion	-	none	MS-SYSMON ECS817-PE
 Microsoft-Windows-Sysmon/Operational	Microsoft-Windows-Sysmon	7	file.pe.original_file_name	OriginalFileName	-	none	MS-SYSMON ECS817-PE
 Microsoft-Windows-Sysmon/Operational	Microsoft-Windows-Sysmon	7	file.pe.product	Product	-	none	MS-SYSMON ECS817-PE
-Microsoft-Windows-Sysmon/Operational	Microsoft-Windows-Sysmon	23,26	process.hash.md5	Hashes	-	hashes:MD5	MS-SYSMON ECS817-H
-Microsoft-Windows-Sysmon/Operational	Microsoft-Windows-Sysmon	23,26	process.hash.sha256	Hashes	-	hashes:SHA256	MS-SYSMON ECS817-H
+Microsoft-Windows-Sysmon/Operational	Microsoft-Windows-Sysmon	23,26,27	file.hash.md5	Hashes	-	hashes:MD5	MS-SYSMON CAPTURE-SYSMON-SCHEMA ECS817-H
+Microsoft-Windows-Sysmon/Operational	Microsoft-Windows-Sysmon	23,26,27	file.hash.sha256	Hashes	-	hashes:SHA256	MS-SYSMON CAPTURE-SYSMON-SCHEMA ECS817-H
+Microsoft-Windows-Sysmon/Operational	Microsoft-Windows-Sysmon	27	file.pe.imphash	Hashes	-	hashes:IMPHASH	MS-SYSMON CAPTURE-SYSMON-SCHEMA ECS817-PE
 Microsoft-Windows-Sysmon/Operational	Microsoft-Windows-Sysmon	23,24	sysmon.file.archived	Archived	-	bool	CAPTURE-SYSMON-SCHEMA
 Microsoft-Windows-Sysmon/Operational	Microsoft-Windows-Sysmon	23,26,28	sysmon.file.is_executable	IsExecutable	-	bool	CAPTURE-SYSMON-SCHEMA
 Microsoft-Windows-Sysmon/Operational	Microsoft-Windows-Sysmon	1	process.pe.company	Company	-	none	MS-SYSMON ECS817-PE
@@ -198,7 +199,7 @@ Microsoft-Windows-Sysmon/Operational	Microsoft-Windows-Sysmon	22	event.type	conn
 Microsoft-Windows-Sysmon/Operational	Microsoft-Windows-Sysmon	23,26	event.type	deletion	-	const	MS-SYSMON ECS-CAT
 Microsoft-Windows-Sysmon/Operational	Microsoft-Windows-Sysmon	2,3,4,5,11,12,13,14,15,16,17,18,19,20,21,22,25,27	user.name	TargetUserName,User	-	name	ECS-U
 Microsoft-Windows-Sysmon/Operational	Microsoft-Windows-Sysmon	2,3,4,5,11,12,13,14,15,16,17,18,19,20,21,22,25,27	user.domain	TargetUserName,User	-	domain	ECS-U
-Microsoft-Windows-Sysmon/Operational	Microsoft-Windows-Sysmon	2,3,4,5,11,12,13,14,15,16,17,18,19,20,21,22,25,27	process.executable	Image,NewProcessName	-	none	ECS-P
+Microsoft-Windows-Sysmon/Operational	Microsoft-Windows-Sysmon	2,3,4,5,11,12,13,14,15,16,17,18,19,21,22,25,27	process.executable	Image,NewProcessName	-	none	ECS-P
 Microsoft-Windows-Sysmon/Operational	Microsoft-Windows-Sysmon	2,3,4,5,11,12,13,14,15,16,17,18,19,20,21,22,25,27	process.command_line	CommandLine	-	none	ECS-P
 Microsoft-Windows-Sysmon/Operational	Microsoft-Windows-Sysmon	2,3,4,5,11,12,13,14,15,16,17,18,19,20,21,22,25,27	process.parent.executable	ParentImage,ParentProcessName	-	none	ECS-P
 Microsoft-Windows-Sysmon/Operational	Microsoft-Windows-Sysmon	2,3,4,5,11,12,13,14,15,16,17,18,19,20,21,22,25,27	file.path	TargetFilename	-	none	ECS-F
@@ -219,8 +220,8 @@ Microsoft-Windows-Sysmon/Operational	Microsoft-Windows-Sysmon	2,3,4,5,11,12,13,1
 Microsoft-Windows-Sysmon/Operational	Microsoft-Windows-Sysmon	2,3,4,5,11,12,13,14,15,16,17,18,19,20,21,22,25,27	source.domain	SourceHostname	-	none	MS-SYSMON ECS817-SRC
 Microsoft-Windows-Sysmon/Operational	Microsoft-Windows-Sysmon	2,3,4,5,11,12,13,14,15,16,17,18,19,20,21,22,25,27	destination.domain	DestinationHostname	-	none	MS-SYSMON ECS817-DST
 Microsoft-Windows-Sysmon/Operational	Microsoft-Windows-Sysmon	2,3,4,5,11,12,13,14,15,16,17,18,19,20,21,22,25,27	network.transport	Protocol	-	lower	MS-SYSMON ECS817-NET
-Microsoft-Windows-Sysmon/Operational	Microsoft-Windows-Sysmon	2,3,4,5,11,12,13,14,15,16,17,18,19,20,21,22,25,27	file.hash.md5	Hash	-	hashes:MD5	MS-SYSMON ECS817-H
-Microsoft-Windows-Sysmon/Operational	Microsoft-Windows-Sysmon	2,3,4,5,11,12,13,14,15,16,17,18,19,20,21,22,25,27	file.hash.sha256	Hash	-	hashes:SHA256	MS-SYSMON ECS817-H
+Microsoft-Windows-Sysmon/Operational	Microsoft-Windows-Sysmon	2,3,4,5,11,12,13,14,15,16,17,18,19,20,21,22,25	file.hash.md5	Hash	-	hashes:MD5	MS-SYSMON ECS817-H
+Microsoft-Windows-Sysmon/Operational	Microsoft-Windows-Sysmon	2,3,4,5,11,12,13,14,15,16,17,18,19,20,21,22,25	file.hash.sha256	Hash	-	hashes:SHA256	MS-SYSMON ECS817-H
 Microsoft-Windows-PowerShell/Operational	Microsoft-Windows-PowerShell	*	powershell.file.script_block_id	ScriptBlockId	-	none	REFPARSER PS4104
 Microsoft-Windows-PowerShell/Operational	Microsoft-Windows-PowerShell	*	powershell.file.script_block_text	ScriptBlockText	-	text_lines	REFPARSER PS4104
 Microsoft-Windows-PowerShell/Operational	Microsoft-Windows-PowerShell	*	powershell.sequence	MessageNumber	-	int	REFPARSER PS4104
