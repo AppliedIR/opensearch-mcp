@@ -379,10 +379,60 @@ def test_the_tool_calls_mapping_waits_only_for_what_is_left(gateway, monkeypatch
     assert all(at == spent for at, _ in sent), sent  # sent right after the clear
 
 
-def test_the_background_mapping_keeps_the_client_limit(gateway):
-    cluster = Mapped(n=10)
+PROBE = 10  # seconds the index refresh and the mapping after it share, in a background run
+REFRESH = 4  # seconds a slow index refresh takes of them
+
+
+def _slow_refresh(cluster, clock, seconds):
+    def refresh(**kw):
+        clock.t += seconds
+
+    cluster.indices.refresh.side_effect = refresh
+
+
+def test_the_background_mapping_waits_only_for_what_the_refresh_left(gateway):
+    """A background run has no time limit of its own: its mapping requests wait
+    only what the index refresh left of the probe limit they share, not the
+    client's own limit each. No deadline goes with them: a timeout there is a
+    cluster not answering, not a time limit's cut."""
+    clock = gateway["clock"]
+    cluster = Mapped(clock=clock, n=10)
+    _slow_refresh(cluster, clock, REFRESH)
     _background(cluster)
-    assert {limit for what, limit in cluster.sent if what in ("list", "map")} == {None}
+    limits = [x for what, x in cluster.sent if what in ("list", "map")]
+    assert limits and all(isinstance(x, client_mod.TimeLeft) for x in limits), limits
+    assert all(x.by is None and x == PROBE - REFRESH for x in limits), limits
+
+
+@pytest.mark.parametrize("cut", ["while mapping", "by the refresh"])
+def test_a_background_mapping_the_probe_limit_cuts_leaves_the_mapping_as_it_was(gateway, cut):
+    """Cut by the probe limit, a background run's mapping leaves each index's
+    mapping as it was (at most one request an index, none sent again, none sent
+    once the refresh has used the limit), ends within the probe limit, and the
+    run goes on and returns, naming the mapping not done, with no error raised."""
+    from opensearchpy import ConnectionTimeout
+
+    clock = gateway["clock"]
+    cluster = Mapped(clock=clock, n=10)
+    _slow_refresh(cluster, clock, REFRESH if cut == "while mapping" else PROBE - 0.5)
+
+    def put_mapping(**kw):  # the cluster doesn't answer: the request waits its limit
+        cluster._log("map", kw, None)
+        clock.t += kw.get("request_timeout") or 10  # none given: the client's own 10 s
+        raise ConnectionTimeout("TIMEOUT", "timed out", None)
+
+    cluster.indices.put_mapping.side_effect = put_mapping
+    res = _background(cluster)
+    sent = [(what, at, x) for (what, x), at in zip(cluster.sent, cluster.at)]
+    mapping = [(at, x) for what, at, x in sent if what in ("list", "map")]
+    assert all(at + (x or 10) <= PROBE for at, x in mapping), sent
+    assert [w for w, _, _ in sent].count("map") == (cut == "while mapping"), sent
+    assert "error" not in res, res
+    (named,) = res["_mapped"]
+    if cut == "while mapping":
+        assert named["index"] == "case-c1-0" and "ConnectionTimeout" in named["error"], named
+    else:
+        assert named["error"].startswith("not started:"), named
 
 
 def test_a_mapping_the_time_limit_leaves_no_time_for_is_not_started(gateway, monkeypatch):
