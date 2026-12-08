@@ -18,14 +18,18 @@ def _row(number: str) -> str:
     return row
 
 
-def _sysmon(eid: int, data: dict) -> dict:
+def _record(channel: str, provider: str, eid: int, data: dict) -> dict:
     head = {
         "EventID": eid,
-        "Channel": "Microsoft-Windows-Sysmon/Operational",
+        "Channel": channel,
         "TimeCreated": {"#attributes": {"SystemTime": "2024-01-15T10:30:00.123456Z"}},
-        "Provider": {"#attributes": {"Name": "Microsoft-Windows-Sysmon"}},
+        "Provider": {"#attributes": {"Name": provider}},
     }
     return normalize.normalize_event({"Event": {"System": head, "EventData": data}})
+
+
+def _sysmon(eid: int, data: dict) -> dict:
+    return _record("Microsoft-Windows-Sysmon/Operational", "Microsoft-Windows-Sysmon", eid, data)
 
 
 def test_the_table_lists_every_recorded_difference():
@@ -34,12 +38,32 @@ def test_the_table_lists_every_recorded_difference():
     assert [d for d in numbered if d in expected] == expected
 
 
-def test_the_dns_status_example_is_the_code_output():
-    assert "for example `0` is `ERROR_SUCCESS`" in _row("D32")
-    status = normalize._transform("code:dns_status")
-    assert status("0") == "ERROR_SUCCESS"
-    assert "A code the tables lack gives none." in _row("D32")
-    assert status("999999") is None
+def test_the_dns_status_names_the_codes_in_our_table():
+    row = _row("D32")
+    assert "`sysmon.dns.status` names the codes in our status table" in row
+    assert "for example `0` is `ERROR_SUCCESS` and `9003` is `DNS_ERROR_RCODE_NAME_ERROR`" in row
+    assert "Any other code stays as written in `winlog.event_data.QueryStatus`." in row
+    for code, name in (("0", "ERROR_SUCCESS"), ("9003", "DNS_ERROR_RCODE_NAME_ERROR")):
+        doc = _sysmon(22, {"QueryName": "example.test", "QueryStatus": code})
+        assert doc["sysmon.dns.status"] == name
+    # 87 is on Microsoft's 0-499 page but not in our table
+    doc = _sysmon(22, {"QueryName": "example.test", "QueryStatus": "87"})
+    assert "sysmon.dns.status" not in doc
+    assert doc["winlog.event_data"]["QueryStatus"] == "87"
+
+
+def test_a_script_block_has_its_text_and_no_hash():
+    assert _row("D22").startswith(
+        "| D22 | 4104 records carry the script block text in "
+        "`powershell.file.script_block_text`. No hash of it is written. |"
+    )
+    data = {"ScriptBlockId": "0f3c2a1e-6b7d-4e8f-9a0b-1c2d3e4f5a6b", "ScriptBlockText": "Get-Date"}
+    data |= {"MessageNumber": "1", "MessageTotal": "1"}
+    doc = _record(
+        "Microsoft-Windows-PowerShell/Operational", "Microsoft-Windows-PowerShell", 4104, data
+    )
+    assert doc["powershell.file.script_block_text"] == "Get-Date"
+    assert [k for k in doc if k.startswith("powershell.file.") and "hash" in k] == []
 
 
 def test_the_sysmon_27_outcome_is_one_value():
