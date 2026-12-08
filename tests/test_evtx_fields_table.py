@@ -1019,9 +1019,9 @@ _SECOND = {"User": "EXAMPLE\\jdoe", "SubjectUserName": "alice", "Address": "192.
            "NewProcessName": "C:\\Tools\\a.exe",
            "ParentProcessName": "C:\\Tools\\p.exe"}  # fmt: skip
 # user.name and user.domain come from one source: TargetUserName "jdoe" has no domain.
-# No `*` row names user.effective.*: SubjectUserName "alice" gives none. LogonType 3
-# is named as Microsoft's 4624 logon type table names it
-_WANT = ["jdoe", ABSENT, ABSENT, "192.0.2.10", "Network", "C:\\Tools\\a.exe", "a.exe -x",
+# No `*` row names user.effective.*: SubjectUserName "alice" gives none. No `*` row
+# reads LogonType (only the Security ids Microsoft documents it on do): 3 gives none
+_WANT = ["jdoe", ABSENT, ABSENT, "192.0.2.10", ABSENT, "C:\\Tools\\a.exe", "a.exe -x",
          "C:\\Tools\\p.exe", "C:\\Data\\f.txt", "Get-Date"]  # fmt: skip
 _WANT2 = ["jdoe", "EXAMPLE", ABSENT, "192.0.2.11", ABSENT, "C:\\Tools\\a.exe", ABSENT,
           "C:\\Tools\\p.exe", ABSENT, ABSENT]  # fmt: skip

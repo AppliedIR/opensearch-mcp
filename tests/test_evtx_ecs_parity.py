@@ -317,34 +317,41 @@ ROWS = [
     ("generic-nested", _ud({"User": {"Inner": "x"}}), "user.name", None),
     ("generic-nested-executable", _ud({"Image": ["a", "b"]}), "process.executable", None),
     ("generic-number-as-text", _ud({"User": 42}), "user.name", "42"),
-    ("generic-number-logon-type", _ud({"LogonType": 3}), "winlog.logon.type", "Network"),
+    ("generic-number-logon-type", _ud({"LogonType": 3}), "winlog.logon.type", None),
     # a logon type is the name Microsoft's 4624 logon type table gives its code, on
-    # every row that writes it; a code the table lacks, or a value that isn't a
-    # code, is kept as written (those rows hold on the code before this change)
+    # the Security ids whose Microsoft pages give a LogonType field with that table's
+    # codes (4624, 4625, 4626, 4627, 4634); a code the table lacks, or a value that
+    # isn't a code, is kept as written (those rows hold on the code before this change)
     ("logon-type-system", _sec(4624, {"LogonType": "0"}), "winlog.logon.type", "System"),
     ("logon-type-failed", _sec(4625, {"LogonType": "3"}), "winlog.logon.type", "Network"),
+    ("logon-type-claims", _sec(4626, {"LogonType": "3"}), "winlog.logon.type", "Network"),
+    ("logon-type-groups", _sec(4627, {"LogonType": "10"}), "winlog.logon.type",
+     "RemoteInteractive"),
     ("logon-type-logoff", _sec(4634, {"LogonType": "13"}), "winlog.logon.type",
      "CachedUnlock"),
     ("logon-type-unknown", _sec(4624, {"LogonType": "6"}), "winlog.logon.type", "6"),
     ("logon-type-one", _sec(4624, {"LogonType": "1"}), "winlog.logon.type", "1"),
-    ("logon-type-security-kept", _sec(5058, {"LogonType": "12"}), "winlog.logon.type",
-     "CachedRemoteInteractive"),
+    # no other record writes winlog.logon.type: a LogonType anywhere else, in a
+    # Security id Microsoft's page gives none or in another provider's event, stays
+    # as written in its event data only
+    ("logon-type-security-unlisted", _sec(5058, {"LogonType": "12"}), "winlog.logon.type",
+     None),
+    ("logon-type-security-locked", _sec(4800, {"LogonType": "2"}), "winlog.logon.type", None),
     ("logon-type-appreadiness",
      _rec(209, "Microsoft-Windows-AppReadiness/Admin", "Microsoft-Windows-AppReadiness",
-          {"LogonType": "2"}), "winlog.logon.type", "Interactive"),
+          {"LogonType": "2"}), "winlog.logon.type", None),
     ("logon-type-appreadiness-op",
      _rec(106, "Microsoft-Windows-AppReadiness/Operational", "Microsoft-Windows-AppReadiness",
-          {"LogonType": "11"}), "winlog.logon.type", "CachedInteractive"),
+          {"LogonType": "11"}), "winlog.logon.type", None),
     ("logon-type-wmi",
      _rec(5859, "Microsoft-Windows-WMI-Activity/Operational", "Microsoft-Windows-WMI-Activity",
-          {"LogonType": "5"}), "winlog.logon.type", "Service"),
+          {"LogonType": "5"}), "winlog.logon.type", None),
     ("logon-type-perflib",
      _rec(0, "Microsoft-Windows-Perflib/Operational", "Microsoft-Windows-Perflib",
-          {"LogonType": "4"}), "winlog.logon.type", "Batch"),
-    ("logon-type-generic", _gen({"LogonType": "9"}), "winlog.logon.type", "NewCredentials"),
-    ("logon-type-generic-word", _gen({"LogonType": "Regular"}), "winlog.logon.type",
-     "Regular"),
-    ("logon-type-generic-unknown", _ud({"LogonType": 6}), "winlog.logon.type", "6"),
+          {"LogonType": "4"}), "winlog.logon.type", None),
+    ("logon-type-generic", _gen({"LogonType": "9"}), "winlog.logon.type", None),
+    ("logon-type-generic-word", _gen({"LogonType": "Regular"}), "winlog.logon.type", None),
+    ("logon-type-generic-unknown", _ud({"LogonType": 6}), "winlog.logon.type", None),
     # a level the record doesn't give, or doesn't give as a number, is no level
     ("level-missing", _sec(4624, {}), "log.level", None),
     ("level-not-a-number", _sys(_sec(4624, {}), Level="high"), "log.level", None),
@@ -897,8 +904,8 @@ ROWS += [
 ]  # fmt: skip
 
 # every source a Sysmon id without rows of its own reads (its channel's `*` rows
-# and the generic rows), once; no Sysmon event has a LogonType, so Sysmon 1's and
-# 13's rows leave out the generic row that reads it
+# and the generic rows), once; no Sysmon event has a LogonType, and no generic
+# row reads one
 _BASE_DATA = {"QueryStatus": "0", "Details": "DWORD (0x00000001)", "User": "EXAMPLE\\alice",
               "SubjectUserName": "bob", "IpAddress": "192.0.2.7",
               "Image": "C:\\Windows\\System32\\cmd.exe", "CommandLine": "cmd.exe /c whoami",
@@ -1020,26 +1027,43 @@ ROWS += [(f"null-sid-{field}-{eid}", _rec(eid, "Security", provider, {source: "S
 )]  # fmt: skip
 
 # Security ids whose only rows of their own are message token rows (4826, 5058,
-# 5059, 5061) repeat each row they took before: the channel's `*` row and the
-# generic rows, each writing its field from the same source, but for the
-# SubjectUserName row no id keeps, and the user rows only 4826 keeps
+# 5059, 5061), or their logon type row (4626, 4627), repeat each row they took
+# before: the channel's `*` row and the generic rows, each writing its field from
+# the same source, but for the SubjectUserName row no id keeps, and the user rows
+# only 4626, 4627 and 4826 keep (4800 has no rows of its own)
 _SEC_KEPT = {"winlog.logon.id": "0x3e7", "source.ip": "192.0.2.7",
-             "winlog.logon.type": "Interactive",
              "process.executable": "C:\\Windows\\System32\\cmd.exe",
              "process.command_line": "cmd.exe /c whoami",
              "process.parent.executable": "C:\\Windows\\explorer.exe",
              "file.path": "C:\\Temp\\a.txt", "script_block_text": "Get-Date"}  # fmt: skip
 _SEC_USER = {"user.name": "alice", "user.domain": "EXAMPLE"}
+_SEC_IDS = (4626, 4627, 4826, 5058, 5059, 5061, 4800)
 ROWS += [(f"security-{eid}-kept-{field}", _sec(eid, {**_EVERY, "SubjectLogonId": "0x3e7"}),
-          field, want) for eid in (4826, 5058, 5059, 5061, 4800)
-         for field, want in {**_SEC_KEPT, **(_SEC_USER if eid in (4826, 4800) else {})}.items()
+          field, want) for eid in _SEC_IDS
+         for field, want in {**_SEC_KEPT,
+                             **(_SEC_USER if eid in (4626, 4627, 4826, 4800) else {})}.items()
          ]  # fmt: skip
+# of them only 4626 and 4627, whose Microsoft pages give the LogonType field,
+# write a logon type
+ROWS += [(f"security-{eid}-logon-type", _sec(eid, _EVERY), "winlog.logon.type",
+          "Interactive" if eid in (4626, 4627) else None) for eid in _SEC_IDS]  # fmt: skip
 IDS = [r[0] for r in ROWS]
 
 
 @pytest.mark.parametrize("rec, field, want", [r[1:] for r in ROWS], ids=IDS)
 def test_the_ecs_field(rec, field, want):
     assert normalize_event(rec).get(field) == want
+
+
+# a record's LogonType stays in its event data as written, whether or not a row
+# names it
+@pytest.mark.parametrize(
+    "rec",
+    [_sec(4624, {"LogonType": "3"}), _sec(4800, {"LogonType": "3"}), _gen({"LogonType": "3"})],
+    ids=["4624", "4800", "generic"],
+)
+def test_a_logon_type_stays_as_written_in_the_event_data(rec):
+    assert normalize_event(rec)["winlog.event_data"]["LogonType"] == "3"
 
 
 def test_a_script_blocks_raw_text_stays_as_stored():
@@ -1716,10 +1740,13 @@ def test_the_logon_type_table_is_microsofts_4624_table():
     assert got == {c: (t, "MSL4624") for c, t in LOGON_TYPES.items()}
 
 
-def test_every_logon_type_row_names_its_code():
+# the one logon type row: the Security ids whose Microsoft pages give a LogonType
+# field with the 4624 table's codes, each page cited
+def test_only_the_security_ids_microsoft_documents_name_a_logon_type():
     rows = [r for r in _tsv("evtx_fields.tsv") if r[3] == "winlog.logon.type"]
-    want = [[*r[:6], "named:logon_types", r[7]] for r in rows]
-    assert (rows, len(rows) > 1, {r[4] for r in rows}) == (want, True, {"LogonType"})
+    ids = ["4624", "4625", "4626", "4627", "4634"]
+    row = ["Security", AUD, ",".join(ids), "winlog.logon.type", "LogonType", "-"]
+    assert rows == [[*row, "named:logon_types", " ".join(f"MSL{i}" for i in ids)]]
 
 
 def test_the_kerberos_status_tables_give_a_code_one_name():
