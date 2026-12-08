@@ -24,6 +24,7 @@ import json
 import os
 import re
 import threading
+import time
 from pathlib import Path
 
 from opensearch_mcp.manifest import sha256_file
@@ -796,8 +797,10 @@ class StampingClient:
     by name, never by the expression (which could reach an index made after the
     listing), in parts that keep each request line within the cluster's limit; a
     listed index it reaches that isn't confirmed is kept in `withheld`. Until the
-    run confirms any, no stamp is sent. `look_again` names the indices made after
-    the listing (`later`)."""
+    run confirms any, no stamp is sent. Once the run has tried a stamp
+    (`attempted`), `look_again` names the indices its listing didn't have
+    (`later`). A part the time limit leaves too little for isn't sent: its names
+    are kept in `cut_off`."""
 
     def __init__(self, client, op_id: str):
         self._client, self.op_id = client, op_id
@@ -805,32 +808,30 @@ class StampingClient:
         self._confirmed: set[str] = set()
         self.withheld: set[str] = set()  # indices (or expressions) a stamp left out this run
         self.unconfirmed: str | None = None  # what kept the run from confirming any
-        self.every = ""  # the expression the run listed the case's indices with
-        self.later: set[str] = set()  # indices made after the listing, so never stamped
+        self.later: set[str] = set()  # indices not in the run's listing, so never stamped
         self.unchecked: str | None = None  # why the run couldn't look for those
-        self.sent = False  # a stamp was sent
+        self.cut_off: set[str] = set()  # names a stamp's parts didn't reach by the limit
+        self.attempted = False  # a stamp was tried: sent, or kept from every index
 
     def __getattr__(self, name):
         return getattr(self._client, name)
 
-    def confirm(self, listed, confirmed, unconfirmed: str | None = None, every="") -> None:
-        """The case's indices the run listed (`every`, the expression it listed), and
-        those among them whose checked-value field is mapped keyword (by the run, or
-        already); `unconfirmed`, what kept the run from confirming any (the listing or
-        the read of the fields failed)."""
+    def confirm(self, listed, confirmed, unconfirmed: str | None = None) -> None:
+        """The case's indices the run listed, and those among them whose checked-value
+        field is mapped keyword (by the run, or already); `unconfirmed`, what kept the
+        run from confirming any (the listing or the read of the fields failed)."""
         self._listed, self._confirmed = list(listed), set(confirmed)
-        self.unconfirmed, self.every = unconfirmed, every
+        self.unconfirmed = unconfirmed
 
     def look_again(self, names: list[str] | None, why: str = "") -> None:
         """The case's indices listed again at the run's end (None: they couldn't be,
-        for `why`): those not in the first listing were made during the run, and got
-        no stamp from it. Nothing, when the run confirmed none: it sent no stamp."""
-        if not self._confirmed:
-            return
+        for `why`). Each the run's listing didn't have (made during the run, or not
+        listed) got no stamp from it; each listed one not confirmed got none either."""
         if names is None:
             self.unchecked = why
             return
         self.later.update(n for n in names if n not in self._listed)
+        self.withheld.update(n for n in names if n in self._listed and n not in self._confirmed)
 
     def _into_confirmed(self, index: str) -> list[str]:
         """The index expressions a stamp reaching `index` is sent to: the confirmed
@@ -838,6 +839,7 @@ class StampingClient:
         them, or nothing is confirmed yet. The listed ones it reaches that aren't
         confirmed are kept in `withheld`, or `index` itself when nothing is confirmed
         and it reaches no listed index."""
+        self.attempted = True
         reached = [n for n in self._listed if reaches(index, n)]
         if not self._confirmed:
             self.withheld.update(reached or [index])
@@ -865,10 +867,44 @@ class StampingClient:
                 return dict(_NOTHING_WRITTEN)
             if len(parts) > 1 and kw.get("wait_for_completion") is False:
                 raise ValueError("a stamp run as a task is sent one part at a time")
-            self.sent = True
-            replies = [self._client.update_by_query(*args, **{**kw, "index": p}) for p in parts]
+            replies = []
+            for i, part in enumerate(parts):
+                try:
+                    if i:
+                        kw = self._time_left(kw)  # each later part: what the limit leaves
+                    replies.append(self._client.update_by_query(*args, **{**kw, "index": part}))
+                except Exception:
+                    if i:  # the parts not written: this one and those after it
+                        self.cut_off.update(n for p in parts[i:] for n in p.split(","))
+                    raise
             return replies[0] if len(replies) == 1 else _merged(replies)
         return self._client.update_by_query(*args, **kw)
+
+    @staticmethod
+    def _time_left(kw: dict) -> dict:
+        """`kw` with its request limit cut to what is left of the time limit it keeps
+        to (a TimeLeft's `by`), for a part sent after others: the transport times
+        each request afresh. One with under a second left isn't sent: it raises
+        _PartsCut, the time limit's cut."""
+        from opensearch_mcp.client import TimeLeft
+
+        limit = kw.get("request_timeout")
+        by = getattr(limit, "by", None)
+        if by is None:
+            return kw
+        left = by - time.monotonic()
+        if left < 1:
+            raise _PartsCut(
+                "not sent: the time limit left too little for the rest of this stamp's parts"
+            )
+        return {**kw, "request_timeout": TimeLeft(min(float(limit), left), by)}
+
+
+class _PartsCut(TimeoutError):
+    """A part of a stamp the time limit left too little for: not sent, and marked as
+    the time limit's cut (client.cut_by_time_limit), as a request it ended is."""
+
+    time_limit_cut = True
 
 
 def case_writer(audit, case_dir):

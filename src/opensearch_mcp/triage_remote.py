@@ -159,10 +159,11 @@ def _unstamped(stamping, mapped_failed: list) -> dict | None:
     be listed) it sent no stamp to, from its stamping client (ops.StampingClient):
     those whose checked-value field it couldn't confirm mapped keyword, with the
     cluster's answer to each one's mapping request that it refused or left
-    unanswered (`mapped_failed`, the run's _mapped), and those made after its
-    listing. None when there are none."""
-    withheld, later = stamping.withheld, stamping.later
-    if not (withheld or later or stamping.unchecked):
+    unanswered (`mapped_failed`, the run's _mapped), those its listing didn't have,
+    and those a stamp sent in parts didn't reach by the time limit. None when there
+    are none."""
+    withheld, later, cut_off = stamping.withheld, stamping.later, stamping.cut_off
+    if not (withheld or later or cut_off or stamping.unchecked):
         return None
     errors = {
         m["index"]: m.get("error", "")
@@ -188,8 +189,13 @@ def _unstamped(stamping, mapped_failed: list) -> dict | None:
         )
     if later:
         parts.append(
-            f"{len(later)} were made after the run listed the case's indices, so it sent "
-            "them no stamp"
+            f"{len(later)} weren't in the run's listing of the case's indices (made during "
+            "the run, or not listed), so it sent them no stamp"
+        )
+    if cut_off:
+        parts.append(
+            f"{len(cut_off)} got no stamp from a write sent in parts that the time limit "
+            "stopped before its part reached them"
         )
     if stamping.unchecked:
         parts.append(
@@ -198,7 +204,7 @@ def _unstamped(stamping, mapped_failed: list) -> dict | None:
         )
     entry = {
         "status": "incomplete",
-        "indices": sorted(withheld | later),
+        "indices": sorted(withheld | later | cut_off),
         "reason": (
             "; ".join(parts) + ". A stamp into an index without the triage value field "
             "mapped keyword would map it as text for good. A later run stamps each of them "
@@ -210,18 +216,28 @@ def _unstamped(stamping, mapped_failed: list) -> dict | None:
     return entry
 
 
-def _look_again(stamping, run, by) -> None:
-    """List the case's indices again at the run's end, once it has sent a stamp, so
-    those made during the run (never stamped: a stamp names its indices) are named.
-    `by`: the time limit the listing keeps to; none, the client's own."""
-    from opensearch_mcp.case_scope import ScopeTimeLimit, _index_names
+def _look_again(stamping, run, case_id: str, by) -> None:
+    """List the case's indices again at the run's end, by every pattern of the case,
+    once it has tried a stamp (sent, or kept from every index), so each it couldn't
+    stamp is named: one its listing didn't have (made during the run; a stamp names
+    its indices), and one it didn't confirm. `by`: the time limit the listing keeps
+    to; none, the client's own."""
+    from opensearch_mcp.case_scope import (
+        CaseScopeError,
+        ScopeTimeLimit,
+        _index_names,
+        case_every_pattern,
+    )
 
-    if not stamping.sent or not stamping.every or run.unanswered is not None:
+    if not stamping.attempted or run.unanswered is not None:
         return
     try:
-        names = _index_names(stamping, stamping.every, by)
+        names = _index_names(stamping, case_every_pattern(case_id, stamping, by), by)
     except ScopeTimeLimit as e:
         stamping.look_again(None, f"the tool call's time limit: {e}")
+        return
+    except CaseScopeError as e:
+        stamping.look_again(None, str(e))
         return
     stamping.look_again(names, "the listing failed")
 
@@ -434,7 +450,8 @@ def enrich_remote(
     with watch_run() as run:
         results = _enrich(client, case_id, on_progress, audit, deadline, write_deadline, run, held)
         if held and isinstance(results, dict) and "error" not in results:
-            _look_again(held[0], run, write_deadline if write_deadline is not None else deadline)
+            by = write_deadline if write_deadline is not None else deadline
+            _look_again(held[0], run, case_id, by)
     if held and isinstance(results, dict):
         entry = _unstamped(held[0], results.get("_mapped") or [])
         if entry:
@@ -567,7 +584,6 @@ def _enrich(client, case_id, on_progress, audit, deadline, write_deadline, run, 
         mapped.get("listed", []),
         set(mapped.get("present", [])) | set(mapped["patched"]),
         mapped.get("unconfirmed"),
-        every,
     )
     if _ended(results, run, case_id, "mapping the checked-value field"):
         return results

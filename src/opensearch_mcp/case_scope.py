@@ -165,6 +165,21 @@ def case_read_scope(
     return ",".join(parts)
 
 
+def case_every_pattern(case_id: str = "", client=None, deadline: float | None = None) -> str:
+    """Every pattern a case's indices can have: its own `case-<c12>-*` and its pre-0.6.4
+    ones, each whether or not it matches an index yet (case_read_scope leaves out a
+    part that matches none, so a listing by it misses an index made under that part
+    later). `client` and `deadline`: as in case_read_scope."""
+    scope = scope_of(case_id)
+    parts = [
+        f"{scope.prefix}*" if scope.c12 else "",
+        legacy_expression(scope, "", client, deadline),
+    ]
+    if not any(parts):
+        raise CaseScopeError(f"Case {scope.case_id!r} has nothing indexed yet.")
+    return ",".join(p for p in parts if p)
+
+
 def _any_index(client, pattern: str, deadline: float | None = None) -> bool:
     """Whether `pattern` matches an open index (exists() answers true for a
     wildcard that matches none)."""
