@@ -43,12 +43,12 @@ def _long(value) -> int | None:
 
 
 def _guid(value) -> str | None:
-    """A GUID braced and in upper case, as the Windows event viewer shows it
-    (pyevtx-rs gives the System block's unbraced); a value that isn't a GUID
-    is kept as it is."""
+    """A GUID braced and in lower case, as Windows' event XML renders it and
+    pyevtx-rs gives it (CAPTURE-GUID); a GUID in another form is written so too, and
+    a value that isn't a GUID is kept as it is."""
     text = str(value).strip()
     try:
-        return "{" + str(uuid.UUID(text)).upper() + "}"
+        return "{" + str(uuid.UUID(text)) + "}"
     except ValueError:
         return text or None
 
