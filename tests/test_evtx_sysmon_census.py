@@ -155,7 +155,7 @@ WANT = {
         "process.working_directory": "C:\\Users\\alice\\"},
     3: {"source.domain": "ws01.example.test", "source.port": 49712,
         "destination.domain": "srv.example.test", "network.transport": "tcp",
-        "network.type": "ipv4", "network.direction": "egress"},
+        "network.type": "ipv4", "network.direction": "egress", "network.protocol": "https"},
     6: {**_LOADED, **_FILE_HASH, "file.pe.imphash": IMPHASH.lower(), **_SIGNED,
         "related.hash": [*_HASHED, IMPHASH.lower()]},
     7: {**_LOADED, **_FILE_HASH, "file.pe.imphash": IMPHASH.lower(), **_SIGNED,
@@ -297,6 +297,15 @@ def test_a_network_connection_carries_its_direction(initiated, want):
 @pytest.mark.parametrize("eid", sorted(set(SCHEMA) - {3}))
 def test_only_a_network_connection_carries_a_direction(eid):
     assert "network.direction" not in normalize_event(_record(eid, Initiated="true"))
+
+
+# DestinationPortName (3) is the destination port's service name, the
+# connection's application protocol, lowercase in ECS; Sysmon writes "-" when
+# the port has no name
+@pytest.mark.parametrize("name, want", [("LLMNR", "llmnr"), ("netbios-ns", "netbios-ns"),
+                                        ("-", None)])  # fmt: skip
+def test_a_network_connection_names_its_protocol(name, want):
+    assert normalize_event(_record(3, DestinationPortName=name)).get("network.protocol") == want
 
 
 # Sysmon writes 27 when it blocks an executable file's creation (the Sysmon
