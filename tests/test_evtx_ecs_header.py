@@ -189,6 +189,31 @@ def test_a_powershell_events_action_is_its_task(provider, channel, eid, task, te
     assert (doc.get("event.action"), doc.get("winlog.task")) == (text, text)
 
 
+# a PowerShell opcode as Windows renders <Opcode>: its message in the provider's
+# captured manifest (wevtutil gp /gm:true). Each number is the <Opcode> its event id
+# carries in every one of our captured records (4100 19 in 4, 4103 20 in 93, 4104 15
+# in 245, 32784 10 in 8, 40961 1 in 15, 40962 2 in 6, 53504 10 in 15), not the
+# manifest's event definitions, which give 4103 19
+@pytest.mark.parametrize(
+    "eid, opcode, text",
+    [(4100, 19, "To be used when an exception is raised"),
+     (4103, 20, "To be used when operation is just executing a method"),
+     (4104, 15, "On create calls"), (32784, 10, "Open (async)"), (40961, 1, "Start"),
+     (40962, 2, "Stop"), (53504, 10, "Open (async)")],
+    ids=["4100", "4103", "4104", "32784", "40961", "40962", "53504"],
+)  # fmt: skip
+def test_a_powershell_opcode_is_named_as_windows_renders_it(eid, opcode, text):
+    doc = normalize_event(_record(eid, {}, provider=PS, channel=PS_CH, Opcode=opcode))
+    assert doc.get("winlog.opcode") == text
+
+
+# another provider's opcode keeps the generic names: 10 is not PowerShell's there
+def test_another_providers_opcode_keeps_the_generic_names():
+    doc = normalize_event(_record(4624, {}, Opcode=10))
+    ps = normalize_event(_record(4104, {}, provider=PS, channel=PS_CH, Opcode=0))
+    assert ("winlog.opcode" in doc, ps.get("winlog.opcode")) == (False, "Info")
+
+
 # a Sysmon event's action is its event's title on Microsoft's Sysmon page
 # (MS-SYSMON, v15.22), by event id
 @pytest.mark.parametrize(
@@ -232,8 +257,10 @@ def _codes(table) -> list[int]:
      ("evtx_const_powershell_tasks.tsv",
       [*range(10), *range(100, 107), 110, 111, 120, 130]),
      ("evtx_const_classic_powershell_tasks.tsv", [*range(1, 9)]),
-     ("evtx_const_sysmon_actions.tsv", [*range(1, 30), 255])],
-    ids=["sysmon-tasks", "powershell-tasks", "classic-powershell-tasks", "sysmon-actions"],
+     ("evtx_const_sysmon_actions.tsv", [*range(1, 30), 255]),
+     ("evtx_const_powershell_opcodes.tsv", [1, 2, *range(10, 26)])],
+    ids=["sysmon-tasks", "powershell-tasks", "classic-powershell-tasks", "sysmon-actions",
+         "powershell-opcodes"],
 )  # fmt: skip
 def test_a_provider_table_holds_every_code_its_source_names(table, codes):
     assert _codes(table) == codes
@@ -245,8 +272,10 @@ def test_a_provider_table_holds_every_code_its_source_names(table, codes):
     [("evtx_const_sysmon_tasks.tsv", "MAN-SYSMON"),
      ("evtx_const_powershell_tasks.tsv", "MAN-PS"),
      ("evtx_const_classic_powershell_tasks.tsv", "MAN-PS-CLASSIC"),
-     ("evtx_const_sysmon_actions.tsv", "MS-SYSMON")],
-    ids=["sysmon-tasks", "powershell-tasks", "classic-powershell-tasks", "sysmon-actions"],
+     ("evtx_const_sysmon_actions.tsv", "MS-SYSMON"),
+     ("evtx_const_powershell_opcodes.tsv", "MAN-PS")],
+    ids=["sysmon-tasks", "powershell-tasks", "classic-powershell-tasks", "sysmon-actions",
+         "powershell-opcodes"],
 )  # fmt: skip
 def test_a_provider_table_cites_its_source_on_every_row(table, cite):
     lines = (normalize._MAPPINGS / table).read_text().splitlines()[1:]

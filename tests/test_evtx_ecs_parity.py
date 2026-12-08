@@ -79,6 +79,7 @@ TYPES = {"source.ip": "ip", "destination.ip": "ip", "destination.port": "long",
          "process.pid": "long", "powershell.sequence": "long", "powershell.total": "long",
          "script_block_text": "text",
          "powershell.file.script_block_text": "text", "@timestamp": "date",
+         "event.sequence": "long", "powershell.command.invocation_details": "object",
          # declared before 0.6.6.3; pins the template as is
          "process.command_line": "text", "process.parent.pid": "long"}  # fmt: skip
 
@@ -155,18 +156,60 @@ _W400_FAKE = _wps(400, _details(_ENGINE, app=_FAKE_APP))
 # Windows PowerShell 800: the pipeline's command line, then its context block,
 # then its details, as three unnamed items; the context block's keys in the
 # order measured on every 800 record, the pipeline's own command line last
-def _w800(app='powershell.exe -NoProfile -Command "Get-Date"', command="Get-Date"):
+def _w800(app='powershell.exe -NoProfile -Command "Get-Date"', command="Get-Date", script="",
+          details='CommandInvocation(Get-Date): "Get-Date"\r\n'):  # fmt: skip
     lines = ["DetailSequence=1", "DetailTotal=1", "", "SequenceNumber=33", "",
              "UserId=EXAMPLE\\user", "HostName=ConsoleHost", "HostVersion=5.1.19041.1",
              f"HostId={_HID}", f"HostApplication={app}", "EngineVersion=5.1.19041.1",
-             f"RunspaceId={_RID}", "PipelineId=1", "ScriptName=",
+             f"RunspaceId={_RID}", "PipelineId=1", f"ScriptName={script}",
              f"CommandLine={command}"]  # fmt: skip
     context = "".join(f"\t{line}\r\n" for line in lines)
-    details = 'CommandInvocation(Get-Date): "Get-Date"\r\n'
     return _rec(800, WPS_CH, WPS, {"Data": [command, context, details], "Binary": "00"})
 
 
 _W800 = _w800()
+# the pipeline's details (800's third item, 4103's Payload): one line each, a kind
+# and its command before ": ", a ParameterBinding line's name and value, and a
+# line of no kind as written (the line kinds measured on every 800 and 4103 record)
+_INVOKED = ('CommandInvocation(Get-Item): "Get-Item"\r\n'
+            'ParameterBinding(Get-Item): name="LiteralPath"; value="C:\\example"\r\n'
+            'TerminatingError(Get-Item): "Cannot find path"\r\n'
+            "a line of no kind\r\n")  # fmt: skip
+_INVOKED_LIST = [
+    {"type": "CommandInvocation", "related_command": "Get-Item", "value": "Get-Item"},
+    {"type": "ParameterBinding", "related_command": "Get-Item", "name": "LiteralPath",
+     "value": "C:\\example"},
+    {"type": "TerminatingError", "related_command": "Get-Item", "value": "Cannot find path"},
+    {"value": "a line of no kind"},
+]  # fmt: skip
+# Microsoft-Windows-PowerShell/Operational records carry the account's SID in their
+# header (System/Security@UserID: every captured 4100, 4103, 4104, 32784, 40961,
+# 40962 and 53504 record); 4100's and 4103's ContextInfo is a block of
+# "Key = Value" lines, eight spaces before each, CRLF ends, its sixteen keys in
+# the order measured on every 4100 and 4103 record, Host Application the fifth
+_PS_SID = "S-1-5-21-1004336348-1177238915-682003330-1001"
+_PS_APP = 'powershell.exe -NoProfile -Command "Get-Item C:\\example"'
+
+
+def _context(user="EXAMPLE\\user", connected="", script="", app=_PS_APP):
+    pairs = [("Severity", "Informational"), ("Host Name", "ConsoleHost"),
+             ("Host Version", "5.1.19041.1"), ("Host ID", _HID), ("Host Application", app),
+             ("Engine Version", "5.1.19041.1"), ("Runspace ID", _RID), ("Pipeline ID", "4"),
+             ("Command Name", "Get-Item"), ("Command Type", "Cmdlet"), ("Script Name", script),
+             ("Command Path", ""), ("Sequence Number", "21"), ("User", user),
+             ("Connected User", connected), ("Shell ID", "Microsoft.PowerShell")]  # fmt: skip
+    return "".join(f"        {k} = {v}\r\n" for k, v in pairs)
+
+
+def _ps(eid, data, sid=_PS_SID):
+    """An Operational record with the account's SID in its header."""
+    return _sys(_rec(eid, PS_CH, PS, data), Security={"#attributes": {"UserID": sid}})
+
+
+def _p4103(payload=_INVOKED, **context):
+    return _ps(4103, {"ContextInfo": _context(**context), "UserData": "", "Payload": payload})
+
+
 # the Kerberos events' readable companions of TicketOptions, TicketEncryptionType, Status
 _TOPT = "winlog.event_data.TicketOptionsDescription"
 _TENC = "winlog.event_data.TicketEncryptionTypeDescription"
@@ -196,6 +239,12 @@ def _guided(rec, guid):
     """The record with its provider's GUID in the header, as pyevtx-rs gives it."""
     rec["Event"]["System"]["Provider"]["#attributes"]["Guid"] = guid
     return rec
+
+
+_P4103 = _p4103()
+# a remote session's command: its Connected User the account that connected
+_P4103_REMOTE = _p4103(connected="EXAMPLE\\admin", script="C:\\example\\a.ps1")
+_PS_OPERATIONAL = [4100, 4103, 4104, 32784, 40961, 40962, 53504]
 
 
 # synthetic GUIDs, braced and in lower case as pyevtx-rs gives the System block's
@@ -942,6 +991,86 @@ ROWS = [
      "powershell.file.script_block_text", "Get-Date\nGet-Item x"),
 ]  # fmt: skip
 
+# PowerShell's categories and types, by event id (MAN-PS and the captures): a
+# console's start (400) and end (403), every other measured id information
+ROWS += [(f"ps-{eid}-{f}", _ps(eid, {}), f, [want]) for eid in _PS_OPERATIONAL
+         for f, want in (("event.category", "process"), ("event.type", "info"))]  # fmt: skip
+ROWS += [(f"classic-{eid}-{f}", rec, f, [want])
+         for eid, rec, kind in ((400, _W400, "start"), (403, _W403, "end"), (600, _W600, "info"),
+                                (800, _W800, "info"))
+         for f, want in (("event.category", "process"), ("event.type", kind))]  # fmt: skip
+# the account's SID from the Operational header (System/Security@UserID), never
+# from an event-data item of that name, and not on an id no row is keyed to
+ROWS += [(f"ps-{eid}-user.id", _ps(eid, {}), "user.id", _PS_SID) for eid in _PS_OPERATIONAL]
+ROWS += [
+    ("ps-user-id-not-an-item",
+     _rec(4104, PS_CH, PS, {**_SB, "System/Security@UserID": "S-1-5-18"}), "user.id", None),
+    ("ps-user-id-no-header", _rec(4104, PS_CH, PS, _SB), "user.id", None),
+    ("ps-unkeyed-user-id", _ps(4105, _SB), "user.id", None),
+    ("ps-unkeyed-category", _ps(4105, _SB), "event.category", None),
+]  # fmt: skip
+# an Operational id no row is keyed to keeps the channel's `*` rows
+ROWS += [(f"ps-unkeyed-{f}", _ps(4105, _SB), f, want) for f, want in (
+    ("powershell.file.script_block_id", _SB["ScriptBlockId"]),
+    ("powershell.file.script_block_text", "Get-Date"), ("powershell.sequence", 1),
+    ("powershell.total", 3), ("script_block_text", "Get-Date"))]  # fmt: skip
+# 4103: its ContextInfo's lines, each to its field (MAN-PS, the captures), the
+# User a DOMAIN\name split; its Payload's lines as a list (_INVOKED)
+_P4103_WANT = {
+    "process.title": "ConsoleHost", "powershell.process.executable_version": "5.1.19041.1",
+    "process.entity_id": _HID, "process.command_line": _PS_APP,
+    "powershell.engine.version": "5.1.19041.1", "powershell.runspace_id": _RID,
+    "powershell.pipeline_id": "4", "powershell.command.name": "Get-Item",
+    "powershell.command.type": "Cmdlet", "event.sequence": 21,
+    "powershell.id": "Microsoft.PowerShell", "user.name": "user", "user.domain": "EXAMPLE",
+    "user.id": _PS_SID, "related.user": ["user"],
+    "powershell.command.invocation_details": _INVOKED_LIST,
+}  # fmt: skip
+ROWS += [(f"ps-4103-{f}", _P4103, f, want) for f, want in _P4103_WANT.items()]
+# a remote session's command: the Connected User is the source, the User the
+# destination; a local one has neither, and no Script Name no file
+_P4103_REMOTE_WANT = {
+    "file.path": "C:\\example\\a.ps1", "file.name": "a.ps1", "source.user.name": "admin",
+    "source.user.domain": "EXAMPLE", "destination.user.name": "user",
+    "destination.user.domain": "EXAMPLE", "related.user": ["user", "admin"],
+}  # fmt: skip
+ROWS += [(f"ps-4103-remote-{f}", _P4103_REMOTE, f, want) for f, want in _P4103_REMOTE_WANT.items()]
+ROWS += [(f"ps-4103-local-{f}", _P4103, f, None) for f in _P4103_REMOTE_WANT
+         if f != "related.user"]  # fmt: skip
+ROWS += [
+    # 4100's ContextInfo is not read
+    ("ps-4100-context-unread", _ps(4100, {"ContextInfo": _context(), "UserData": "",
+                                          "Payload": "Error Message = x"}), "process.title", None),
+    ("ps-4100-no-user", _ps(4100, {"ContextInfo": _context()}), "user.name", None),
+    # 4104's Path is the script's file
+    ("ps-4104-file-path", _ps(4104, {**_SB, "Path": "C:\\example\\a.ps1"}), "file.path",
+     "C:\\example\\a.ps1"),
+    ("ps-4104-file-name", _ps(4104, {**_SB, "Path": "C:\\example\\a.ps1"}), "file.name", "a.ps1"),
+    ("ps-4104-no-path", _ps(4104, {**_SB, "Path": ""}), "file.path", None),
+    ("ps-4104-script-block-id", _ps(4104, _SB), "powershell.file.script_block_id",
+     _SB["ScriptBlockId"]),
+    # the classic events' SequenceNumber (400, 403, 600's details, 800's context)
+    ("classic-400-sequence", _W400, "event.sequence", 13),
+    ("classic-403-sequence", _W403, "event.sequence", 13),
+    ("classic-600-sequence", _W600, "event.sequence", 13),
+    ("classic-800-sequence", _W800, "event.sequence", 33),
+    # 800's context: the account (UserId, a DOMAIN\name split), the script, its
+    # detail lines' number and total; its first item the command, its third the
+    # details as a list
+    ("classic-800-user-name", _W800, "user.name", "user"),
+    ("classic-800-user-domain", _W800, "user.domain", "EXAMPLE"),
+    ("classic-800-related-user", _W800, "related.user", ["user"]),
+    ("classic-800-detail-sequence", _W800, "powershell.sequence", 1),
+    ("classic-800-detail-total", _W800, "powershell.total", 1),
+    ("classic-800-command-value", _W800, "powershell.command.value", "Get-Date"),
+    ("classic-800-no-script", _W800, "file.path", None),
+    ("classic-800-script", _w800(script="C:\\example\\b.ps1"), "file.path", "C:\\example\\b.ps1"),
+    ("classic-800-details", _w800(details=_INVOKED), "powershell.command.invocation_details",
+     _INVOKED_LIST),
+    ("classic-800-details-one", _W800, "powershell.command.invocation_details",
+     [{"type": "CommandInvocation", "related_command": "Get-Date", "value": "Get-Date"}]),
+]  # fmt: skip
+
 # The actor of 4717, 4718 and 5382 is the Subject (MSL4717, MSL4718, CAPTURE-VAULT):
 # user.*, never user.effective.*. 5058, 5059 and 5061 name no user.* at all, and
 # an event with no row naming user.effective.* has none
@@ -1159,13 +1288,14 @@ def test_an_id_given_rows_drops_only_the_misread_field(rec, want):
 # Windows PowerShell 400, 403 and 600 name no <Data> item (measured), so no
 # generic row, each of which reads a named field, wrote any field from them:
 # their own rows are all they write
-_HOSTED = {"process.title": "ConsoleHost", "powershell.process.executable_version": "5.1"}
+_HOSTED = {"process.title": "ConsoleHost", "powershell.process.executable_version": "5.1",
+           "event.category": ["process"]}  # fmt: skip
 
 
 @pytest.mark.parametrize("eid, first, want", [
-    (400, "Available", _HOSTED),
-    (403, "Stopped", _HOSTED),
-    (600, "Registry", {**_HOSTED, "powershell.provider.name": "Registry"}),
+    (400, "Available", {**_HOSTED, "event.type": ["start"]}),
+    (403, "Stopped", {**_HOSTED, "event.type": ["end"]}),
+    (600, "Registry", {**_HOSTED, "powershell.provider.name": "Registry", "event.type": ["info"]}),
 ])  # fmt: skip
 def test_a_windows_powershell_id_given_rows_writes_only_them(eid, first, want):
     doc = normalize_event(_rec(eid, WPS_CH, WPS, {"Data": [first, "None", _HOST], "Binary": "00"}))
@@ -1215,7 +1345,30 @@ _W800_COMMON = {
     "process.command_line": 'powershell.exe -NoProfile -Command "Get-Date"',
     "process.args": ["powershell.exe", "-NoProfile", "-Command", "Get-Date"],
     "process.args_count": 4,
+    "event.category": ["process"],
+    "event.type": ["info"],
+    "event.sequence": 33,
+    "user.name": "user",
+    "user.domain": "EXAMPLE",
+    "related.user": ["user"],
+    "powershell.sequence": 1,
+    "powershell.total": 1,
+    "powershell.command.value": "Get-Date",
+    "powershell.command.invocation_details": [
+        {"type": "CommandInvocation", "related_command": "Get-Date", "value": "Get-Date"}
+    ],
 }
+
+
+# the fields of 4103 in a remote session: each ContextInfo line's, the split
+# User and Connected User, the script's file and the Payload's lines; nothing else
+def test_a_powershell_4103_record_writes_each_field():
+    doc = normalize_event(_P4103_REMOTE)
+    want = {**_P4103_WANT, **_P4103_REMOTE_WANT, "file.directory": "C:\\example",
+            "file.extension": "ps1", "event.category": ["process"], "event.type": ["info"],
+            "process.args": ["powershell.exe", "-NoProfile", "-Command", "Get-Item C:\\example"],
+            "process.args_count": 4}  # fmt: skip
+    assert {f: v for f, v in doc.items() if f not in HEADER | CONSTANT | RAW} == want
 
 
 # its context block's host and engine lines, as 400/403/600's detail block gives
@@ -1233,7 +1386,8 @@ _PLANTED_COMMAND = ("x\r\n\tPipelineId=9\r\n\tEngineVersion=9.9\r\n\tRunspaceId=
 
 def test_a_windows_powershell_800_command_text_names_no_key():
     doc = normalize_event(_w800(command=_PLANTED_COMMAND))
-    assert {f: v for f, v in doc.items() if f not in HEADER | CONSTANT | RAW} == _W800_COMMON
+    want = {**_W800_COMMON, "powershell.command.value": _PLANTED_COMMAND.replace("\r\n", "\n")}
+    assert {f: v for f, v in doc.items() if f not in HEADER | CONSTANT | RAW} == want
 
 
 # key lines inside the host's command line are its own: they end nothing and
@@ -1297,20 +1451,36 @@ _APP_800 = ("C:\\WINDOWS\\System32\\WindowsPowerShell\\v1.0\\powershell.exe -NoP
             "-NonInteractive -ExecutionPolicy Bypass -File C:\\example\\gen\\big.ps1")  # fmt: skip
 
 
+_PROCESS = {"event.category": ["process"]}
+
+
 @pytest.mark.parametrize("eid, want", [
     (600, {**_CAPTURED_HOSTED, "powershell.provider.name": "Registry",
-           "powershell.provider.new_state": "Started"}),
+           "powershell.provider.new_state": "Started", **_PROCESS, "event.type": ["info"],
+           "event.sequence": 1}),
     (400, {**_CAPTURED_HOSTED, "powershell.engine.new_state": "Available",
            "powershell.engine.previous_state": "None",
            "powershell.engine.version": "5.1.26100.9444",
-           "powershell.runspace_id": "2087e40d-3a34-40b0-af59-933a67fb429e"}),
+           "powershell.runspace_id": "2087e40d-3a34-40b0-af59-933a67fb429e",
+           **_PROCESS, "event.type": ["start"], "event.sequence": 13}),
     (800, {"process.title": "ConsoleHost",
            "powershell.process.executable_version": "5.1.26100.9444",
            "process.entity_id": "845ccbbd-c280-47e5-9905-8c7896289e89",
            "process.command_line": _APP_800, "process.args": _APP_800.split(),
            "process.args_count": 7, "powershell.engine.version": "5.1.26100.9444",
            "powershell.runspace_id": "507c62ce-33c4-4ba3-b5a9-925dd48a61bd",
-           "powershell.pipeline_id": "1"}),
+           "powershell.pipeline_id": "1", **_PROCESS, "event.type": ["info"],
+           "event.sequence": 15, "user.name": "user", "user.domain": "EXAMPLE",
+           "related.user": ["user"], "file.path": "C:\\example\\gen\\big.ps1",
+           "file.name": "big.ps1", "file.directory": "C:\\example\\gen", "file.extension": "ps1",
+           "powershell.sequence": 1, "powershell.total": 1,
+           "powershell.command.value": "Get-Item -LiteralPath C:\\example | Out-Null",
+           "powershell.command.invocation_details": [
+               {"type": "CommandInvocation", "related_command": "Get-Item", "value": "Get-Item"},
+               {"type": "ParameterBinding", "related_command": "Get-Item", "name": "LiteralPath",
+                "value": "C:\\example"},
+               {"type": "CommandInvocation", "related_command": "Out-Null",
+                "value": "Out-Null"}]}),
 ], ids=["600", "400", "800"])  # fmt: skip
 def test_a_captured_windows_powershell_record_writes_each_field(eid, want):
     doc = normalize_event(_rec(eid, WPS_CH, WPS, {"Data": _CAPTURED[eid]}))
@@ -1370,9 +1540,9 @@ def test_a_windows_powershell_800_host_command_line_spans_lines():
 # a full detail block: each of its lines to its field, and the command line split
 @pytest.mark.parametrize("record, want", [
     (_W400, {"powershell.engine.new_state": "Available",
-             "powershell.engine.previous_state": "None"}),
+             "powershell.engine.previous_state": "None", "event.type": ["start"]}),
     (_W600, {"powershell.provider.name": "Registry", "powershell.provider.new_state": "Started",
-             "powershell.pipeline_id": "7"}),
+             "powershell.pipeline_id": "7", "event.type": ["info"]}),
 ], ids=["400", "600"])  # fmt: skip
 def test_a_windows_powershell_detail_block_writes_each_line_once(record, want):
     doc = normalize_event(record)
@@ -1385,6 +1555,8 @@ def test_a_windows_powershell_detail_block_writes_each_line_once(record, want):
         "process.command_line": 'powershell.exe -NoProfile -Command "Get-Date"',
         "process.args": ["powershell.exe", "-NoProfile", "-Command", "Get-Date"],
         "process.args_count": 4,
+        "event.category": ["process"],
+        "event.sequence": 13,
     }
     assert {f: v for f, v in doc.items() if f not in HEADER | CONSTANT | RAW} == {**common, **want}
 
@@ -1689,7 +1861,8 @@ CONSTANTS = ["levels", "opcodes", "keywords", "security_tasks", "modules",
              "kerberos_ticket_options", "kerberos_encryption_types", "kerberos_tgt_status",
              "kerberos_service_ticket_status", "kerberos_preauth_status",
              "ntlm_status", "msobjs", "logon_types", "sysmon_tasks", "powershell_tasks",
-             "classic_powershell_tasks", "sysmon_actions", "sysmon_outcomes"]  # fmt: skip
+             "classic_powershell_tasks", "sysmon_actions", "sysmon_outcomes",
+             "powershell_opcodes"]  # fmt: skip
 
 
 def _lines(path) -> list[str]:

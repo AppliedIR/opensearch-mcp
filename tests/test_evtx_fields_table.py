@@ -636,6 +636,24 @@ def test_template_keyword(target):
 _END = ("\n\tEngineVersion=5\n\tRunspaceId=r\n\tPipelineId=\n\tCommandName=\n\tCommandType="
         "\n\tScriptName=\n\tCommandPath=\n\tCommandLine=\n")  # fmt: skip
 
+
+# a PowerShell 4100/4103 ContextInfo block: "Key = Value" lines with CRLF ends, the
+# host's command line (Host Application) up to the eleven lines it ends with
+def _ci(app="x", connected=""):
+    tail = [("Engine Version", "5"), ("Runspace ID", "r"), ("Pipeline ID", "4"),
+            ("Command Name", "Get-Item"), ("Command Type", "Cmdlet"), ("Script Name", ""),
+            ("Command Path", ""), ("Sequence Number", "21"), ("User", "EXAMPLE\\user"),
+            ("Connected User", connected), ("Shell ID", "Microsoft.PowerShell")]  # fmt: skip
+    head = "        Severity = Informational\r\n        Host Name = ConsoleHost\r\n"
+    return (
+        head
+        + f"        Host Application = {app}\r\n"
+        + "".join(f"        {k} = {v}\r\n" for k, v in tail)
+    )
+
+
+_CI_PLANT = "a\r\n        Engine Version = 9\r\n        Shell ID = evil"
+
 TRANSFORMS = [
     ("none", "-x-", "-x-"), ("hex", "0x1a2c", 0x1A2C), ("hex", "1A2C", 0x1A2C),
     ("hex", "zz", None), ("int", "4660", 4660), ("int", "0x10", 16),
@@ -681,6 +699,38 @@ TRANSFORMS = [
     ("kv:RunspaceId", "\tHostApplication=a" + _END.replace("CommandType=", "RunspaceId=q"),
      None),
     ("kv:HostName", "\tHostName=h\n\tHostApplication=a\n\tEngineVersion=5", "h"),
+    # ContextInfo: each line's value; the command line's breaks as LF, and its
+    # lines that look like the block's keys its own
+    ("ctx:Host Name", _ci(), "ConsoleHost"), ("ctx:Shell ID", _ci(), "Microsoft.PowerShell"),
+    ("ctx:Host Application", _ci(app="a\r\n  b"), "a\n  b"),
+    ("ctx:Host Application", _ci(app=_CI_PLANT), _CI_PLANT.replace("\r\n", "\n")),
+    ("ctx:Engine Version", _ci(app=_CI_PLANT), "5"),
+    ("ctx:Shell ID", _ci(app=_CI_PLANT), "Microsoft.PowerShell"),
+    ("ctx:Script Name", _ci(), None), ("ctx:Connected User", _ci(), None),
+    # a block that doesn't end with the eleven lines: they have no value
+    ("ctx:Engine Version", "        Host Application = a\r\n        Engine Version = 5\r\n",
+     None),
+    # a remote session's value: only when the block names a Connected User
+    ("ctx_remote:User", _ci(), None),
+    ("ctx_remote:User", _ci(connected="EXAMPLE\\admin"), "EXAMPLE\\user"),
+    # a transform's steps, each applied to what the one before it made
+    ("ctx:Sequence Number|int", _ci(), 21), ("ctx:User|name", _ci(), "user"),
+    ("ctx:User|domain", _ci(), "EXAMPLE"), ("ctx:Connected User|name", _ci(), None),
+    ("ctx_remote:User|name", _ci(connected="EXAMPLE\\admin"), "user"),
+    ("kv:SequenceNumber|int", "\tSequenceNumber=13\r\n", 13),
+    ("kv:SequenceNumber|int", "\tSequenceNumber=\r\n", None),
+    # the pipeline's details: a list, one object per line
+    ("invocation_details", 'CommandInvocation(Get-Date): "Get-Date"\r\n',
+     [{"type": "CommandInvocation", "related_command": "Get-Date", "value": "Get-Date"}]),
+    ("invocation_details", 'ParameterBinding(Get-Item): name="Path"; value="a"; b"\n',
+     [{"type": "ParameterBinding", "related_command": "Get-Item", "name": "Path",
+       "value": 'a"; b'}]),
+    ("invocation_details", 'ParameterBinding(Out-Default): "x"',
+     [{"type": "ParameterBinding", "related_command": "Out-Default", "value": "x"}]),
+    ("invocation_details", "CommandInvocation(Get-Date): Get-Date",
+     [{"type": "CommandInvocation", "related_command": "Get-Date", "value": "Get-Date"}]),
+    ("invocation_details", "x\r\n\r\n  y z\r\n", [{"value": "x"}, {"value": "  y z"}]),
+    ("invocation_details", "\r\n", None),
     ("hashes:md5", "MD5=12BBD805189F0097AC8014343A02BCEF,SHA256=AA",
      "12bbd805189f0097ac8014343a02bcef"),
     ("hashes:SHA256", "MD5=12,SHA256=AB", "ab"), ("hashes:imphash", "SHA1=12,IMPHASH=CD", "cd"),
