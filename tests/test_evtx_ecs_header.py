@@ -258,9 +258,10 @@ def _codes(table) -> list[int]:
       [*range(10), *range(100, 107), 110, 111, 120, 130]),
      ("evtx_const_classic_powershell_tasks.tsv", [*range(1, 9)]),
      ("evtx_const_sysmon_actions.tsv", [*range(1, 30), 255]),
-     ("evtx_const_powershell_opcodes.tsv", [1, 2, *range(10, 26)])],
+     ("evtx_const_powershell_opcodes.tsv", [1, 2, *range(10, 26)]),
+     ("evtx_const_eventlog_tasks.tsv", [100, 101, 103, 104, 105, 108, 109])],
     ids=["sysmon-tasks", "powershell-tasks", "classic-powershell-tasks", "sysmon-actions",
-         "powershell-opcodes"],
+         "powershell-opcodes", "eventlog-tasks"],
 )  # fmt: skip
 def test_a_provider_table_holds_every_code_its_source_names(table, codes):
     assert _codes(table) == codes
@@ -273,9 +274,10 @@ def test_a_provider_table_holds_every_code_its_source_names(table, codes):
      ("evtx_const_powershell_tasks.tsv", "MAN-PS"),
      ("evtx_const_classic_powershell_tasks.tsv", "MAN-PS-CLASSIC"),
      ("evtx_const_sysmon_actions.tsv", "MS-SYSMON"),
-     ("evtx_const_powershell_opcodes.tsv", "MAN-PS")],
+     ("evtx_const_powershell_opcodes.tsv", "MAN-PS"),
+     ("evtx_const_eventlog_tasks.tsv", "MAN-EVENTLOG")],
     ids=["sysmon-tasks", "powershell-tasks", "classic-powershell-tasks", "sysmon-actions",
-         "powershell-opcodes"],
+         "powershell-opcodes", "eventlog-tasks"],
 )  # fmt: skip
 def test_a_provider_table_cites_its_source_on_every_row(table, cite):
     lines = (normalize._MAPPINGS / table).read_text().splitlines()[1:]

@@ -301,6 +301,20 @@ _CATEGORY_TASKS = [
     ("lookup-by-code-other-account-logon", 4624, 14338, "Other Account Logon Events"),
     ("lookup-by-code-not-determined", 4624, 65280, "Subcategory could not be determined"),
 ]
+# One event of each task the captured Microsoft-Windows-Eventlog manifest (wevtutil gp)
+# names, as that manifest defines the event (id, channel, task), with the manifest's
+# message for its task: (id, channel, task, name). 6000 is defined with no task
+EVENTLOG = "Microsoft-Windows-Eventlog"
+_EVENTLOG_TASKS = [
+    (20, "System", "100", "Service startup"),
+    (1101, "Security", "101", "Event processing"),
+    (1100, "Security", "103", "Service shutdown"),
+    (1102, "Security", "104", "Log clear"),
+    (1105, "Security", "105", "Log automatic backup"),
+    (108, "System", "108", "System Abnormal Shutdown"),
+    (200, "Microsoft-Windows-EventLog/Analytic", "109", "Service Usage Audit"),
+    (6000, "System", "0", None),
+]
 
 # (id, record, field, value)
 ROWS = [
@@ -940,6 +954,10 @@ ROWS = [
      "Other Policy Change Events"),
     *[(f"{field.split('.')[1]}-{name}-{eid}", _sys(_sec(eid, {}), Task=str(task)), field, text)
       for name, eid, task, text in _CATEGORY_TASKS for field in ("winlog.task", "event.action")],
+    *[(f"{field.split('.')[1]}-eventlog-{eid}", _sys(_rec(eid, channel, EVENTLOG, {}), Task=task),
+       field, text)
+      for eid, channel, task, text in _EVENTLOG_TASKS
+      for field in ("winlog.task", "event.action")],
     ("record-id-security", _sec(4624, {}), "winlog.record_id", "4242"),
     # the Security fields each id's Microsoft page names, as the table copies them
     ("user-id-subject", _sec(4688, {"SubjectUserSid": "S-1-5-18"}), "user.id", "S-1-5-18"),
@@ -1980,7 +1998,7 @@ CONSTANTS = ["levels", "opcodes", "keywords", "security_tasks", "modules",
              "kerberos_service_ticket_status", "kerberos_preauth_status",
              "ntlm_status", "msobjs", "logon_types", "sysmon_tasks", "powershell_tasks",
              "classic_powershell_tasks", "sysmon_actions", "sysmon_outcomes",
-             "powershell_opcodes"]  # fmt: skip
+             "powershell_opcodes", "eventlog_tasks"]  # fmt: skip
 
 
 def _lines(path) -> list[str]:
