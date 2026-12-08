@@ -27,8 +27,6 @@ from opensearch_mcp import ingest_status
 from opensearch_mcp import parse_memory as pm
 from opensearch_mcp import server as srv
 
-pytestmark = pytest.mark.integration
-
 _MAPPINGS = Path(__file__).parent.parent / "src" / "opensearch_mcp" / "mappings"
 
 
@@ -136,6 +134,7 @@ def _delimited(case_id: str, tmp_path, monkeypatch, run: str) -> str:
     return _detail(case_id, "delimited")
 
 
+@pytest.mark.integration
 class TestTheStatusSaysWhatWasStored:
     def test_identical_memory_rows(self, case, tmp_path, monkeypatch):
         assert _memory(case, tmp_path, monkeypatch, "count-1") == "3 new, 3 stored"
@@ -236,6 +235,7 @@ def _wrapper(case_id, monkeypatch, run, **kw) -> str:
     return _detail(case_id, "delimited")
 
 
+@pytest.mark.integration
 class TestSubRunCountsAreSummed:
     """auto-hosts and recursive runs write one final status for all their
     sub-runs; it carries the sum of what each sub-run's index stored."""

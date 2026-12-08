@@ -27,7 +27,7 @@ from test_intel_verdicts import os_client  # noqa: F401
 
 from opensearch_mcp import threat_intel
 
-pytestmark = pytest.mark.integration
+# The rows that need a cluster are marked integration; the stand-in rows at the end run anywhere.
 
 IOC = hashlib.md5(b"merged").hexdigest()
 OTHER = hashlib.md5(b"answered before").hexdigest()
@@ -81,6 +81,7 @@ def _later_doc(client, case_id):
     client.indices.refresh(index=f"case-{case_id}-*")
 
 
+@pytest.mark.integration
 def test_an_outage_keeps_opencti_s_earlier_records(os_client, quick):  # noqa: F811
     """An earlier MATCH, then an OpenCTI outage and a non-force run."""
     with intel_case(os_client, {"json-first": [{"Hash": {"MD5": IOC}}]}) as case_id:
@@ -109,6 +110,7 @@ def test_an_outage_keeps_opencti_s_earlier_records(os_client, quick):  # noqa: F
         assert "threat_intel.checked" not in later  # asked again next time
 
 
+@pytest.mark.integration
 def test_a_misp_only_answer_keeps_opencti_s_earlier_no_match(os_client, quick):  # noqa: F811
     with intel_case(os_client, {"json-first": [{"Hash": {"MD5": IOC}}]}) as case_id:
         _run(
@@ -130,6 +132,7 @@ def test_a_misp_only_answer_keeps_opencti_s_earlier_no_match(os_client, quick): 
         assert "reason" not in entry  # every block answered
 
 
+@pytest.mark.integration
 def test_after_the_outage_only_the_unanswered_entries_are_asked_again(
     os_client,  # noqa: F811
     quick,
@@ -163,6 +166,7 @@ def test_after_the_outage_only_the_unanswered_entries_are_asked_again(
         assert second["threat_intel.checked"] is True
 
 
+@pytest.mark.integration
 def test_force_still_asks_again_for_everything(os_client, quick):  # noqa: F811
     docs = {"json-first": [{"Hash": {"MD5": OTHER}}], "json-second": [{"Hash": {"MD5": IOC}}]}
     with intel_case(os_client, docs) as case_id:
@@ -177,6 +181,7 @@ def test_force_still_asks_again_for_everything(os_client, quick):  # noqa: F811
         assert sorted(asked) == sorted([IOC, OTHER])
 
 
+@pytest.mark.integration
 def test_an_ioc_only_in_destination_ip_is_looked_up(os_client, quick):  # noqa: F811
     docs = {"json-conn": [{"destination": {"ip": DEST_IP}, "event": {"kind": "event"}}]}
     with intel_case(os_client, docs) as case_id:
@@ -201,6 +206,7 @@ def _first_run_leaves_misp_unanswered(client, case_id, quick, opencti=None):
     assert "threat_intel.checked" not in _doc(client, case_id, "json-first")
 
 
+@pytest.mark.integration
 def test_a_failed_lookup_keeps_every_earlier_block_and_the_document_unchecked(
     os_client,  # noqa: F811
     quick,
@@ -216,6 +222,7 @@ def test_a_failed_lookup_keeps_every_earlier_block_and_the_document_unchecked(
         assert "threat_intel.checked" not in first
 
 
+@pytest.mark.integration
 def test_a_reply_about_another_ioc_brings_no_blocks(os_client, quick):  # noqa: F811
     with intel_case(os_client, {"json-first": [{"Hash": {"MD5": IOC}}]}) as case_id:
         _run(os_client, case_id, quick, lambda i: reply(OTHER, {"opencti": _opencti_match(OTHER)}))
@@ -226,6 +233,7 @@ def test_a_reply_about_another_ioc_brings_no_blocks(os_client, quick):  # noqa: 
         assert "threat_intel.checked" not in first
 
 
+@pytest.mark.integration
 def test_a_reply_about_another_ioc_keeps_the_earlier_answer(os_client, quick):  # noqa: F811
     with intel_case(os_client, {"json-first": [{"Hash": {"MD5": IOC}}]}) as case_id:
         _first_run_leaves_misp_unanswered(os_client, case_id, quick, _opencti_match(IOC))
@@ -243,6 +251,7 @@ def test_a_reply_about_another_ioc_keeps_the_earlier_answer(os_client, quick):  
         assert entry["outcome"] == "MATCH"
 
 
+@pytest.mark.integration
 def test_anchor_a_provider_no_longer_configured_leaves_no_stale_block(
     os_client,  # noqa: F811
     quick,
@@ -255,6 +264,7 @@ def test_anchor_a_provider_no_longer_configured_leaves_no_stale_block(
         assert first["threat_intel.checked"] is True
 
 
+@pytest.mark.integration
 def test_an_answer_from_a_provider_no_longer_configured_goes(os_client, quick):  # noqa: F811
     """MISP answered, then was removed: its MATCH can't keep the entry MATCH."""
     with intel_case(os_client, {"json-first": [{"Hash": {"MD5": IOC}}]}) as case_id:
@@ -273,6 +283,7 @@ def test_an_answer_from_a_provider_no_longer_configured_goes(os_client, quick): 
         assert first["threat_intel.checked"] is True
 
 
+@pytest.mark.integration
 def test_an_internal_address_reply_keeps_the_earlier_blocks(
     os_client,  # noqa: F811
     quick,
@@ -310,6 +321,7 @@ def _misp_then_opencti_only(client, case_id, quick):
     _later_doc(client, case_id)
 
 
+@pytest.mark.integration
 def test_a_removed_provider_s_stored_answers_are_counted(os_client, quick):  # noqa: F811
     with intel_case(os_client, {"json-first": [{"Hash": {"MD5": IOC}}]}) as case_id:
         _misp_then_opencti_only(os_client, case_id, quick)
@@ -319,6 +331,7 @@ def test_a_removed_provider_s_stored_answers_are_counted(os_client, quick):  # n
         assert result["warnings"] == [MISP_GONE]
 
 
+@pytest.mark.integration
 def test_no_warning_while_every_provider_is_configured(os_client, quick):  # noqa: F811
     with intel_case(os_client, {"json-first": [{"Hash": {"MD5": IOC}}]}) as case_id:
         _misp_then_opencti_only(os_client, case_id, quick)
@@ -331,6 +344,7 @@ def test_no_warning_while_every_provider_is_configured(os_client, quick):  # noq
         assert result["warnings"] == []
 
 
+@pytest.mark.integration
 def test_the_warning_reaches_the_status_the_audit_and_the_console(
     os_client,  # noqa: F811
     quick,
@@ -435,6 +449,7 @@ def test_a_removed_provider_with_no_documents_gives_no_warning():
     assert threat_intel._removed_warnings(removed, unchecked) == []
 
 
+@pytest.mark.integration
 def test_no_warning_when_no_reply_carried_any_provider(os_client, quick):  # noqa: F811
     with intel_case(os_client, {"json-first": [{"Hash": {"MD5": IOC}}]}) as case_id:
         _misp_then_opencti_only(os_client, case_id, quick)
