@@ -30,7 +30,6 @@ opensearch-mcp writes Elastic Common Schema (ECS) fields for Windows event logs 
 | D24 | Sysmon 23, 26, 27 and 29 put `Hashes` in `file.hash.md5` and `file.hash.sha256`. | The hashes are the file's: the file deleted, blocked or detected. |
 | D25 | Sysmon records carry no `user.id`. The record header's SID is in `winlog.user.identifier` (D9). | The header SID is the account Sysmon runs as, not the account the event is about. |
 | D26 | Sysmon 20 has no `process.executable` or `process.name`. | Its `Destination` is a WMI consumer's command line or script, not a program's path. |
-| D27 | `winlog.provider_guid`, `winlog.activity_id` and `winlog.related_activity_id` are written braced and in lower case (`{54849625-5478-4994-a5ba-3e3b0328c30d}`); a GUID the record gives in another form is written so too. Sysmon's `process.entity_id` is its `ProcessGuid`, which Sysmon writes in that form. | It is the form Windows' rendered event XML gives a GUID, so a value copied from it matches. |
 | D28 | `related.user` never holds Windows' `-` placeholder. | A placeholder is not an account (D6). |
 | D29 | Sysmon 17 and 18 `file.name` is the pipe name as Sysmon writes it, leading backslash kept. `<Anonymous Pipe>` is not written. | An anonymous pipe has no name; the placeholder stays in `PipeName`. |
 

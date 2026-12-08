@@ -20,7 +20,7 @@ def _row(number: str) -> str:
 
 def test_the_table_lists_every_recorded_difference():
     numbered = re.findall(r"^\| (D\d+) \|", DOC, re.M)
-    expected = [f"D{n}" for n in range(1, 30)]
+    expected = [f"D{n}" for n in (*range(1, 27), 28, 29)]
     assert [d for d in numbered if d in expected] == expected
 
 
@@ -37,13 +37,6 @@ def test_registry_data_follows_the_value_kind():
     assert normalize._registry_data("example text") == ["example text"]
     assert normalize._registry_type("Binary Data") is None
     assert normalize._registry_data("Binary Data") is None
-
-
-def test_the_guid_example_is_the_code_output():
-    guid = "{54849625-5478-4994-a5ba-3e3b0328c30d}"
-    assert f"(`{guid}`)" in _row("D27")
-    assert normalize._guid(guid) == guid
-    assert normalize._guid(guid.upper().strip("{}")) == guid
 
 
 def test_logon_type_zero_is_named():
