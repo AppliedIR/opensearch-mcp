@@ -796,6 +796,13 @@ ROWS = [
      _sec(4781, {"SubjectUserName": "alice", "OldTargetUserName": "bob",
                  "NewTargetUserName": "robert"}),
      "related.user", ["alice", "bob", "robert"]),
+    # holds on the code before this change: "-", Windows' placeholder for no value, is no
+    # user to pivot on, so a 4688 whose every name is "-" has no related.user
+    ("related-user-placeholder",
+     _sec(4688, {"SubjectUserSid": "S-1-5-18", "SubjectUserName": "-",
+                 "SubjectDomainName": "-", "TargetUserSid": "S-1-0-0", "TargetUserName": "-",
+                 "TargetDomainName": "-", "NewProcessName": "C:\\x.exe"}),
+     "related.user", None),
     # holds on the code before this change: the rows above are not vacuous
     ("process-name", _sec(4688, {"NewProcessName": "C:\\x.exe"}), "process.name", "x.exe"),
     # 4739 (MSL4739): a domain policy change, in task 13569, which Microsoft's

@@ -837,6 +837,8 @@ def _derive(doc: dict) -> None:
             doc.get(k) for k in ("source.domain", "destination.domain", "dns.question.name")
         ],
     }
+    # A related.* list holds values to pivot on, so it drops "" and "-": "-" is the
+    # placeholder Windows writes in a field that has no value, not a user or host
     for field, values in related.items():
         values = list(
             dict.fromkeys(v for v in values if isinstance(v, str) and v not in ("", "-"))
