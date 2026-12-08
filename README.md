@@ -47,11 +47,13 @@ Every parser produces:
 - Proper `@timestamp` with timezone handling (local-time artifacts require `--source-timezone`)
 
 Evtx records are ECS-aligned. The record header gives `event.provider`, `log.level`, `winlog.keywords` and
-`winlog.opcode`. In Security, Sysmon and PowerShell records `winlog.task` is the name of the record's task number
-from the provider's task table: for Security, the audit subcategory that Microsoft's event pages and the
-Security-Auditing manifest give each task number in `mappings/evtx_const_security_tasks.tsv`, and for Sysmon and
-PowerShell the provider manifest's name. A task number the table lacks gives no `winlog.task`, and in Security
-and PowerShell records no `event.action` either. `event.action` is that name too, except in Sysmon records, where it is the event's title (for
+`winlog.opcode`. In records from the Security-Auditing, Eventlog, Sysmon and PowerShell providers, in any channel,
+`winlog.task` is the name of the record's task number from that provider's task table: for Security-Auditing and
+Eventlog, the name the provider's manifest gives the task (`mappings/evtx_const_security_tasks.tsv` and
+`mappings/evtx_const_eventlog_tasks.tsv` hold every task each manifest names, so an Eventlog 1100 in Security gives
+`Service shutdown` and an Eventlog 20 in System `Service startup`), and for Sysmon and PowerShell the provider
+manifest's name. A task number the table lacks gives no `winlog.task`, and in Security-Auditing, Eventlog and
+PowerShell records no `event.action` either. `event.action` is that name too, except in Sysmon records, where it is the event's title (for
 example `Process creation`). `event.outcome` comes from the record's audit keywords, and in a Sysmon 27 or 28
 record without them is `failure`.
 Each Security event with rows in

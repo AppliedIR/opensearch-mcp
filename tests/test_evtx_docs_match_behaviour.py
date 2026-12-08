@@ -46,13 +46,17 @@ def test_the_table_lists_every_recorded_difference():
 def test_a_security_task_is_named_only_from_the_task_table():
     text = _readme_text()
     assert (
-        "for Security, the audit subcategory that Microsoft's event pages and the "
-        "Security-Auditing manifest give each task number in "
-        "`mappings/evtx_const_security_tasks.tsv`" in text
+        "In records from the Security-Auditing, Eventlog, Sysmon and PowerShell providers, in any "
+        "channel, `winlog.task` is the name of the record's task number from that provider's "
+        "task table: for Security-Auditing and Eventlog, the name the provider's manifest gives "
+        "the task "
+        "(`mappings/evtx_const_security_tasks.tsv` and `mappings/evtx_const_eventlog_tasks.tsv` "
+        "hold every task each manifest names, so an Eventlog 1100 in Security gives "
+        "`Service shutdown` and an Eventlog 20 in System `Service startup`)" in text
     )
     assert (
-        "A task number the table lacks gives no `winlog.task`, and in Security and PowerShell "
-        "records no `event.action` either." in text
+        "A task number the table lacks gives no `winlog.task`, and in Security-Auditing, Eventlog "
+        "and PowerShell records no `event.action` either." in text
     )
     table = ROOT / "src" / "opensearch_mcp" / "mappings" / "evtx_const_security_tasks.tsv"
     rows = [ln.split("\t") for ln in table.read_text().splitlines()[1:] if ln]
@@ -61,13 +65,29 @@ def test_a_security_task_is_named_only_from_the_task_table():
     for code, name, *_ in rows:
         doc = _record("Security", auditing, 4624, {}, Task=int(code))
         assert (doc.get("winlog.task"), doc.get("event.action")) == (name, name)
-    # 99999 is in no provider's task table
-    for channel, provider, eid in (
-        ("Security", auditing, 4624),
-        ("Microsoft-Windows-PowerShell/Operational", "Microsoft-Windows-PowerShell", 4104),
-        ("Windows PowerShell", "PowerShell", 400),
+    # a File System task (4663), and the manifest's task for an undetermined subcategory
+    for eid, task, name in (
+        (4663, 12800, "File System"),
+        (4624, 65280, "Subcategory could not be determined"),
     ):
-        doc = _record(channel, provider, eid, {}, Task=99999)
+        doc = _record("Security", auditing, eid, {}, Task=task)
+        assert (doc["winlog.task"], doc["event.action"]) == (name, name)
+    # the Eventlog provider's task, by provider, in the Security and System channels
+    eventlog = "Microsoft-Windows-Eventlog"
+    for channel, eid, task, name in (
+        ("Security", 1100, 103, "Service shutdown"),
+        ("System", 20, 100, "Service startup"),
+    ):
+        doc = _record(channel, eventlog, eid, {}, Task=task)
+        assert (doc["winlog.task"], doc["event.action"]) == (name, name)
+    # 99999 is in no provider's task table; the Eventlog table has no task 0 (6000)
+    for channel, provider, eid, task in (
+        ("Security", auditing, 4624, 99999),
+        ("Microsoft-Windows-PowerShell/Operational", "Microsoft-Windows-PowerShell", 4104, 99999),
+        ("Windows PowerShell", "PowerShell", 400, 99999),
+        ("System", eventlog, 6000, 0),
+    ):
+        doc = _record(channel, provider, eid, {}, Task=task)
         assert ("winlog.task" in doc, "event.action" in doc) == (False, False), provider
     # a Sysmon event's action is its title, by event id, whatever its task
     doc = _sysmon(1, {}, Task=99999)
