@@ -151,7 +151,7 @@ WANT = {
         "process.working_directory": "C:\\Users\\alice\\"},
     3: {"source.domain": "ws01.example.test", "source.port": 49712,
         "destination.domain": "srv.example.test", "network.transport": "tcp",
-        "network.type": "ipv4"},
+        "network.type": "ipv4", "network.direction": "egress"},
     6: {**_LOADED, **_FILE_HASH, "file.pe.imphash": IMPHASH.lower(), **_SIGNED,
         "related.hash": [*_HASHED, IMPHASH.lower()]},
     7: {**_LOADED, **_FILE_HASH, "file.pe.imphash": IMPHASH.lower(), **_SIGNED,
@@ -280,6 +280,19 @@ NOT_HERE = [
 def test_a_mapped_source_writes_only_its_own_ids_field(eid, fields):
     doc = normalize_event(_record(eid))
     assert [f for f in fields if f in doc] == []
+
+
+# Initiated (3) says whether this host opened the connection: from the host's
+# point of view, egress when it did and ingress when it didn't (ECS network.yml)
+@pytest.mark.parametrize("initiated, want", [("true", "egress"), ("false", "ingress")])
+def test_a_network_connection_carries_its_direction(initiated, want):
+    doc = normalize_event(_record(3, Initiated=initiated))
+    assert doc.get("network.direction") == want
+
+
+@pytest.mark.parametrize("eid", sorted(set(SCHEMA) - {3}))
+def test_only_a_network_connection_carries_a_direction(eid):
+    assert "network.direction" not in normalize_event(_record(eid, Initiated="true"))
 
 
 # Sysmon writes "-" for a name it couldn't resolve: no domain, not "-"
