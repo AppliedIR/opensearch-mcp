@@ -165,10 +165,12 @@ WANT = {
     9: {"file.path": DEVICE, "file.name": "HarddiskVolume2", "file.directory": "\\Device"},
     10: {**_SOURCE, "process.thread.id": 580},
     15: {**_FILE_HASH, "related.hash": _HASHED},
-    23: {**_PROCESS_HASH, "sysmon.file.archived": True, "sysmon.file.is_executable": False,
+    23: {**_FILE_HASH, "sysmon.file.archived": True, "sysmon.file.is_executable": False,
          "related.hash": _HASHED},
     24: {"sysmon.file.archived": True},
-    26: {**_PROCESS_HASH, "sysmon.file.is_executable": False, "related.hash": _HASHED},
+    26: {**_FILE_HASH, "sysmon.file.is_executable": False, "related.hash": _HASHED},
+    27: {**_FILE_HASH, "file.pe.imphash": IMPHASH.lower(),
+         "related.hash": [*_HASHED, IMPHASH.lower()]},
     28: {"sysmon.file.is_executable": False},
     29: {**_FILE_HASH, "file.pe.imphash": IMPHASH.lower(),
          "related.hash": [*_HASHED, IMPHASH.lower()]},
@@ -223,6 +225,28 @@ def test_a_sysmon_event_names_no_effective_user(eid):
     assert sorted(f for f in doc if f.startswith("user.effective.")) == []
 
 
+# the header's SID is the account Sysmon ran as, not the event's user: it
+# stays winlog.user.identifier and writes no user.id
+@pytest.mark.parametrize("eid", sorted(SCHEMA), ids=[f"sysmon-{e}" for e in sorted(SCHEMA)])
+def test_a_sysmon_event_writes_no_user_id_from_its_header(eid):
+    rec = _record(eid)
+    rec["Event"]["System"]["Security"] = {"#attributes": {"UserID": "S-1-5-18"}}
+    doc = normalize_event(rec)
+    assert (doc.get("winlog.user.identifier"), "user.id" in doc) == ("S-1-5-18", False)
+
+
+# a WMI consumer's Destination (20) is a command line or a script: it stays in
+# its raw field, and 20 names no process
+def test_a_wmi_consumer_destination_stays_in_its_raw_field():
+    doc = normalize_event(_record(20))
+    destination = VALUES["Destination"]
+    assert doc["winlog.event_data"]["Destination"] == destination
+    named = [f for f, v in doc.items() if f != "winlog.event_data"
+             and (v == destination or (isinstance(v, list) and destination in v))]  # fmt: skip
+    assert named == []
+    assert [f for f in ("process.executable", "process.name") if f in doc] == []
+
+
 def _same(got, want):
     """related.* are sets: their order is not the claim."""
     if isinstance(want, list) and isinstance(got, list):
@@ -239,12 +263,15 @@ def test_a_sysmon_field_lands_in_its_ecs_field(eid, field, want):
 
 
 # a field a mapped source gives in another id isn't written from that source
-# here: Hashes is the process's in 1, 23 and 26 and the file's in 6, 7 and 29;
-# Company and its kin the process's in 1 and the loaded file's in 7
+# here: Hashes is the process's in 1 and the file's in 6, 7, 23, 26, 27 and
+# 29 (in 23 and 26 the deleted file's); Company and its kin the process's in 1
+# and the loaded file's in 7
 NOT_HERE = [
     (1, ("file.hash.md5", "file.hash.sha256", "file.pe.imphash", "file.pe.company")),
     (7, ("process.hash.md5", "process.hash.sha256", "process.pe.company")),
-    (23, ("file.hash.md5", "file.hash.sha256")),
+    (23, ("process.hash.md5", "process.hash.sha256")),
+    (26, ("process.hash.md5", "process.hash.sha256")),
+    (27, ("process.hash.md5", "process.hash.sha256")),
     (29, ("process.hash.md5", "process.hash.sha256")),
 ]
 
