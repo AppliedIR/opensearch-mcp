@@ -2,9 +2,12 @@
 
 from __future__ import annotations
 
+import base64
+import hashlib
 import ipaddress
 import ntpath
 import re
+import struct
 import uuid
 from datetime import datetime
 from pathlib import Path
@@ -728,10 +731,37 @@ def _ip_version(value) -> str | None:
         return None
 
 
+# The protocols the Community ID spec (v1, github.com/corelight/community-id-spec,
+# the spec ECS's network.community_id names) hashes with their ports: each ECS
+# network.transport name and its IANA protocol number
+_PORT_PROTOCOLS = {"tcp": 6, "udp": 17, "sctp": 132}
+
+
+def _community_id(doc: dict) -> str | None:
+    """A connection's Community ID: the spec's v1 SHA-1 of its 5-tuple with the
+    default seed, its lower (address, port) end first, so both ends give one ID.
+    None without a whole 5-tuple of a protocol the spec hashes with ports."""
+    proto = _PORT_PROTOCOLS.get(doc.get("network.transport"))
+    ends = []
+    for side in ("source", "destination"):
+        try:
+            address = ipaddress.ip_address(str(doc.get(f"{side}.ip"))).packed
+            port = int(doc[f"{side}.port"])
+        except (KeyError, TypeError, ValueError):
+            return None
+        ends.append((address, port))
+    if proto is None or not all(0 <= port <= 0xFFFF for _, port in ends):
+        return None
+    (src, sport), (dst, dport) = sorted(ends)
+    flow = struct.pack("!H", 0) + src + dst + struct.pack("!BxHH", proto, sport, dport)
+    digest = hashlib.sha1(flow, usedforsecurity=False).digest()
+    return "1:" + base64.b64encode(digest).decode()
+
+
 def _derive(doc: dict) -> None:
     """The fields ECS derives from others: a process's file name and
     arguments, a file's name, directory and extension, a registry path's hive
-    and key, a connection's network layer, a DNS answer's IPs, and the
+    and key, a connection's network layer and Community ID, a DNS answer's IPs, and the
     related.* sets."""
     for exe, name in (
         ("process.executable", "process.name"),
@@ -755,6 +785,8 @@ def _derive(doc: dict) -> None:
             if address and (version := _ip_version(address)):
                 doc["network.type"] = version
                 break
+    if community_id := _community_id(doc):
+        doc["network.community_id"] = community_id
     if doc.get("dns.question.name"):
         doc["network.protocol"] = "dns"
     answers = doc.get("dns.answers")
