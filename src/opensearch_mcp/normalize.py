@@ -387,6 +387,29 @@ def _token_texts(table: dict, value) -> str | list[str] | None:
     return texts[0] if len(texts) == 1 else texts
 
 
+_DNS_TYPED = re.compile(r"type:\s*(\d+)\s+(.+)")
+
+
+def _dns_answers(table: dict, value) -> list[dict] | None:
+    """A DNS query's answers, each ended by ";", as ECS dns.answers: an
+    address is an A record's data, an AAAA record's when it is IPv6 (an
+    IPv4-mapped address as its IPv4 address); "type: N data" is a record of
+    the type the cited table names N (N as written when the table lacks it);
+    anything else is data alone. No answer gives None."""
+    answers = []
+    for item in (part.strip() for part in str(value).split(";")):
+        if not item:
+            continue
+        if typed := _DNS_TYPED.fullmatch(item):
+            answers.append({"data": typed[2], "type": table.get(int(typed[1]), typed[1])})
+        elif version := _ip_version(address := _clean_ip(item)):
+            code = 1 if version == "ipv4" else 28
+            answers.append({"data": address, "type": table.get(code, str(code))})
+        else:
+            answers.append({"data": item})
+    return answers or None
+
+
 # The transforms whose parameter names a cited constant table, as
 # name:table (mappings/evtx_const_<table>.tsv)
 _TABLE_TRANSFORMS = {
@@ -394,6 +417,7 @@ _TABLE_TRANSFORMS = {
     "named": _code_named,
     "flags": _flag_names,
     "tokens": _token_texts,
+    "dns_answers": _dns_answers,
 }
 
 

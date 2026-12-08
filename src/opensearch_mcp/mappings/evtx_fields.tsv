@@ -225,6 +225,7 @@ Microsoft-Windows-Sysmon/Operational	Microsoft-Windows-Sysmon	2,3,4,5,11,12,13,1
 Microsoft-Windows-Sysmon/Operational	Microsoft-Windows-Sysmon	3	network.direction	Initiated	-	direction	MS-SYSMON CAPTURE-SYSMON-SCHEMA ECS817-NET
 Microsoft-Windows-Sysmon/Operational	Microsoft-Windows-Sysmon	3	network.protocol	DestinationPortName	-	lower	MS-SYSMON CAPTURE-SYSMON-SCHEMA ECS817-NET
 Microsoft-Windows-Sysmon/Operational	Microsoft-Windows-Sysmon	17,18	file.name	PipeName	<Anonymous Pipe>	none	MS-SYSMON CAPTURE-SYSMON-SCHEMA ECS817-F
+Microsoft-Windows-Sysmon/Operational	Microsoft-Windows-Sysmon	22	dns.answers	QueryResults	-	dns_answers:dns_types	MS-SYSMON CAPTURE-SYSMON-SCHEMA ECS817-DNS IANA-DNS-RR
 Microsoft-Windows-PowerShell/Operational	Microsoft-Windows-PowerShell	*	powershell.file.script_block_id	ScriptBlockId	-	none	REFPARSER PS4104
 Microsoft-Windows-PowerShell/Operational	Microsoft-Windows-PowerShell	*	powershell.file.script_block_text	ScriptBlockText	-	text_lines	REFPARSER PS4104
 Microsoft-Windows-PowerShell/Operational	Microsoft-Windows-PowerShell	*	powershell.sequence	MessageNumber	-	int	REFPARSER PS4104

@@ -114,3 +114,4 @@ ECS817-F	ECS	https://raw.githubusercontent.com/elastic/ecs/v8.17.0/schemas/file.
 ECS817-CS	ECS	https://raw.githubusercontent.com/elastic/ecs/v8.17.0/schemas/code_signature.yml
 ECS817-NET	ECS	https://raw.githubusercontent.com/elastic/ecs/v8.17.0/schemas/network.yml
 CAPTURE-SYSMON-SCHEMA	Measured file: the event schema Sysmon v15.22 prints with sysmon -s (schemaversion 4.91), sha256 f4ec71407ef35b269d9b000453054f205ab0ea0e275b8e277ba4919c1e4d1f0a: each event id's data field names
+IANA-DNS-RR	IANA	https://www.iana.org/assignments/dns-parameters/dns-parameters.xhtml#dns-parameters-4

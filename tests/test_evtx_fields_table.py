@@ -27,6 +27,7 @@ from test_evtx_ecs_parity import AUD, DERIVE_ROWS, DERIVED, MSOBJS, TYPES, _type
 from test_evtx_ecs_parity import ROWS as PARITY_ROWS
 from test_evtx_sysmon_census import _FILE_HASH as SYSMON_FILE_HASH
 from test_evtx_sysmon_census import CASES as SYSMON_CASES
+from test_evtx_sysmon_census import DNS as SYSMON_DNS
 from test_evtx_sysmon_census import KIND as SYSMON_KIND
 from test_evtx_sysmon_census import VALUES as SYSMON_VALUES
 from test_evtx_sysmon_census import _record as _sysmon_record
@@ -1252,10 +1253,13 @@ PARITY_ROWS = [*PARITY_ROWS, *SYSMON_KEPT, *SYSMON_UNKEYED,
                  for e, f, w in SYSMON_CASES],
                *[(f"sysmon-{e}-{f}", _sysmon_record(e), f, w)
                  for e, (category, kind) in SYSMON_KIND.items()
-                 for f, w in (("event.category", category), ("event.type", kind))]]  # fmt: skip
+                 for f, w in (("event.category", category), ("event.type", kind))],
+               *[(f"sysmon-22-dns-answers-{n}", _sysmon_record(22, QueryResults=results),
+                  "dns.answers", answers)
+                 for n, (results, answers, _) in enumerate(SYSMON_DNS)]]  # fmt: skip
 TYPES = {**TYPES, "process.parent.command_line": "text", "process.thread.id": "long",
          "file.code_signature.valid": "boolean", "sysmon.file.archived": "boolean",
-         "sysmon.file.is_executable": "boolean"}  # fmt: skip
+         "sysmon.file.is_executable": "boolean", "dns.answers": "object"}  # fmt: skip
 ECS_NEW += [
     "network.transport", "process.parent.command_line", "process.working_directory",
     "process.thread.id", "process.pe.company", "process.pe.description",
@@ -1264,5 +1268,5 @@ ECS_NEW += [
     "file.pe.description", "file.pe.file_version", "file.pe.original_file_name",
     "file.pe.product", "file.code_signature.valid", "file.code_signature.subject_name",
     "file.code_signature.status", "sysmon.file.archived", "sysmon.file.is_executable",
-    "network.direction",
+    "network.direction", "dns.answers",
 ]  # fmt: skip
