@@ -4,7 +4,8 @@ Each image goes through the real memory ingest (`cmd_ingest_memory`): a plain
 file, and each image of an archive that holds two. No default write context
 is open (`no_case_dirs`): the ingest opens every unit itself. Volatility is a
 stand-in that gives every image the same pslist record, so only the image's
-unit can tell their documents apart: two images with one file name included.
+unit can tell their documents apart: two images with one file name included,
+and two images of one machine.
 The client is a stand-in that keeps what each bulk request sent.
 """
 
@@ -80,7 +81,7 @@ def ingest(tmp_path, monkeypatch):
     monkeypatch.setattr(pm, "_find_vol3", lambda: "true")
     monkeypatch.setattr(pm, "run_vol3_plugin", lambda *a, **k: [dict(RECORD)])
 
-    def run(path, run_id: str) -> list[tuple[str, str]]:
+    def run(path, run_id: str, fields=("vhir.unit",)) -> list[tuple]:
         client = _Client()
         monkeypatch.setattr(cli, "get_client", lambda: client)
         monkeypatch.setenv("VHIR_INGEST_RUN_ID", run_id)
@@ -92,8 +93,9 @@ def ingest(tmp_path, monkeypatch):
             cli.cmd_ingest_memory(args)
         finally:
             wc.set_current(None)  # the next ingest starts with no unit open, as a new process
-        return [(i, d["vhir.unit"]) for i, d in client.sent]
+        return [(i, *(d[f] for f in fields)) for i, d in client.sent]
 
+    run.case = case
     return run
 
 
@@ -108,6 +110,30 @@ def test_two_plain_images_with_one_file_name_get_their_own_units_and_ids(ingest,
     (b,) = ingest(_image(tmp_path / "host-b" / "memory.raw"), "two-plain-2")
     assert a[1] != b[1]  # units
     assert a[0] != b[0]  # document ids
+
+
+def test_two_images_of_one_machine_with_one_file_name_get_their_own_ids(ingest):
+    """The first image's run makes its machine; the examiner joins the second
+    image's host name to that machine, as the Hosts tab does. One machine key,
+    so only each image's unit keeps their ids apart."""
+    from sift_common import host_identity as hi
+
+    case = ingest.case
+    fields = ("vhir.unit", "vhir.host_key")
+    (a,) = ingest(_image(case / "evidence" / "a" / "memory.raw"), "one-host-1", fields)
+    (machine,) = hi.load(case).machines.values()
+    second = _image(case / "evidence" / "b" / "memory.raw")
+    locator = hi.unit_locator(second, case)
+    unit = hi.unit_key(locator)
+    hi.append_observations(case, [{"kind": "unit", "unit": unit, "locator": locator}])
+    hi.append_decision(case, {"action": "confirm", "examiner": "test", "args": {"machines": [
+        {"key": machine.keys[0], "canonical": machine.canonical,
+         "pairs": [*map(list, machine.pairs), [unit, "h"]]}]}},
+        hi.load(case).obs_offset)  # fmt: skip
+    (b,) = ingest(second, "one-host-2", fields)
+    assert a[2] == b[2] == machine.keys[0]  # one machine
+    assert b[1] == unit != a[1]  # two units
+    assert a[0] != b[0]  # two document ids
 
 
 def test_one_image_ingested_again_keeps_its_unit_and_id(ingest, tmp_path):
