@@ -150,6 +150,8 @@ def _hash(algo: str, value) -> str | None:
 # A number's registry details start with its type (measured, Sysmon's
 # registry value set), named here as Microsoft's Registry Value Types page names it
 _REGISTRY_TYPES = {"DWORD (": "REG_DWORD", "QWORD (": "REG_QWORD"}
+# The details Sysmon writes for data it doesn't show; they name no type (CAPTURE-REG)
+_NO_REGISTRY_DATA = "Binary Data"
 
 
 def _registry_type(value) -> str | None:
@@ -161,17 +163,20 @@ def _registry_type(value) -> str | None:
 
 
 def _registry_dword(value) -> list[str] | None:
-    """A DWORD's or QWORD's data as its decimal string, as ECS writes a number
-    in registry.data.strings; data it can't read (more than 16 hex digits, or
-    no number) as its raw text; else None. Sysmon writes a QWORD as its two
-    32-bit halves, the high half first (measured: 0x100000002 written as
-    "QWORD (0x00000001-0x00000002)"). The digit limit keeps the string short."""
+    """A registry value's data, as ECS writes it in registry.data.strings. A
+    DWORD's or QWORD's data is its decimal string; data it can't read (more
+    than 16 hex digits, or no number) its raw text. Sysmon writes a QWORD as
+    its two 32-bit halves, the high half first (measured: 0x100000002 written
+    as "QWORD (0x00000001-0x00000002)"). The digit limit keeps the string short.
+    Any other details are a string value's own data (measured: REG_SZ c211-sz
+    written as "c211-sz"), except "Binary Data", which Sysmon writes in place of
+    the data (measured for a REG_MULTI_SZ value) and gives None."""
     text = str(value)
     for kind in ("DWORD", "QWORD"):
         if text.startswith(f"{kind} (") and text.endswith(")"):
             break
     else:
-        return None
+        return None if text == _NO_REGISTRY_DATA else [text]
     data = text[len(kind) + 2 : -1].strip()
     parts = [p.strip() for p in data.split("-")] if kind == "QWORD" else [data]
     numbers = [_num(p) if len(p) <= len("0x") + 16 else None for p in parts]

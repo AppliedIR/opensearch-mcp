@@ -91,7 +91,7 @@ ECS817-DST	ECS	https://raw.githubusercontent.com/elastic/ecs/v8.17.0/schemas/des
 ECS817-REG	ECS	https://raw.githubusercontent.com/elastic/ecs/v8.17.0/schemas/registry.yml
 ECS817-DNS	ECS	https://raw.githubusercontent.com/elastic/ecs/v8.17.0/schemas/dns.yml
 REFPARSER	PENDING-REFERENCE-PARSER
-CAPTURE-REG	Measured record: Sysmon 15.22 on Windows 10, a known REG_QWORD value set
+CAPTURE-REG	Measured records: Sysmon 15.22 on Windows 10, known REG_QWORD, REG_SZ and REG_MULTI_SZ sets
 CAPTURE-PS	Measured records: Windows PowerShell 5.1 events 400, 403, 600 and 800, their message texts as Windows formats them
 CAPTURE-APPR	Measured records: AppReadiness Admin events 209, 211, 240 and 241 and Operational events 106 and 107, whose User is a SID, not an account name
 CAPTURE-WMI	Measured records: WMI-Activity event 5859, whose User is a SID, not an account name
