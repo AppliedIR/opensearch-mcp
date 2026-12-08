@@ -196,15 +196,15 @@ def _registry_type(value) -> str | None:
     )
 
 
-def _registry_dword(value) -> list[str] | None:
+def _registry_data(value) -> list[str] | None:
     """A registry value's data, as ECS writes it in registry.data.strings. A
     DWORD's or QWORD's data is its decimal string; data it can't read (more
-    than 16 hex digits, or no number) its raw text. Sysmon writes a QWORD as
-    its two 32-bit halves, the high half first (measured: 0x100000002 written
-    as "QWORD (0x00000001-0x00000002)"). The digit limit keeps the string short.
-    Any other details are a string value's own data (measured: REG_SZ c211-sz
-    written as "c211-sz"), except "Binary Data", which Sysmon writes in place of
-    the data (measured for a REG_MULTI_SZ value) and gives None."""
+    than 16 hex digits, no number, or no closing parenthesis) its raw text.
+    Sysmon writes a QWORD as its two 32-bit halves, the high half first
+    (CAPTURE-REG). The digit limit keeps the string short. Any other details are a
+    string value's own data: a REG_SZ value is written as its own text. The one
+    exception is "Binary Data", which Sysmon writes in place of the data (a
+    REG_MULTI_SZ value, CAPTURE-REG) and which gives None."""
     text = str(value)
     for kind in ("DWORD", "QWORD"):
         if text.startswith(f"{kind} (") and text.endswith(")"):
@@ -396,7 +396,7 @@ _TRANSFORMS = {
     # a registry value's name: the last part of the path a value event names
     "leaf": lambda v: _value(str(v).rpartition("\\")[2]),
     "registry_type": _registry_type,
-    "registry_dword": _registry_dword,
+    "registry_data": _registry_data,
     "sacl": _sacl,
     # a value holding %%N message tokens, as stored (a tokens row's text beside it)
     "tokens_raw": lambda v: v if _holds_tokens(v) else None,

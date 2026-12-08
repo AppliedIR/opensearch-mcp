@@ -791,10 +791,9 @@ ROWS = [
      "registry.data.strings", ["DWORD (0xZZ)"]),
     ("registry-type-qword", _sysmon(13, {"Details": "QWORD (0x00000001-0x00000002)"}),
      "registry.data.type", "REG_QWORD"),
-    # measured (our own captures, Sysmon 15.22): REG_QWORD 0x100000001 is
-    # written "QWORD (0x00000001-0x00000001)" (Sysmon 13 record 342), and
-    # 0x100000002 (read back as 4294967298) "QWORD (0x00000001-0x00000002)"
-    # (Sysmon 13 record 4097): the high half comes first
+    # measured (CAPTURE-REG, Sysmon 15.22): REG_QWORD 0x100000001 is written
+    # "QWORD (0x00000001-0x00000001)", and 0x100000002 (read back as 4294967298)
+    # "QWORD (0x00000001-0x00000002)": the high half comes first
     ("registry-strings-qword", _sysmon(13, {"Details": "QWORD (0x00000001-0x00000001)"}),
      "registry.data.strings", ["4294967297"]),
     ("registry-strings-qword-half-order",
@@ -808,20 +807,38 @@ ROWS = [
     # holds on the code before this change: a string value names no number type
     ("registry-type-string", _sysmon(13, {"Details": "C:\\Example\\a.exe"}),
      "registry.data.type", None),
-    # measured (our own captures, Sysmon 15.22): a REG_SZ value's details are its
-    # string (record 364, "c211-sz"), and a REG_MULTI_SZ value's are "Binary Data"
-    # (reg-query-vhtest.txt:6 names m REG_MULTI_SZ; Sysmon 13 record 375 writes it
-    # "Binary Data"). Neither form names its type: a string is its own data, with no
-    # type, and "Binary Data" is no data and no type (its rows hold on the code
-    # before this change)
-    ("registry-strings-string", _sysmon(13, {"Details": "c211-sz"}),
-     "registry.data.strings", ["c211-sz"]),
+    # measured (CAPTURE-REG, Sysmon 15.22): a REG_SZ value's details are its string,
+    # and a REG_MULTI_SZ value's are "Binary Data". Neither form names its type: a
+    # string is its own data, with no type, and "Binary Data" is no data and no type
+    # (its rows hold on the code before this change)
+    ("registry-strings-string", _sysmon(13, {"Details": "example text"}),
+     "registry.data.strings", ["example text"]),
     ("registry-strings-path", _sysmon(13, {"Details": "C:\\Example\\a.exe"}),
      "registry.data.strings", ["C:\\Example\\a.exe"]),
     ("registry-type-binary-data", _sysmon(13, {"Details": "Binary Data"}),
      "registry.data.type", None),
     ("registry-strings-binary-data", _sysmon(13, {"Details": "Binary Data"}),
      "registry.data.strings", None),
+    # the details of REG_EXPAND_SZ, REG_BINARY and REG_NONE values are not in
+    # CAPTURE-REG: any details other than a number or exactly "Binary Data" are kept as
+    # written, with no type, an unexpanded %variable% included
+    ("registry-strings-expand-form",
+     _sysmon(13, {"Details": "%SystemRoot%\\System32\\example.dll"}),
+     "registry.data.strings", ["%SystemRoot%\\System32\\example.dll"]),
+    ("registry-type-expand-form",
+     _sysmon(13, {"Details": "%SystemRoot%\\System32\\example.dll"}),
+     "registry.data.type", None),
+    ("registry-strings-binary-data-lower", _sysmon(13, {"Details": "binary data"}),
+     "registry.data.strings", ["binary data"]),
+    # a number's details with no closing parenthesis keep their raw text, and their
+    # type is still the one their prefix names
+    ("registry-strings-dword-unclosed", _sysmon(13, {"Details": "DWORD (0x2a"}),
+     "registry.data.strings", ["DWORD (0x2a"]),
+    ("registry-type-dword-unclosed", _sysmon(13, {"Details": "DWORD (0x2a"}),
+     "registry.data.type", "REG_DWORD"),
+    ("registry-strings-qword-unclosed",
+     _sysmon(13, {"Details": "QWORD (0x00000001-0x00000002"}), "registry.data.strings",
+     ["QWORD (0x00000001-0x00000002"]),
     # a SACL gives one string per ACE, in a field numbered by the ACE's place: each
     # field's tokens by Microsoft's constant names, in the ACE string's field order
     ("sacl-new", _sec(4907, {"OldSd": "S:AI", "NewSd": _SACL}),
