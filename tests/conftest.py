@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import atexit
 import errno
+import ipaddress
 import json
 import os
 import shutil
@@ -50,6 +51,24 @@ _SCRATCH_VARS = (
 )
 
 
+def _host(name: str) -> str:
+    """A URL's host name, with every loopback spelling as one: localhost, any
+    127.x, 0.0.0.0, ::, ::1 and ::ffff:127.x, short IPv4 forms (127.1) and a
+    trailing dot included."""
+    name = name.lower().rstrip(".")
+    if name == "localhost":
+        return "loopback"
+    try:
+        ip = ipaddress.ip_address(name)
+    except ValueError:
+        try:  # a short IPv4 form, as the resolver reads it
+            ip = ipaddress.ip_address(socket.inet_aton(name))
+        except OSError:
+            return name
+    ip = getattr(ip, "ipv4_mapped", None) or ip
+    return "loopback" if ip.is_loopback or ip.is_unspecified else str(ip)
+
+
 def _where(url: str) -> tuple[str, str, int] | None:
     """(scheme, host, port) of an http(s) URL, loopback names as one; None otherwise."""
     parts = urlsplit(url.strip())
@@ -59,9 +78,7 @@ def _where(url: str) -> tuple[str, str, int] | None:
         port = parts.port or (443 if parts.scheme == "https" else 80)
     except ValueError:
         return None
-    host = parts.hostname.lower()
-    host = "loopback" if host in ("localhost", "127.0.0.1", "::1") else host
-    return parts.scheme, host, port
+    return parts.scheme, _host(parts.hostname), port
 
 
 def _users_cluster() -> str:
