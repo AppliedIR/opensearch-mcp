@@ -80,7 +80,7 @@ PLAIN_ECS = {
     "network.community_id", "network.protocol", "network.type", "process.args",
     "process.args_count",
     "process.executable", "process.parent.args", "process.parent.args_count",
-    "process.parent.executable", "process.parent.pid", "process.pid",
+    "process.parent.entity_id", "process.parent.executable", "process.parent.pid", "process.pid",
     "registry.data.strings", "registry.data.type", "registry.hive", "registry.key",
     "related.hash", "related.hosts", "related.ip", "related.user", "service.name",
     "service.type", "source.domain", "source.port", "winlog.activity_id",

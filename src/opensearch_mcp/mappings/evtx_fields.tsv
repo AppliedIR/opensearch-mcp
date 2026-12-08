@@ -122,6 +122,7 @@ Microsoft-Windows-Sysmon/Operational	Microsoft-Windows-Sysmon	1	process.hash.md5
 Microsoft-Windows-Sysmon/Operational	Microsoft-Windows-Sysmon	1	process.hash.sha256	Hashes	-	hashes:SHA256	MS-SYSMON ECS817-H
 Microsoft-Windows-Sysmon/Operational	Microsoft-Windows-Sysmon	1	process.pe.imphash	Hashes	-	hashes:IMPHASH	MS-SYSMON ECS817-PE
 Microsoft-Windows-Sysmon/Operational	Microsoft-Windows-Sysmon	1	process.entity_id	ProcessGuid	-	guid	MS-SYSMON ECS817-P CAPTURE-GUID MSL4624
+Microsoft-Windows-Sysmon/Operational	Microsoft-Windows-Sysmon	1	process.parent.entity_id	ParentProcessGuid	-	guid	MS-SYSMON ECS817-P CAPTURE-GUID MSL4624
 Microsoft-Windows-Sysmon/Operational	Microsoft-Windows-Sysmon	1	process.pid	ProcessId	-	int	MS-SYSMON ECS817-P
 Microsoft-Windows-Sysmon/Operational	Microsoft-Windows-Sysmon	1	rule.name	RuleName	-	none	MS-SYSMON ECS817-RULE
 Microsoft-Windows-Sysmon/Operational	Microsoft-Windows-Sysmon	1	sysmon.dns.status	QueryStatus	-	code:dns_status	MS-SEC-0-499 MS-SEC-1300-1699 MS-SEC-9000-11999
@@ -139,7 +140,7 @@ Microsoft-Windows-Sysmon/Operational	Microsoft-Windows-Sysmon	6,7,8,9,10,23,24,2
 Microsoft-Windows-Sysmon/Operational	Microsoft-Windows-Sysmon	6,7,8,9,10,23,24,26,28,29	sysmon.dns.status	QueryStatus	-	code:dns_status	MS-SEC-0-499 MS-SEC-1300-1699 MS-SEC-9000-11999
 Microsoft-Windows-Sysmon/Operational	Microsoft-Windows-Sysmon	6,7,8,9,10,23,24,26,28,29	registry.data.type	Details	-	registry_type	MS-REGTYPES
 Microsoft-Windows-Sysmon/Operational	Microsoft-Windows-Sysmon	6,7,8,9,10,23,24,26,28,29	registry.data.strings	Details	-	registry_dword	ECS-REG CAPTURE-REG
-Microsoft-Windows-Sysmon/Operational	Microsoft-Windows-Sysmon	6,7,8,9,10,23,24,26,28,29	process.entity_id	ProcessGuid	-	none	MS-SYSMON ECS817-P CAPTURE-GUID
+Microsoft-Windows-Sysmon/Operational	Microsoft-Windows-Sysmon	6,7,8,9,10,23,24,26,28,29	process.entity_id	ProcessGuid,SourceProcessGuid,SourceProcessGUID	-	guid	MS-SYSMON ECS817-P CAPTURE-GUID MSL4624
 Microsoft-Windows-Sysmon/Operational	Microsoft-Windows-Sysmon	6,7,8,9,10,23,24,26,28,29	user.name	TargetUserName,User	-	name	ECS-U
 Microsoft-Windows-Sysmon/Operational	Microsoft-Windows-Sysmon	6,7,8,9,10,23,24,26,28,29	user.domain	TargetUserName,User	-	domain	ECS-U
 Microsoft-Windows-Sysmon/Operational	Microsoft-Windows-Sysmon	6,7,8,9,10,23,24,26,28,29	source.ip	IpAddress,Address	-	ip	ECS-SRC
