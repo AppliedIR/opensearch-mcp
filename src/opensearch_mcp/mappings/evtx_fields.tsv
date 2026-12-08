@@ -58,6 +58,7 @@ Security	Microsoft-Windows-Security-Auditing	4779	event.category	session	-	const
 Security	Microsoft-Windows-Security-Auditing	4672	event.category	session	-	const	MSL4672 ECS-CAT
 Security	Microsoft-Windows-Security-Auditing	4720,4722,4723,4724,4725,4726,4727,4728,4729,4730,4731,4732,4733,4734,4735,4737,4738,4744,4745,4746,4747,4748,4749,4750,4751,4752,4753,4754,4755,4756,4757,4758,4759,4760,4761,4762,4763,4764,4767,4781,4798,4799	event.category	iam	-	const	MSL4720 MSL4722 MSL4723 MSL4724 MSL4725 MSL4726 MSL4731 MSL4732 MSL4733 MSL4734 MSL4735 MSL4738 MSL4749 MSL4750 MSL4751 MSL4752 MSL4753 MSL4764 MSL4767 MSL4781 MSL4798 MSL4799 MSL-ADGM MSL-ASGM ECS-CAT
 Security	Microsoft-Windows-Security-Auditing	4611	event.category	iam	-	const	MSL4611 ECS-CAT
+Security	Microsoft-Windows-Security-Auditing	5379	event.category	iam	-	const	MAN-CRED ECS-CAT
 Security	Microsoft-Windows-Security-Auditing	4616,4719,4739,4907	event.category	configuration	-	const	MSL4616 MSL4719 MSL4739 MSL4907 ECS-CAT
 Security	Microsoft-Windows-Security-Auditing	4697	event.category	configuration	-	const	MSL4697 ECS-CAT
 Security	Microsoft-Windows-Security-Auditing	4688	event.category	process	-	const	MSL4688 ECS-CAT
@@ -76,6 +77,7 @@ Security	Microsoft-Windows-Security-Auditing	4728,4729,4732,4733,4735,4737,4745,
 Security	Microsoft-Windows-Security-Auditing	4727,4731,4744,4749,4754,4759	event.type	group,creation	-	const	MSL4731 MSL4749 MSL-ADGM MSL-ASGM ECS-CAT
 Security	Microsoft-Windows-Security-Auditing	4730,4734,4748,4753,4758,4763	event.type	group,deletion	-	const	MSL4734 MSL4753 MSL-ADGM MSL-ASGM ECS-CAT
 Security	Microsoft-Windows-Security-Auditing	4798	event.type	user,info	-	const	MSL4798 ECS-CAT
+Security	Microsoft-Windows-Security-Auditing	5379	event.type	user,info	-	const	MAN-CRED ECS-CAT
 Security	Microsoft-Windows-Security-Auditing	4799	event.type	group,info	-	const	MSL4799 ECS-CAT
 Security	Microsoft-Windows-Security-Auditing	5140	event.type	access	-	const	MSL5140 ECS-CAT
 Security	Microsoft-Windows-Eventlog	1102	event.type	deletion	-	const	MSL1102 ECS-CAT
