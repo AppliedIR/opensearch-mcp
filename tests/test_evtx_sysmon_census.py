@@ -506,10 +506,17 @@ def test_a_dns_answer_at_its_bound_is_read_as_records(results, at_bound, bound, 
 # The time to read a query's answers grows with their length, not its square:
 # one answer of 30,000 spaces, or 30,000 answers, each normalizes in well under
 # a second (seconds per record before the bound and the parse without
-# backtracking). The typed row's answers are each inside the 1,024 bound, so
-# every one is read as a "type: N data" answer
-_TYPED_SPACES = "type: 1" + " " * 1000 + "\nx\ny"
-assert len(_TYPED_SPACES) <= _ANSWER_MAX
+# backtracking). The refused row's answers are each inside the 1,024 bound, so
+# each is read by the "type: N data" parse, which refuses it (its data holds a
+# line end): a parse that backtracked spent a tenth of a second or more on
+# them, so its limit is tighter
+_REFUSED = "type: 1" + " " * 1000 + "\nx\ny"
+assert len(_REFUSED) <= _ANSWER_MAX
+
+
+def _filled(answer):
+    """As many copies of an answer as fit inside the 65,536 bound."""
+    return (answer + ";") * (_RESULTS_MAX // (len(answer) + 1))
 
 
 @pytest.mark.parametrize(
@@ -517,14 +524,29 @@ assert len(_TYPED_SPACES) <= _ANSWER_MAX
     [
         ("type: 1" + " " * 30000 + "\nx\ny;", 0.5),
         ("1;" * 30000, 2.0),
-        ((_TYPED_SPACES + ";") * (_RESULTS_MAX // (len(_TYPED_SPACES) + 1)), 0.5),
+        (_filled(_REFUSED), 0.05),
     ],
-    ids=["spaces", "answers", "typed"],
+    ids=["spaces", "answers", "refused"],
 )
 def test_a_long_dns_answer_normalizes_quickly(results, seconds):
     start = time.perf_counter()
     normalize_event(_record(22, QueryResults=results))
     assert time.perf_counter() - start < seconds
+
+
+# Answers of a thousand spaces between the type and its data, each inside the
+# 1,024 bound, are each read as a "type: N data" answer, in well under a second
+_TYPED = "type: 1" + " " * 1000 + "x"
+assert len(_TYPED) <= _ANSWER_MAX
+
+
+def test_long_typed_dns_answers_are_read_as_typed_quickly():
+    results = _filled(_TYPED)
+    start = time.perf_counter()
+    doc = normalize_event(_record(22, QueryResults=results))
+    assert time.perf_counter() - start < 0.5
+    assert doc.get("dns.answers") == [{"data": "x", "type": "A"}] * results.count(";")
+    assert results.count(";") == 64
 
 
 # Sysmon writes 27 when it blocks an executable file's creation (the Sysmon
