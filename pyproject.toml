@@ -52,8 +52,11 @@ select = ["E", "F", "I", "W"]
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 pythonpath = ["tests"]
+# The cluster tests run only when asked for: -m integration, with a scratch
+# cluster named as tests/conftest.py says.
+addopts = '-m "not integration"'
 markers = [
-    "integration: tests requiring OpenSearch Docker container",
+    "integration: tests requiring a scratch OpenSearch cluster (see tests/conftest.py)",
     "no_case_dirs: the test gets no automatic case directory or default write context",
     "host_gate: the test keeps the real host-confirmation gate",
     "evidence_gate: the test keeps the real gate refusing input that doesn't trace FULL",

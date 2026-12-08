@@ -1,21 +1,37 @@
-"""Shared fixtures for opensearch-mcp tests."""
+"""Shared fixtures for opensearch-mcp tests.
+
+The suite runs against stand-ins and local test hosts. The cluster tests (marked
+integration) run only against a scratch cluster, named for the run:
+
+    OPENSEARCH_MCP_INTEGRATION=1 \\
+    OPENSEARCH_MCP_TEST_URL=https://127.0.0.1:9201 \\
+    OPENSEARCH_MCP_TEST_USER=admin OPENSEARCH_MCP_TEST_PASSWORD=... \\
+    pytest -m integration
+
+The scratch URL takes a port other than 9200 and 4508 (the installed cluster's and
+gateway's) and differs from the URL in the user's own ~/.vhir/opensearch.yaml. A
+default run leaves the cluster tests out (pyproject addopts), and in every run a
+connection to port 9200 or 4508 is refused at the socket."""
 
 from __future__ import annotations
 
 import atexit
+import errno
 import json
 import os
 import shutil
+import socket
 import tempfile
 from pathlib import Path
+from urllib.parse import urlsplit
 
 import pytest
+import yaml
 from _helpers import make_windows_tree
 
 # Tests run under a temporary HOME: some write ingest status and audit entries
-# for real. Only the cluster settings below are reached through the real one.
-# ingest_status._STATUS_DIR is read from HOME when the module is imported, so
-# this runs when the root conftest is imported, before any test module.
+# for real. ingest_status._STATUS_DIR is read from HOME when the module is
+# imported, so this runs when the root conftest is imported, before any test module.
 _ORIGINAL_HOME = os.environ.get("HOME", "")
 _TEST_HOME = tempfile.mkdtemp(prefix="opensearch-mcp-tests-home-")
 atexit.register(shutil.rmtree, _TEST_HOME, ignore_errors=True)
@@ -23,12 +39,108 @@ os.environ["HOME"] = _TEST_HOME
 # SUDO_USER too: under sudo, paths.vhir_home() takes that user's home, not HOME.
 for _var in ("VHIR_CASE_DIR", "VHIR_AUDIT_DIR", "SUDO_USER"):
     os.environ.pop(_var, None)
-# The cluster's connection settings, linked rather than copied, so cluster tests
-# still run.
-_CLUSTER_CONFIG = Path(_ORIGINAL_HOME, ".vhir", "opensearch.yaml")
-if _ORIGINAL_HOME and _CLUSTER_CONFIG.is_file():
+
+# The installed cluster's and gateway's ports: no test connects to either.
+_GUARDED_PORTS = {9200, 4508}
+_SCRATCH_VARS = (
+    "OPENSEARCH_MCP_INTEGRATION",
+    "OPENSEARCH_MCP_TEST_URL",
+    "OPENSEARCH_MCP_TEST_USER",
+    "OPENSEARCH_MCP_TEST_PASSWORD",
+)
+
+
+def _where(url: str) -> tuple[str, str, int] | None:
+    """(scheme, host, port) of an http(s) URL, loopback names as one; None otherwise."""
+    parts = urlsplit(url.strip())
+    if parts.scheme not in ("http", "https") or not parts.hostname:
+        return None
+    try:
+        port = parts.port or (443 if parts.scheme == "https" else 80)
+    except ValueError:
+        return None
+    host = parts.hostname.lower()
+    host = "loopback" if host in ("localhost", "127.0.0.1", "::1") else host
+    return parts.scheme, host, port
+
+
+def _users_cluster() -> str:
+    """The cluster URL in the user's own ~/.vhir/opensearch.yaml ("" if none)."""
+    config = Path(_ORIGINAL_HOME, ".vhir", "opensearch.yaml")
+    if not _ORIGINAL_HOME or not config.is_file():
+        return ""
+    try:
+        return str((yaml.safe_load(config.read_text()) or {}).get("host") or "")
+    except Exception:
+        return ""
+
+
+def _scratch_refusal() -> str | None:
+    """Why the scratch cluster settings can't be used; None when the run names none
+    or names a usable one."""
+    named = {v: os.environ.get(v, "") for v in _SCRATCH_VARS}
+    if not any(named.values()):
+        return None
+    if named["OPENSEARCH_MCP_INTEGRATION"] != "1" or not all(named.values()):
+        return "a cluster test run takes all of " + ", ".join(_SCRATCH_VARS) + " (=1 first)"
+    where = _where(named["OPENSEARCH_MCP_TEST_URL"])
+    if where is None:
+        return "OPENSEARCH_MCP_TEST_URL takes an http(s) URL with a host"
+    if where[2] in _GUARDED_PORTS:
+        return f"OPENSEARCH_MCP_TEST_URL takes a scratch cluster's port, not {where[2]}"
+    users = _where(_users_cluster())
+    if users is not None and where == users:
+        return "OPENSEARCH_MCP_TEST_URL takes a scratch cluster, not the one in your ~/.vhir"
+    return None
+
+
+_REFUSAL = _scratch_refusal()
+if _REFUSAL is None and os.environ.get("OPENSEARCH_MCP_INTEGRATION") == "1":
+    # the scratch cluster's settings, the only ones in the test HOME
     (Path(_TEST_HOME) / ".vhir").mkdir()
-    (Path(_TEST_HOME) / ".vhir" / "opensearch.yaml").symlink_to(_CLUSTER_CONFIG)
+    (Path(_TEST_HOME) / ".vhir" / "opensearch.yaml").write_text(
+        yaml.safe_dump(
+            {
+                "host": os.environ["OPENSEARCH_MCP_TEST_URL"].strip(),
+                "user": os.environ["OPENSEARCH_MCP_TEST_USER"],
+                "password": os.environ["OPENSEARCH_MCP_TEST_PASSWORD"],
+            }
+        )
+    )
+
+
+def pytest_configure(config):
+    if _REFUSAL is not None:
+        raise pytest.UsageError(f"Cluster tests not started: {_REFUSAL}.")
+
+
+# Every connection made in this process to a guarded port is refused at the socket.
+GUARD_REFUSED: list = []  # the addresses refused, in order
+_connect, _connect_ex = socket.socket.connect, socket.socket.connect_ex
+
+
+def _guarded(address) -> bool:
+    port = address[1] if isinstance(address, tuple) and len(address) >= 2 else None
+    if port in _GUARDED_PORTS:
+        GUARD_REFUSED.append(address)
+        return True
+    return False
+
+
+def _guarded_connect(self, address):
+    if _guarded(address):
+        raise ConnectionRefusedError(errno.ECONNREFUSED, f"test guard: port {address[1]}")
+    return _connect(self, address)
+
+
+def _guarded_connect_ex(self, address):
+    return errno.ECONNREFUSED if _guarded(address) else _connect_ex(self, address)
+
+
+_guarded_connect.test_guard = True
+_guarded_connect_ex.test_guard = True
+socket.socket.connect = _guarded_connect
+socket.socket.connect_ex = _guarded_connect_ex
 
 
 @pytest.fixture(autouse=True)
