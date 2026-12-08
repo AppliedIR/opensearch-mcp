@@ -329,7 +329,8 @@ def test_a_pipe_event_names_its_pipe(eid, pipe, want):
 # record's data, or an AAAA record's when it is IPv6 (the IANA RR types); an
 # IPv4-mapped address is its IPv4 address, as in every ip field. Every address
 # is typed, the unspecified ones too (a resolver can answer 0.0.0.0 or ::), and
-# each typed address is a resolved ip. N is a 16-bit RR type: "type: N data"
+# each address in an A or AAAA answer is a resolved ip; an address that is
+# another type's data (TXT, CNAME) is not. N is a 16-bit RR type: "type: N data"
 # with N past 65535, or with more digits than a 16-bit number has, is data alone.
 # "-" is no answer
 LONG_TYPE = "type: " + "1" * 5000 + " example"
@@ -347,6 +348,12 @@ DNS = [
     (LONG_TYPE + ";", [{"data": LONG_TYPE}], None),
     ("::;0.0.0.0;", [{"data": "::", "type": "AAAA"}, {"data": "0.0.0.0", "type": "A"}],
      ["::", "0.0.0.0"]),
+    ("type: 16 192.0.2.1;", [{"data": "192.0.2.1", "type": "TXT"}], None),
+    ("type: 5 2001:db8::1;", [{"data": "2001:db8::1", "type": "CNAME"}], None),
+    ("type: 1 192.0.2.1;type: 28 2001:db8::1;type: 1 example;",
+     [{"data": "192.0.2.1", "type": "A"}, {"data": "2001:db8::1", "type": "AAAA"},
+      {"data": "example", "type": "A"}],
+     ["192.0.2.1", "2001:db8::1"]),
     ("-", None, None),
 ]  # fmt: skip
 
