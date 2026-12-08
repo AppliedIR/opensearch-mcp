@@ -387,23 +387,38 @@ def _token_texts(table: dict, value) -> str | list[str] | None:
     return texts[0] if len(texts) == 1 else texts
 
 
-_DNS_TYPED = re.compile(r"type:\s*(\d+)\s+(.+)")
+# "type: N data", N a DNS RR type: a 16-bit number, so at most 5 digits
+_DNS_TYPED = re.compile(r"type:\s*(\d{1,5})\s+(.+)")
+
+
+def _dns_address(item: str) -> tuple[str, int] | None:
+    """An answer that is an address: its text and RR type, A (1) for IPv4
+    and AAAA (28) for IPv6, an IPv4-mapped address as its IPv4 address. Any
+    address is one, the unspecified ones too. None for anything else."""
+    try:
+        address = ipaddress.ip_address(item)
+    except ValueError:
+        return None
+    address = getattr(address, "ipv4_mapped", None) or address
+    return str(address), 1 if address.version == 4 else 28
 
 
 def _dns_answers(table: dict, value) -> list[dict] | None:
     """A DNS query's answers, each ended by ";", as ECS dns.answers: an
     address is an A record's data, an AAAA record's when it is IPv6 (an
-    IPv4-mapped address as its IPv4 address); "type: N data" is a record of
-    the type the cited table names N (N as written when the table lacks it);
-    anything else is data alone. No answer gives None."""
+    IPv4-mapped address as its IPv4 address); "type: N data", N up to
+    65535, is a record of the type the cited table names N (N as written
+    when the table lacks it); anything else is data alone. No answer gives
+    None."""
     answers = []
     for item in (part.strip() for part in str(value).split(";")):
         if not item:
             continue
-        if typed := _DNS_TYPED.fullmatch(item):
+        typed = _DNS_TYPED.fullmatch(item)
+        if typed and int(typed[1]) <= 0xFFFF:
             answers.append({"data": typed[2], "type": table.get(int(typed[1]), typed[1])})
-        elif version := _ip_version(address := _clean_ip(item)):
-            code = 1 if version == "ipv4" else 28
+        elif found := _dns_address(item):
+            address, code = found
             answers.append({"data": address, "type": table.get(code, str(code))})
         else:
             answers.append({"data": item})
