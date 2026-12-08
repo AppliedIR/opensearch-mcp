@@ -127,8 +127,9 @@ def cut_by_time_limit(e: BaseException) -> bool:
 def stopped_by_time_limit(e: BaseException, deadline: float | None) -> bool:
     """Whether a failed request that kept to `deadline` (a time.monotonic() value) was
     the time limit's stop rather than an error: the client marked it as the deadline's
-    cut, or it failed once the deadline had passed. No deadline: never. Every reader
-    with a deadline decides a failed request this one way."""
+    cut, or it failed once the deadline had passed. No deadline: never. The listing and
+    page reads decide a failure this way; writes, by-query rules, the mappings install
+    and the probes keep the cluster's status answer: only the client's mark is a cut."""
     return deadline is not None and (cut_by_time_limit(e) or time.monotonic() >= deadline)
 
 
