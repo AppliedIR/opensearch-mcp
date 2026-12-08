@@ -111,48 +111,37 @@ def _kv(key: str, value) -> str | None:
 
 # Microsoft-Windows-PowerShell's ContextInfo (events 4100 and 4103): "Key = Value"
 # lines, CRLF ends, the host's command line (Host Application, which can span
-# lines) the fifth, and these eleven lines, one each, after it (measured: every
-# captured 4100 and 4103 record)
+# lines) the fifth, and these eleven lines, one each, in this order, after it
+# (measured: every captured 4100 and 4103 record)
 _CONTEXT_SPAN = "Host Application"
-_CONTEXT_INFO_TAIL = frozenset({"Engine Version", "Runspace ID", "Pipeline ID", "Command Name",
-                                "Command Type", "Script Name", "Command Path", "Sequence Number",
-                                "User", "Connected User", "Shell ID"})  # fmt: skip
-# a key line's name in a ContextInfo block: words, one space between
-_CONTEXT_NAME = re.compile(r"\w+(?: \w+)*")
+_CONTEXT_INFO_TAIL = ["Engine Version", "Runspace ID", "Pipeline ID", "Command Name",
+                      "Command Type", "Script Name", "Command Path", "Sequence Number", "User",
+                      "Connected User", "Shell ID"]  # fmt: skip
 
 
 def _context_info(value) -> dict:
     """Each key of a ContextInfo block to its value, its line ends as LF first.
     The lines before the host's command line (Host Application, which can span
-    lines) give their keys' values, the first line naming a key. The lines
-    after it are read by their keys, in any order, from the block's end: the
-    block's last lines, each a key line (`_CONTEXT_NAME`) naming a key none of
-    the others names, back to the first line that isn't one or until the
-    eleven keys (_CONTEXT_INFO_TAIL) are all named. The command line runs from
-    its own line up to them. Of those lines, the eleven's give their values; a
-    key the block lacks has no value, and any other key is not read. So a line
-    inside the command line naming a key the block's own lines name is the
-    command line's. Linear in the block's size."""
+    lines) give their keys' values, the first line naming a key. The block is
+    complete when its last eleven lines are the eleven keys (_CONTEXT_INFO_TAIL),
+    one each, in that order: then the command line runs from its own line up to
+    them, and each of the eleven takes its value from its own line. In any
+    other block the eleven have no value and the command line is the rest of
+    the block. So a line inside the command line naming one of the eleven is
+    the command line's, and each of the eleven is read only from a complete
+    block. Linear in the block's size."""
     lines = str(value).replace("\r\n", "\n").rstrip().split("\n")
     names = [_kv_name(line) for line in lines]
     span = next((i for i, n in enumerate(names) if n == _CONTEXT_SPAN), None)
     out = _kv_head(lines[:span], names[:span])
     if span is None:
         return out
-    tail, named = len(lines), set()
-    while tail - 1 > span and not _CONTEXT_INFO_TAIL <= named:
-        name = names[tail - 1]
-        if name is None or name in named or name == _CONTEXT_SPAN:
-            break
-        if not _CONTEXT_NAME.fullmatch(name):
-            break
-        named.add(name)
-        tail -= 1
-    value = "\n".join(lines[span:tail]).partition("=")[2]
+    tail = len(lines) - len(_CONTEXT_INFO_TAIL)
+    whole = tail > span and names[tail:] == _CONTEXT_INFO_TAIL
+    value = "\n".join(lines[span : tail if whole else len(lines)]).partition("=")[2]
     out.setdefault(_CONTEXT_SPAN, value.strip() or None)
-    for name, line in zip(names[tail:], lines[tail:]):
-        if name in _CONTEXT_INFO_TAIL:
-            out.setdefault(name, line.partition("=")[2].strip() or None)
+    for name, line in zip(_CONTEXT_INFO_TAIL, lines[tail:] if whole else []):
+        out.setdefault(name, line.partition("=")[2].strip() or None)
     return out
 
 
