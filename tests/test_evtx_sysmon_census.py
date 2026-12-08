@@ -300,13 +300,15 @@ def test_only_a_network_connection_carries_a_direction(eid):
 
 
 # Sysmon writes 27 when it blocks an executable file's creation (the Sysmon
-# page): a file creation that failed (ECS event.outcome). No other id records
-# a result
-def test_a_blocked_executable_file_is_a_failure():
-    assert normalize_event(_record(27)).get("event.outcome") == "failure"
+# page): a file creation that failed (ECS event.outcome). 28, its sibling,
+# blocks a file shredding the same way: reasoned from the page, no 28 record
+# measured (a named limit). No other id records a result
+@pytest.mark.parametrize("eid", [27, 28])
+def test_a_blocked_file_is_a_failure(eid):
+    assert normalize_event(_record(eid)).get("event.outcome") == "failure"
 
 
-@pytest.mark.parametrize("eid", sorted(set(SCHEMA) - {27}))
+@pytest.mark.parametrize("eid", sorted(set(SCHEMA) - {27, 28}))
 def test_no_other_sysmon_id_carries_an_outcome(eid):
     assert "event.outcome" not in normalize_event(_record(eid))
 
