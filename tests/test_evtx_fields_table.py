@@ -204,7 +204,7 @@ ROWS = [
     ("n-id-absent", "R799N", ("user.id",), ABSENT),
     ("n-name", "R799N", "user.name", "alice"),
     ("u-name", "RG24", "user.name", "jsmith"),
-    ("u-eff", "RG24", "user.effective.name", "SYSTEM"),
+    ("u-no-eff", "RG24", ("user.effective.name",), ABSENT),
     ("u-no-new", "RG24", ("user.domain", "user.id", "group.name", "group.domain", "group.id",
                           "event.category", "event.type"), ABSENT),
     ("k-exact", "RGFW", ("group.name", "user.domain"), ABSENT),
@@ -990,10 +990,11 @@ _GENERIC = {"TargetUserName": "jdoe", "User": "EXAMPLE\\jdoe", "SubjectUserName"
 _SECOND = {"User": "EXAMPLE\\jdoe", "SubjectUserName": "alice", "Address": "192.0.2.11",
            "NewProcessName": "C:\\Tools\\a.exe",
            "ParentProcessName": "C:\\Tools\\p.exe"}  # fmt: skip
-# user.name and user.domain come from one source: TargetUserName "jdoe" has no domain
-_WANT = ["jdoe", ABSENT, "alice", "192.0.2.10", "3", "C:\\Tools\\a.exe", "a.exe -x",
+# user.name and user.domain come from one source: TargetUserName "jdoe" has no domain.
+# No `*` row names user.effective.*: SubjectUserName "alice" gives none
+_WANT = ["jdoe", ABSENT, ABSENT, "192.0.2.10", "3", "C:\\Tools\\a.exe", "a.exe -x",
          "C:\\Tools\\p.exe", "C:\\Data\\f.txt", "Get-Date"]  # fmt: skip
-_WANT2 = ["jdoe", "EXAMPLE", "alice", "192.0.2.11", ABSENT, "C:\\Tools\\a.exe", ABSENT,
+_WANT2 = ["jdoe", "EXAMPLE", ABSENT, "192.0.2.11", ABSENT, "C:\\Tools\\a.exe", ABSENT,
           "C:\\Tools\\p.exe", ABSENT, ABSENT]  # fmt: skip
 _SYS = ("System", "Service Control Manager", 7045)
 _TASK = ("Microsoft-Windows-TaskScheduler/Operational", "Microsoft-Windows-TaskScheduler", 201)

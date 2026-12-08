@@ -12,6 +12,7 @@ code	text	cite
 13312	Process Creation	MSL4688
 13313	Process Termination	MSL4689
 13568	Policy Change	MSL4719
+13569	Authentication Policy Change	MSL4717 MSL4718 MSL4739
 13570	Authorization Policy Change	MSL4703
 13824	User Account Management	MSL4720
 13826	Security Group Management	MSL4732

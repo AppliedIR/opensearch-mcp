@@ -812,7 +812,7 @@ _BASE_DATA = {"QueryStatus": "0", "Details": "DWORD (0x00000001)", "User": "EXAM
 # written before any Sysmon id had rows of its own
 _BASE_ROWS = {"sysmon.dns.status": "ERROR_SUCCESS", "registry.data.type": "REG_DWORD",
               "registry.data.strings": ["1"], "user.name": "alice", "user.domain": "EXAMPLE",
-              "user.effective.name": "bob", "source.ip": "192.0.2.7",
+              "source.ip": "192.0.2.7",
               "process.executable": "C:\\Windows\\System32\\cmd.exe",
               "process.command_line": "cmd.exe /c whoami",
               "process.parent.executable": "C:\\Windows\\explorer.exe",
@@ -820,9 +820,10 @@ _BASE_ROWS = {"sysmon.dns.status": "ERROR_SUCCESS", "registry.data.type": "REG_D
 _BASE_DERIVED = {"process.name": "cmd.exe", "process.parent.name": "explorer.exe",
                  "process.args": ["cmd.exe", "/c", "whoami"], "process.args_count": 3,
                  "file.name": "a.txt", "file.directory": "C:\\Temp", "file.extension": "txt",
-                 "related.user": ["alice", "bob"], "related.ip": ["192.0.2.7"]}  # fmt: skip
+                 "related.user": ["alice"], "related.ip": ["192.0.2.7"]}  # fmt: skip
 # a Sysmon id given rows of its own repeats each row it took before (a keyed id
-# takes no wider row): each still writes its field from the same source
+# takes no wider row), but for the SubjectUserName row no Sysmon id keeps: each
+# still writes its field from the same source
 ROWS += [(f"sysmon-kept-{field}", _sysmon(1, _BASE_DATA), field, want)
          for field, want in _BASE_ROWS.items()]  # fmt: skip
 ROWS += [(f"sysmon-13-kept-{field}", _sysmon(13, _BASE_DATA), field, want)
@@ -898,16 +899,18 @@ ROWS += [(f"{name}-{field}", rec, field, want)
 
 # Security ids whose only rows of their own are message token rows (4826, 5058,
 # 5059, 5061) repeat each row they took before: the channel's `*` row and the
-# generic rows, each writing its field from the same source
-_SEC_KEPT = {"winlog.logon.id": "0x3e7", "user.name": "alice", "user.domain": "EXAMPLE",
-             "user.effective.name": "bob", "source.ip": "192.0.2.7", "winlog.logon.type": "2",
+# generic rows, each writing its field from the same source, but for the
+# SubjectUserName row no id keeps, and the user rows only 4826 keeps
+_SEC_KEPT = {"winlog.logon.id": "0x3e7", "source.ip": "192.0.2.7", "winlog.logon.type": "2",
              "process.executable": "C:\\Windows\\System32\\cmd.exe",
              "process.command_line": "cmd.exe /c whoami",
              "process.parent.executable": "C:\\Windows\\explorer.exe",
              "file.path": "C:\\Temp\\a.txt", "script_block_text": "Get-Date"}  # fmt: skip
+_SEC_USER = {"user.name": "alice", "user.domain": "EXAMPLE"}
 ROWS += [(f"security-{eid}-kept-{field}", _sec(eid, {**_EVERY, "SubjectLogonId": "0x3e7"}),
           field, want) for eid in (4826, 5058, 5059, 5061, 4800)
-         for field, want in _SEC_KEPT.items()]  # fmt: skip
+         for field, want in {**_SEC_KEPT, **(_SEC_USER if eid in (4826, 4800) else {})}.items()
+         ]  # fmt: skip
 IDS = [r[0] for r in ROWS]
 
 

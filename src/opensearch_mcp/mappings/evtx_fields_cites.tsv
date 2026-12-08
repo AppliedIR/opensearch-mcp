@@ -26,6 +26,9 @@ MSL4689	Microsoft Learn	https://learn.microsoft.com/en-us/previous-versions/wind
 MSL4697	Microsoft Learn	https://learn.microsoft.com/en-us/previous-versions/windows/it-pro/windows-10/security/threat-protection/auditing/event-4697
 MSL4698	Microsoft Learn	https://learn.microsoft.com/en-us/previous-versions/windows/it-pro/windows-10/security/threat-protection/auditing/event-4698
 MSL4703	Microsoft Learn	https://learn.microsoft.com/en-us/previous-versions/windows/it-pro/windows-10/security/threat-protection/auditing/event-4703
+MSL4717	Microsoft Learn	https://learn.microsoft.com/en-us/previous-versions/windows/it-pro/windows-10/security/threat-protection/auditing/event-4717
+MSL4718	Microsoft Learn	https://learn.microsoft.com/en-us/previous-versions/windows/it-pro/windows-10/security/threat-protection/auditing/event-4718
+CAPTURE-VAULT	Measured records and provider manifest: Security event 5382, whose event data holds SubjectUserSid, SubjectUserName, SubjectDomainName and SubjectLogonId, which the Security-Auditing provider's 5382 message names the Subject's Security ID, Account Name, Account Domain and Logon ID
 MSL4719	Microsoft Learn	https://learn.microsoft.com/en-us/previous-versions/windows/it-pro/windows-10/security/threat-protection/auditing/event-4719
 MSL4720	Microsoft Learn	https://learn.microsoft.com/en-us/previous-versions/windows/it-pro/windows-10/security/threat-protection/auditing/event-4720
 MSL4722	Microsoft Learn	https://learn.microsoft.com/en-us/previous-versions/windows/it-pro/windows-10/security/threat-protection/auditing/event-4722

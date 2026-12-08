@@ -97,7 +97,7 @@ EXAMPLE = "Microsoft-Windows-Example"
 
 
 def test_a_provider_with_a_tasks_table_names_its_task(monkeypatch):
-    monkeypatch.setitem(normalize._TASKS, EXAMPLE, {1: "Example Task"})
+    monkeypatch.setitem(normalize._TASK_TABLES, EXAMPLE, {1: "Example Task"})
     doc = normalize_event(_record(1, {}, provider=EXAMPLE, channel="Example", Task=1))
     other = normalize_event(_record(1, {}, provider=EXAMPLE, channel="Example", Task=2))
     assert (doc.get("event.action"), doc.get("winlog.task")) == ("Example Task", "Example Task")
@@ -105,19 +105,19 @@ def test_a_provider_with_a_tasks_table_names_its_task(monkeypatch):
 
 
 def test_a_provider_tasks_table_is_read_only_for_its_provider(monkeypatch):
-    monkeypatch.setitem(normalize._TASKS, EXAMPLE, {12544: "Example Task"})
+    monkeypatch.setitem(normalize._TASK_TABLES, EXAMPLE, {12544: "Example Task"})
     assert normalize_event(FULL)["winlog.task"] == "Logon"
 
 
 def test_an_outcome_table_gives_an_id_its_outcome(monkeypatch):
-    monkeypatch.setitem(normalize._OUTCOMES, EXAMPLE, {27: "failure"})
+    monkeypatch.setitem(normalize._OUTCOME_TABLES, EXAMPLE, {27: "failure"})
     doc = normalize_event(_record(27, {}, provider=EXAMPLE, channel="Example"))
     other = normalize_event(_record(26, {}, provider=EXAMPLE, channel="Example"))
     assert (doc.get("event.outcome"), "event.outcome" in other) == ("failure", False)
 
 
 def test_an_outcome_table_never_overrides_the_audit_keywords(monkeypatch):
-    monkeypatch.setitem(normalize._OUTCOMES, AUDITING, {4740: "failure"})
+    monkeypatch.setitem(normalize._OUTCOME_TABLES, AUDITING, {4740: "failure"})
     doc = normalize_event(_record(Keywords="0x8020000000000000"))
     assert doc["event.outcome"] == "success"
 

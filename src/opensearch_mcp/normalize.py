@@ -6,6 +6,7 @@ import ipaddress
 import ntpath
 import re
 import uuid
+from datetime import datetime
 from pathlib import Path
 
 from opensearch_mcp.winsplit import _argv, _realm, _split
@@ -273,6 +274,34 @@ def _holds_tokens(value) -> bool:
     return isinstance(value, str) and not _TOO_LONG.search(value) and bool(_TOKEN.search(value))
 
 
+def _port(value, record) -> int | None:
+    """A logon's source port. Windows writes 0 when the logon had no source
+    port (Microsoft's 4624 and 4648 pages): 0 beside an address is that port;
+    0 with no address is no port."""
+    port = _long(value)
+    address = _clean_ip(record.get("IpAddress"))
+    if port == 0 and (address is None or _ip_version(address) is None):
+        return None
+    return port
+
+
+_SYSMON = "Microsoft-Windows-Sysmon/Operational"
+
+
+def _utc_time(payload) -> str | None:
+    """A Sysmon event's own time: its UtcTime field, UTC as "YYYY-MM-DD
+    HH:MM:SS.fff" (Sysmon's event schema), with the digits as written. None
+    when UtcTime is absent or not that form, and the record time stands."""
+    value = payload.get("UtcTime")
+    if not isinstance(value, str):
+        return None
+    try:
+        datetime.strptime(value, "%Y-%m-%d %H:%M:%S.%f")
+    except ValueError:
+        return None
+    return value.replace(" ", "T") + "Z"
+
+
 # What a row's transform makes of a source value; None means no value
 _TRANSFORMS = {
     "none": lambda v: v,
@@ -294,6 +323,12 @@ _TRANSFORMS = {
     "sacl": _sacl,
     # a value holding %%N message tokens, as stored (a tokens row's text beside it)
     "tokens_raw": lambda v: v if _holds_tokens(v) else None,
+    # text with Windows' CRLF line ends as LF, its blank edges trimmed
+    "text_lines": lambda v: str(v).replace("\r\n", "\n").strip() or None,
+    # ECS network.direction of a host's event, from the host's point of view:
+    # a connection it initiated is egress, one it accepted ingress
+    "direction": lambda v: {"true": "egress", "false": "ingress"}.get(str(v).strip().lower()),
+    "port": _port,  # reads the record's IpAddress too
     "const": None,  # the row's sources are the value, always a list
 }
 # A DOMAIN\name split's two halves come from one source: the first the record
@@ -304,7 +339,7 @@ _PARAMETERISED = {"kv": _kv, "hashes": _hash}
 # The transforms that also read the record's other items: kvctx (800's context
 # block, read against the pipeline's command line, the first item)
 _RECORD_PARAMETERISED = {"kvctx": lambda key, v, record: _kv_context(key, v, record.get("param1"))}
-_TAKES_RECORD: set = set()
+_TAKES_RECORD: set = {_port}
 
 
 def _code_text(table: dict, value) -> str | None:
@@ -480,6 +515,13 @@ _KEYWORD_NAMES = load_constant_table(_MAPPINGS / "evtx_const_keywords.tsv", _cod
 _LEVEL_NAMES = load_constant_table(_MAPPINGS / "evtx_const_levels.tsv", _code)
 _OPCODE_NAMES = load_constant_table(_MAPPINGS / "evtx_const_opcodes.tsv", _code)
 _TASK_NAMES = load_constant_table(_MAPPINGS / "evtx_const_security_tasks.tsv", _code)
+# Each provider's task names by task number, from its cited table (a provider's
+# manifest names its tasks): the event's action and task. A provider it lacks has
+# neither
+_TASK_TABLES: dict[str, dict] = {_AUDITING: _TASK_NAMES}
+# The outcome a provider's event id always has, by event id, from its cited
+# table. The record's audit keywords, where set, come first
+_OUTCOME_TABLES: dict[str, dict] = {}
 _MODULES = load_constant_table(_MAPPINGS / "evtx_const_modules.tsv", str)
 # The SDDL tokens of an ACE string, and the SID aliases, by Microsoft's names
 _ACE_TYPES = load_constant_table(_MAPPINGS / "evtx_const_ace_types.tsv", str)
@@ -613,17 +655,19 @@ def _attrs(node) -> dict:
     return attrs if isinstance(attrs, dict) else {}
 
 
-def _header(system: dict, provider_name: str) -> dict:
+def _header(system: dict, provider_name: str, eid=None) -> dict:
     """The record-header fields OSS Winlogbeat keeps (sys/winevent/event.go):
     an absent or zero number is left out, and so is a code with no name."""
     keywords = _num(system.get("Keywords")) or 0
     opcode, level = system.get("Opcode"), system.get("Level")
-    task = _TASK_NAMES.get(_num(system.get("Task"))) if provider_name == _AUDITING else None
+    task = _TASK_TABLES.get(provider_name, {}).get(_num(system.get("Task")))
     correlation, execution = _attrs(system.get("Correlation")), _attrs(system.get("Execution"))
     if keywords & _FAILURE_BIT:
         outcome = "failure"
+    elif keywords & _SUCCESS_BIT:
+        outcome = "success"
     else:
-        outcome = "success" if keywords & _SUCCESS_BIT else None
+        outcome = _OUTCOME_TABLES.get(provider_name, {}).get(eid)
     record_id = system.get("EventRecordID")
     return {
         "event.provider": provider_name or None,
@@ -798,10 +842,10 @@ def normalize_event(data: dict) -> dict:
         "winlog.event_id": eid,
         "winlog.channel": system.get("Channel"),
         "host.name": system.get("Computer"),
-        "@timestamp": tc,
+        "@timestamp": (system.get("Channel") == _SYSMON and _utc_time(payload)) or tc,
         "winlog.provider_name": provider_name,
         "winlog.user.identifier": _header_sid(system),
-        **_header(system, provider_name),
+        **_header(system, provider_name, eid),
         # the channel's module, from its cited table; a channel it doesn't name has none
         "event.module": _MODULES.get(system.get("Channel")),
     }

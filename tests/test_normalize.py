@@ -134,7 +134,8 @@ class TestNormalizeEvent:
         assert "source.ip" not in doc  # invalid IP → None → stripped
 
     def test_user_name_separation(self):
-        """TargetUserName and SubjectUserName must map to different fields."""
+        """TargetUserName is user.name; SubjectUserName, with no row naming
+        user.effective.*, stays in the raw data only."""
         data = {
             "Event": {
                 "System": {
@@ -150,7 +151,8 @@ class TestNormalizeEvent:
         }
         doc = normalize_event(data)
         assert doc["user.name"] == "victim"
-        assert doc["user.effective.name"] == "attacker"
+        assert "user.effective.name" not in doc
+        assert doc["winlog.event_data"]["SubjectUserName"] == "attacker"
 
     def test_process_fields(self):
         data = {
