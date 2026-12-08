@@ -1400,8 +1400,8 @@ def test_a_constant_field_is_no_table_rows_target():
 def test_a_field_written_without_an_owner_is_a_fault(monkeypatch):
     derive = normalize._derive
 
-    def planted(doc):
-        derive(doc)
+    def planted(doc, *names):
+        derive(doc, *names)
         doc["planted.field"] = "x"
 
     monkeypatch.setattr(normalize, "_derive", planted)
