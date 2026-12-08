@@ -282,6 +282,24 @@ _GROUP = {"TargetUserName": "Sales", "TargetDomainName": "EXAMPLE", "TargetSid":
 _MEMBER = {"MemberName": "CN=bob,CN=Users,DC=example,DC=test",
            "MemberSid": "S-1-5-21-1004336348-1177238915-682003330-1106"}  # fmt: skip
 
+# One task of each audit category the captured Security-Auditing manifest (wevtutil gp)
+# names, with that manifest's message for it: (row name, carrier id, task, name). Each
+# carrier id's Microsoft page shows its task in the page's event XML. No page shows an
+# event for 12291, 14338 or 65280, so those carry 4624: the name follows the record's
+# Task alone
+_CATEGORY_TASKS = [
+    ("ipsec-driver", 4624, 12291, "IPsec Driver"),
+    ("group-membership", 4627, 12554, "Group Membership"),
+    ("file-system", 4663, 12800, "File System"),
+    ("sensitive-privilege", 4673, 13056, "Sensitive Privilege Use"),
+    ("dpapi", 4692, 13314, "DPAPI Activity"),
+    ("mpssvc-rule", 4946, 13571, "MPSSVC Rule-Level Policy Change"),
+    ("computer-account", 4741, 13825, "Computer Account Management"),
+    ("ds-access", 4662, 14080, "Directory Service Access"),
+    ("other-account-logon", 4624, 14338, "Other Account Logon Events"),
+    ("not-determined", 4624, 65280, "Subcategory could not be determined"),
+]
+
 # (id, record, field, value)
 ROWS = [
     ("module-security", _sec(4624, {}), "event.module", "security"),
@@ -918,6 +936,8 @@ ROWS = [
      "Other Policy Change Events"),
     ("action-other-policy-4826", _sys(_sec(4826, {}), Task="13573"), "event.action",
      "Other Policy Change Events"),
+    *[(f"{field.split('.')[1]}-{name}-{eid}", _sys(_sec(eid, {}), Task=str(task)), field, text)
+      for name, eid, task, text in _CATEGORY_TASKS for field in ("winlog.task", "event.action")],
     ("record-id-security", _sec(4624, {}), "winlog.record_id", "4242"),
     # the Security fields each id's Microsoft page names, as the table copies them
     ("user-id-subject", _sec(4688, {"SubjectUserSid": "S-1-5-18"}), "user.id", "S-1-5-18"),
