@@ -27,11 +27,17 @@ opensearch-mcp writes Elastic Common Schema (ECS) fields for Windows event logs 
 | D21 | `registry.data.type` is written for DWORD and QWORD values (`REG_DWORD`, `REG_QWORD`), from the data's prefix. A string value's data is in `registry.data.strings`, with no type. When Sysmon writes `Binary Data` in place of the data, neither field is written. | Sysmon's text names a type only for numbers, and `Binary Data` is not the value's data (Sysmon writes it for a multi-string value too). |
 | D22 | `powershell.file.script_block_hash` is not written. | No field of the record holds it, and it is not an ECS field. |
 | D23 | `script_block_text` holds `ScriptBlockText` as written, beside `powershell.file.script_block_text`, which has LF line ends and no leading or trailing white space. | Releases before 0.6.6.3 wrote `script_block_text`, so a query on it keeps working. |
-| D24 | Sysmon 23, 26, 27 and 29 put `Hashes` in `file.hash.md5` and `file.hash.sha256`. | The hashes are the file's: the file deleted, blocked or detected. |
+| D24 | Sysmon 23, 26, 27 and 29 put `Hashes` in `file.hash.md5` and `file.hash.sha256`, and Sysmon 27 its `IMPHASH` in `file.pe.imphash`. | The hashes are the file's: the file deleted, blocked or detected. |
 | D25 | Sysmon records carry no `user.id`. The record header's SID is in `winlog.user.identifier` (D9). | The header SID is the account Sysmon runs as, not the account the event is about. |
 | D26 | Sysmon 20 has no `process.executable` or `process.name`. | Its `Destination` is a WMI consumer's command line or script, not a program's path. |
 | D28 | `related.user` never holds Windows' `-` placeholder. | A placeholder is not an account (D6). |
 | D29 | Sysmon 17 and 18 `file.name` is the pipe name as Sysmon writes it, leading backslash kept. `<Anonymous Pipe>` is not written. | An anonymous pipe has no name; the placeholder stays in `PipeName`. |
+| D30 | In Security 4624, `winlog.logon.id` is `TargetLogonId`, the ID of the logon session the event creates. The session's 4634 and 4647 (`TargetLogonId`) and the same logon's 4672 (`SubjectLogonId`) carry the same ID. | It joins a logon to the rest of its session. |
+| D31 | Security 4725 (an account was disabled) is `event.type` `user` and `change`, not `deletion`. | A disabled account is not removed, so a search for deleted accounts must not find it. |
+| D32 | Sysmon 22 `sysmon.dns.status` is the Win32 error name of `QueryStatus` from Microsoft's system error code tables, for example `0` is `ERROR_SUCCESS` ([System Error Codes 0-499](https://raw.githubusercontent.com/MicrosoftDocs/win32/bc82a65f74ef2c4f2f44a3d7db5f7cfebfdc3583/desktop-src/Debug/system-error-codes--0-499-.md)). A code the tables lack gives none. | The name is the one Microsoft gives the code. |
+| D33 | Sysmon 3 `related.hosts` holds the event's host and domain names (`source.domain`, `destination.domain`). | ECS `related.hosts` collects every host name an event names. |
+| D34 | Sysmon 27 `event.outcome` is one value, `failure`. | ECS defines `event.outcome` as a single value; unlike `event.category` and `event.type`, it is not an array. |
+| D35 | These fields are written from a cited row of their event: 4616 `process.executable`, `process.name`, `process.pid`, `user.name`, `user.domain`, `user.id` and `related.user`; 4624, 4625 and 4648 `related.hosts`; 4648 `destination.domain`; 4781 `user.target.domain` and `user.target.id`; 5379 `process.pid`; Sysmon 1 `process.parent.name`; Sysmon 3, 5, 9 and 11 `process.name`. | Each is a field the event carries, named under its row's cite. |
 
 
 ## Field notes
