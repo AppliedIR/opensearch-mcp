@@ -126,6 +126,23 @@ def _write_limit(by) -> dict:
     return {"request_timeout": TimeLeft(min(REQUEST_TIMEOUT, left), by)}
 
 
+_PROBE_LIMIT = 10  # seconds a background run's index refresh and mapping take together
+_NOT_MAPPED = (
+    "not started: the index refresh used up the time it shares with this mapping, "
+    "so the triage value field wasn't mapped keyword on the case's indices"
+)
+
+
+def _probe_limit(by) -> dict:
+    """The request limit for a background run's mapping request: what the index
+    refresh left of the probe limit they share, ending `by` (a time.monotonic()
+    value). No deadline goes with it: a timeout there is the cluster not answering."""
+    left = by - time.monotonic()
+    if left < 1:
+        raise TimeoutError(_NOT_MAPPED)
+    return {"request_timeout": TimeLeft(left)}
+
+
 def _cut(by, e: Exception) -> str | None:
     """Why a failed stamp write failed, when it was the time limit: a timeout, or a
     connection it kept from opening (the client marks it time_limit_cut), within a
@@ -386,10 +403,13 @@ def _enrich(client, case_id, on_progress, audit, deadline, write_deadline, run) 
         pattern = _index(case_ix, deadline=deadline)
     except ScopeTimeLimit:
         return listing_stopped("before any value was checked")
+    refreshing = time.monotonic()
     try:
-        client.indices.refresh(index=pattern, request_timeout=10)  # best effort
+        client.indices.refresh(index=pattern, request_timeout=_PROBE_LIMIT)  # best effort
     except Exception:
         pass
+    # what the refresh left of the probe limit a background run's mapping shares with it
+    probe_left = _PROBE_LIMIT - (time.monotonic() - refreshing)
     # best effort, but one the cluster didn't answer ends the run
     if _ended(results, run, case_id, "the index refresh before the checks", "_refresh"):
         return results
@@ -431,11 +451,20 @@ def _enrich(client, case_id, on_progress, audit, deadline, write_deadline, run) 
 
     # An index made before triage recorded the value it judged would map it as text:
     # mapped before the first stamp write, each request within what is left of the
-    # tool call's limit; one with too little left isn't sent and is named not started.
+    # tool call's limit, or in a background run (no limit of its own) of what the
+    # refresh left of the probe limit; one with too little left isn't sent and is
+    # named not started, and the index keeps the mapping it had.
     from opensearch_mcp.mappings import put_stamp_fields
 
     value = {"triage.value": {"type": "keyword", "ignore_above": 8191}}
-    mapped = put_stamp_fields(client, None, every, value, limit=lambda: _write_limit(deadline))
+    probe_by = time.monotonic() + probe_left
+    mapped = put_stamp_fields(
+        client,
+        None,
+        every,
+        value,
+        limit=lambda: _write_limit(deadline) if deadline is not None else _probe_limit(probe_by),
+    )
     results["_mapped"] = mapped["failed"]
     if _ended(results, run, case_id, "mapping the checked-value field"):
         return results
