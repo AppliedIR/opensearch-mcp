@@ -209,6 +209,12 @@ def _guided(rec, guid):
 #     ProcessGuid {326e15a7-d96a-6b16-0a01-000000000600}
 #   and, in the parse only (no Windows render of it was taken), Security 4616,
 #   record 237: NewTime 2026-12-02T15:42:00.3560000Z, seven decimals as SystemTime
+# Every GUID in the eight records Windows rendered (wevtutil qe /f:RenderedXml:
+# Security 4625 and four 4739, Sysmon 12 twice and 13) is braced and lower case:
+# Provider Guid 8 of 8 (5 Security, 3 Sysmon); Correlation ActivityID 5 of 5
+# (Security; the Sysmon records' Correlation is empty); Sysmon ProcessGuid 3 of 3.
+# None carries a RelatedActivityID, and no PowerShell record was rendered.
+# pyevtx-rs gives the same fields, in the same form, for the same eight records.
 _PROV = "{0f1e2d3c-4b5a-6978-8796-a5b4c3d2e1f0}"
 _ACT = "{1c2d3e4f-5a6b-4c7d-8e9f-0a1b2c3d4e5f}"
 _CORR = {"#attributes": {"ActivityID": _ACT}}
