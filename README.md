@@ -46,8 +46,12 @@ Every parser produces:
 - Full provenance: `host.name`, `host.id`, `vhir.source_file`, `vhir.ingest_audit_id`, `vhir.content_hash`, `vhir.parse_method`, `pipeline_version`, and `vhir.original.path` and `vhir.original.sha256` when the ingest started from registered evidence
 - Proper `@timestamp` with timezone handling (local-time artifacts require `--source-timezone`)
 
-Evtx records are ECS-aligned. The record header gives `event.provider`, `event.action`, `event.outcome`, `log.level`,
-`winlog.keywords`, `winlog.task` and `winlog.opcode`. Each Security event with rows in
+Evtx records are ECS-aligned. The record header gives `event.provider`, `log.level`, `winlog.keywords` and
+`winlog.opcode`. In Security, Sysmon and PowerShell records `winlog.task` is the provider manifest's name for the
+record's task number, and `event.action` is
+that name too, except in Sysmon records, where it is the event's title (for example `Process creation`).
+`event.outcome` comes from the record's audit keywords, and in a Sysmon record without them from its event id.
+Each Security event with rows in
 `mappings/evtx_fields.tsv` takes its `user.*`, `user.target.*`, `user.effective.*`, `group.*`, `process.*` and
 `source.*` fields from those rows only: `user.*` is the account that acted, `user.target.*` the account acted on.
 `process.name` and `process.parent.name` are file names (`cmd.exe`); the paths are in `process.executable` and
