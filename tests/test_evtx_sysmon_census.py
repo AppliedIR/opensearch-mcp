@@ -203,8 +203,10 @@ KIND = {
     22: (["network"], ["connection", "protocol", "info"]),
     23: (["file"], ["deletion"]), 25: (["process"], ["change"]),
     26: (["file"], ["deletion"]), 27: (["file"], ["creation"]),
-    28: (["file"], ["creation"]), 29: (["file"], ["creation"]),
+    28: (["file"], ["deletion"]), 29: (["file"], ["creation"]),
 }  # fmt: skip
+# 27 blocks a file's creation and 28 a file's shredding, a delete (the Sysmon
+# page): the blocked action is each one's type, its failure the outcome
 
 
 @pytest.mark.parametrize("eid", sorted(SCHEMA), ids=[f"sysmon-{e}" for e in sorted(SCHEMA)])
@@ -430,8 +432,9 @@ def test_a_long_dns_answer_normalizes_quickly(results, seconds):
 
 # Sysmon writes 27 when it blocks an executable file's creation (the Sysmon
 # page): a file creation that failed (ECS event.outcome). 28, its sibling,
-# blocks a file shredding the same way: reasoned from the page, no 28 record
-# measured (a named limit). No other id records a result
+# blocks a file shredding, a deletion that failed, the same way: reasoned from
+# the page, no 28 record measured (a named limit). No other id records a
+# result
 @pytest.mark.parametrize("eid", [27, 28])
 def test_a_blocked_file_is_a_failure(eid):
     assert normalize_event(_record(eid)).get("event.outcome") == "failure"
