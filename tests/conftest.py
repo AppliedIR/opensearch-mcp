@@ -154,6 +154,23 @@ def _hosts_confirmed(request, monkeypatch):
     yield
 
 
+@pytest.fixture(autouse=True)
+def _stamp_fields_confirmed(request, monkeypatch):
+    """A triage run writes stamps only into the indices it confirmed have the checked
+    value mapped. Most stand-in clusters list no indices, so the run would confirm
+    none. Rows about something else run as if every index a stamp reaches were
+    confirmed: only that decision is replaced, and the mapping, its read of which
+    indices have the field already, and the stamp writes still run.
+    `@pytest.mark.stamp_gate` keeps the real decision."""
+    if request.node.get_closest_marker("stamp_gate"):
+        yield
+        return
+    from opensearch_mcp import ops
+
+    monkeypatch.setattr(ops.StampingClient, "_into_confirmed", lambda self, index: index)
+    yield
+
+
 @pytest.fixture
 def windows_tree(tmp_path):
     """Create a full Windows directory structure under tmp_path and return it."""

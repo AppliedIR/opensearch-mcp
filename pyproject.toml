@@ -58,4 +58,5 @@ markers = [
     "host_gate: the test keeps the real host-confirmation gate",
     "evidence_gate: the test keeps the real gate refusing input that doesn't trace FULL",
     "template_install: the test runs the real once-per-process template install",
+    "stamp_gate: the test keeps the real check of which indices a triage stamp may go into",
 ]

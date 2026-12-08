@@ -127,20 +127,54 @@ def _write_limit(by) -> dict:
 
 
 _PROBE_LIMIT = 10  # seconds a background run's index refresh and mapping take together
-_NOT_MAPPED = (
-    "not started: the index refresh used up the time it shares with this mapping, "
-    "so the triage value field wasn't mapped keyword on the case's indices"
-)
 
 
-def _probe_limit(by) -> dict:
-    """The request limit for a background run's mapping request: what the index
-    refresh left of the probe limit they share, ending `by` (a time.monotonic()
-    value). No deadline goes with it: a timeout there is the cluster not answering."""
+def _not_mapped(refresh_left: float) -> str:
+    """Why a background run's mapping request wasn't sent: what used up the time it
+    shares with the index refresh."""
+    used = (
+        "the index refresh used up"
+        if refresh_left < 1
+        else "the mapping's requests before it used up what the index refresh left of"
+    )
+    return (
+        f"not started: {used} the {_PROBE_LIMIT} s they share, so the triage value field "
+        "wasn't mapped keyword there; no stamp goes there this run, and the next run maps it"
+    )
+
+
+def _probe_limit(by, refresh_left: float) -> dict:
+    """The request limit for a background run's mapping request: what is left of the
+    probe limit it shares with the index refresh (`refresh_left` of it after the
+    refresh), ending `by` (a time.monotonic() value). No deadline goes with it: a
+    timeout there is the cluster not answering."""
     left = by - time.monotonic()
     if left < 1:
-        raise TimeoutError(_NOT_MAPPED)
+        raise TimeoutError(_not_mapped(refresh_left))
     return {"request_timeout": TimeLeft(left)}
+
+
+def _unstamped(withheld, why: str | None = None) -> dict:
+    """The run's entry for the case's indices (or index expressions, when none could
+    be listed) it sent no stamp to: their checked-value field wasn't confirmed mapped
+    keyword, and a stamp would have mapped it as text. `why`: what kept the run from
+    confirming any index."""
+    names = sorted(withheld)
+    what = (
+        f"{why}, so it couldn't confirm the triage value field is mapped keyword on the "
+        "indices named here, and wrote no stamp to them"
+        if why
+        else f"{len(names)} of the case's indices got no stamp this run: their triage "
+        "value field couldn't be mapped keyword this run (each one's reason is in _mapped)"
+    )
+    return {
+        "status": "incomplete",
+        "indices": names,
+        "reason": (
+            f"{what}. A stamp into an index without that mapping would map the field as "
+            "text for good. A later run stamps each of them once it's mapped"
+        ),
+    }
 
 
 def _cut(by, e: Exception) -> str | None:
@@ -347,8 +381,12 @@ def enrich_remote(
 
     Returns dict with counts per artifact type.
     """
+    held: list = []  # the run's stamping client, once made
     with watch_run() as run:
-        return _enrich(client, case_id, on_progress, audit, deadline, write_deadline, run)
+        results = _enrich(client, case_id, on_progress, audit, deadline, write_deadline, run, held)
+    if held and held[0].withheld and isinstance(results, dict):
+        results["_unstamped"] = _unstamped(held[0].withheld, held[0].unconfirmed)
+    return results
 
 
 def unfinished(results: dict) -> tuple[dict[str, str], dict[str, str]]:
@@ -369,8 +407,8 @@ def unfinished(results: dict) -> tuple[dict[str, str], dict[str, str]]:
     return failed, incomplete
 
 
-def _enrich(client, case_id, on_progress, audit, deadline, write_deadline, run) -> dict:
-    """enrich_remote's run, watched by `run`."""
+def _enrich(client, case_id, on_progress, audit, deadline, write_deadline, run, held) -> dict:
+    """enrich_remote's run, watched by `run`; its stamping client is put in `held`."""
     from opensearch_mcp import ops
     from opensearch_mcp.case_scope import CaseScopeError, ScopeTimeLimit, scope_of
 
@@ -388,7 +426,8 @@ def _enrich(client, case_id, on_progress, audit, deadline, write_deadline, run) 
         )  # fmt: skip
     except ops.NoEntry as e:
         return {"error": f"Not enriched: {e}"}
-    client = ops.StampingClient(client, ref)
+    client = ops.StampingClient(client, ref)  # stamps only indices the mapping confirms
+    held.append(client)
     case_ix = _CaseIndices(case_id, client)
     results: dict = {"_reference_op": ref}
 
@@ -453,7 +492,9 @@ def _enrich(client, case_id, on_progress, audit, deadline, write_deadline, run) 
     # mapped before the first stamp write, each request within what is left of the
     # tool call's limit, or in a background run (no limit of its own) of what the
     # refresh left of the probe limit; one with too little left isn't sent and is
-    # named not started, and the index keeps the mapping it had.
+    # named not started, and the index keeps the mapping it had. Only the indices
+    # without it are mapped, so the ones mapped drop out of the next run's work. The
+    # stamps go only into the indices it confirms: mapped now, or mapped already.
     from opensearch_mcp.mappings import put_stamp_fields
 
     value = {"triage.value": {"type": "keyword", "ignore_above": 8191}}
@@ -463,9 +504,17 @@ def _enrich(client, case_id, on_progress, audit, deadline, write_deadline, run) 
         None,
         every,
         value,
-        limit=lambda: _write_limit(deadline) if deadline is not None else _probe_limit(probe_by),
+        limit=lambda: (
+            _write_limit(deadline) if deadline is not None else _probe_limit(probe_by, probe_left)
+        ),
+        lacking=True,
     )
     results["_mapped"] = mapped["failed"]
+    client.confirm(
+        mapped["listed"],
+        set(mapped["present"]) | set(mapped["patched"]),
+        mapped.get("unconfirmed"),
+    )
     if _ended(results, run, case_id, "mapping the checked-value field"):
         return results
 

@@ -373,7 +373,7 @@ class _Limited:
 
 
 def put_stamp_fields(
-    client, audit=None, indices: str = "", props=None, limit=dict, mark_cut=False
+    client, audit=None, indices: str = "", props=None, limit=dict, mark_cut=False, lacking=False
 ) -> dict[str, Any]:
     """Map the stamp's fields `keyword` on the open indices of one case,
     `indices` (`case-<c12>-*`, the run's; none when ""), one put_mapping each
@@ -381,8 +381,12 @@ def put_stamp_fields(
     `audit` is given. `props` maps other fields instead. `limit()` gives each
     request's own limit; one it raises for isn't sent, and fails with its reason.
     `mark_cut` marks a timed-out index to be tried again, and names the time
-    limit's cut (_Limited.failed); the server's install sets it when given a limit."""
-    results: dict[str, Any] = {"patched": [], "failed": []}
+    limit's cut (_Limited.failed); the server's install sets it when given a limit.
+    `lacking`: first read which indices map every field already (`present`), and
+    map only the others. `listed`: the indices found. With `lacking`, `unconfirmed`
+    says why no index could be confirmed when the listing failed, named none, or the
+    read failed: then none is mapped."""
+    results: dict[str, Any] = {"patched": [], "failed": [], "listed": [], "present": []}
     if not indices:
         return results
     props = props or {f: HOST_KEY_FIELDS[f] for f in STAMP_FIELDS}
@@ -392,9 +396,33 @@ def put_stamp_fields(
                                   expand_wildcards="open", **limited())  # fmt: skip
     except Exception as e:
         results["failed"].append(limited.failed(indices, e, mark_cut))
-        rows = []
+        rows = None
     names = [r.get("index") for r in rows if isinstance(r, dict)] if isinstance(rows, list) else []
-    for index in sorted(n for n in names if n):
+    results["listed"] = sorted(n for n in names if n)
+    if lacking and not results["listed"]:
+        results["unconfirmed"] = (
+            "the run couldn't list the case's indices"
+            if rows is None
+            else "the case's index listing named no index"
+        )
+    if lacking and results["listed"]:
+        try:
+            got = client.indices.get_field_mapping(index=indices, fields=",".join(props),
+                                                   **limited())  # fmt: skip
+        except Exception as e:
+            logger.warning("put_stamp_fields: reading %s's fields failed: %s", indices, e)
+            results["failed"].append(limited.failed(indices, e, mark_cut))
+            results["unconfirmed"] = (
+                f"the run couldn't read which of the case's indices have the field mapped ({e})"
+            )
+            got = None
+        if isinstance(got, dict):
+            results["present"] = [
+                n for n in results["listed"]
+                if all(f in ((got.get(n) or {}).get("mappings") or {}) for f in props)
+            ]  # fmt: skip
+    unread = "unconfirmed" in results  # none is mapped: which ones lack it isn't known
+    for index in [n for n in results["listed"] if n not in results["present"] and not unread]:
         try:
             client.indices.put_mapping(index=index, body={"properties": props}, **limited())
             results["patched"].append(index)

@@ -18,6 +18,7 @@ Entries use the field contract the audit's readers share:
 from __future__ import annotations
 
 import contextlib
+import fnmatch
 import hashlib
 import json
 import os
@@ -729,16 +730,68 @@ _SETS_TRIAGE = re.compile(r"ctx\._source\['triage\.(?!op_id')\w+'\]\s*=(?!=)")
 _STAMP = "ctx._source['triage.op_id'] = params.op_id; "
 
 
+def reaches(expression: str, name: str) -> bool:
+    """Whether an index expression reaches the index `name`: its parts in order, a
+    `-` part leaving out what it matches, as OpenSearch reads them."""
+    hit = False
+    for part in str(expression).split(","):
+        part = part.strip()
+        if part.startswith("-"):
+            hit = hit and not fnmatch.fnmatchcase(name, part[1:])
+        elif part and fnmatch.fnmatchcase(name, part):
+            hit = True
+    return hit
+
+
+# What a stamp write sent to no index answers: nothing matched, nothing written.
+_NOTHING_WRITTEN = {"total": 0, "updated": 0, "failures": [], "version_conflicts": 0}
+
+
 class StampingClient:
     """An OpenSearch client whose update_by_query scripts stamp `triage.op_id`,
     the enrichment step, wherever they set a `triage.*` field: just before
-    each such assignment, so a record the script leaves alone isn't stamped."""
+    each such assignment, so a record the script leaves alone isn't stamped.
+
+    Such a write (a stamp) goes only into indices whose checked-value field is
+    mapped: the run `confirm`s them, among the case's indices it listed. A stamp
+    into an index with no mapping for the field would map it dynamically as text,
+    for good. A write reaching a listed index not confirmed is sent to the
+    confirmed ones it reaches alone, named by name, or to none, and that index is
+    kept in `withheld`. Until the run confirms any, no stamp is sent."""
 
     def __init__(self, client, op_id: str):
         self._client, self.op_id = client, op_id
+        self._listed: list[str] = []
+        self._confirmed: set[str] = set()
+        self.withheld: set[str] = set()  # indices (or expressions) a stamp left out this run
+        self.unconfirmed: str | None = None  # what kept the run from confirming any
 
     def __getattr__(self, name):
         return getattr(self._client, name)
+
+    def confirm(self, listed, confirmed, unconfirmed: str | None = None) -> None:
+        """The case's indices the run listed, and those among them whose checked-value
+        field is mapped (by the run, or already); `unconfirmed`, what kept the run from
+        confirming any (the listing or the read of the fields failed)."""
+        self._listed, self._confirmed = list(listed), set(confirmed)
+        self.unconfirmed = unconfirmed
+
+    def _into_confirmed(self, index: str) -> str | None:
+        """The index expression a stamp is sent to: `index` itself when every listed
+        index it reaches is confirmed (an index made after the listing gets the field
+        from its template); else the confirmed ones it reaches, by name; None when
+        it reaches none of them, or nothing is confirmed yet: then what it reaches is
+        kept in `withheld`, or `index` itself when it reaches no listed index."""
+        reached = [n for n in self._listed if reaches(index, n)]
+        left_out = [n for n in reached if n not in self._confirmed]
+        if not self._confirmed:
+            self.withheld.update(reached or [index])
+            return None
+        self.withheld.update(left_out)
+        if not left_out:
+            return index
+        kept = [n for n in reached if n in self._confirmed]
+        return ",".join(kept) if kept else None
 
     def update_by_query(self, *args, **kw):
         body = kw.get("body")
@@ -749,6 +802,12 @@ class StampingClient:
             stamped = _SETS_TRIAGE.sub(lambda m: _STAMP + m.group(0), source)
             script = {**script, "params": params, "source": stamped}
             kw["body"] = {**body, "script": script}
+            if args:  # the index, given by position
+                kw["index"], args = args[0], args[1:]
+            index = self._into_confirmed(kw.get("index", ""))
+            if index is None:
+                return dict(_NOTHING_WRITTEN)
+            kw["index"] = index
         return self._client.update_by_query(*args, **kw)
 
 
