@@ -678,7 +678,10 @@ _CI_NO_APP = _CI_FULL.replace("        Host Application = x\r\n", "")
 _CI_HEAD_USER = _CI_FULL.replace(
     "        Host Name = ConsoleHost\r\n", "        Host Name = h\r\n        User = EVIL\\x\r\n"
 )
-_CI_NOT_WHOLE = [_CI_MISSING, _CI_SWAPPED, _CI_EXTRA, _CI_PLANT_DROP, _CI_USER_DROP, _CI_NO_APP]
+# a User line before the command line in a block missing one of the eleven
+_CI_HEAD_USER_MISSING = _CI_HEAD_USER.replace(_CI_DROP, "")
+_CI_NOT_WHOLE = [_CI_MISSING, _CI_SWAPPED, _CI_EXTRA, _CI_PLANT_DROP, _CI_USER_DROP, _CI_NO_APP,
+                 _CI_HEAD_USER_MISSING]  # fmt: skip
 
 
 def _ci_rest(block):
@@ -797,6 +800,11 @@ TRANSFORMS = [
     # come from the block's own lines
     ("ctx:User", _CI_HEAD_USER, "EXAMPLE\\user"), ("ctx:User|name", _CI_HEAD_USER, "user"),
     ("ctx:Host Name", _CI_HEAD_USER, "h"),
+    # that line in a block missing one of the eleven: no user, the command line
+    # runs to the block's end
+    ("ctx:User|name", _CI_HEAD_USER_MISSING, None),
+    ("ctx:Host Name", _CI_HEAD_USER_MISSING, "h"),
+    ("ctx:Host Application", _CI_HEAD_USER_MISSING, _ci_rest(_CI_HEAD_USER_MISSING)),
     # a remote session's value: only when the block names a Connected User
     ("ctx_remote:User", _ci(), None),
     ("ctx_remote:User", _ci(connected="EXAMPLE\\admin"), "EXAMPLE\\user"),

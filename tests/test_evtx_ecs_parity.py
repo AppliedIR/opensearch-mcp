@@ -1137,8 +1137,13 @@ _CTX_TAIL_FIELDS = {"powershell.engine.version", "powershell.runspace_id",
                     "powershell.pipeline_id", "powershell.command.name",
                     "powershell.command.type", "event.sequence", "powershell.id", "user.name",
                     "user.domain", "related.user", *_P4103_REMOTE_WANT}  # fmt: skip
+# a User line before the command line in a block missing one of the eleven
+_CTX_HEAD_USER_MISSING = _CTX_MISSING.replace(
+    "        Host ID", "        User = EVIL\\x\r\n        Host ID"
+)
 _CTX_VARIED = {"missing": _CTX_MISSING, "swapped": _CTX_SWAPPED, "extra": _CTX_EXTRA,
-               "user-drop": _CTX_USER_DROP, "no-app": _CTX_NO_APP}  # fmt: skip
+               "user-drop": _CTX_USER_DROP, "no-app": _CTX_NO_APP,
+               "head-user-missing": _CTX_HEAD_USER_MISSING}  # fmt: skip
 for _name, _ctx in _CTX_VARIED.items():
     _rec4103 = _ps(4103, {"ContextInfo": _ctx, "UserData": "", "Payload": _INVOKED})
     _rest = _ctx.replace("\r\n", "\n").rstrip().partition("Host Application = ")[2] or None
