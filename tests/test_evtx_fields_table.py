@@ -106,6 +106,7 @@ _TYPES = {4723: ["user", "change"], 4767: ["user", "change"], 4781: ["user", "ch
           4735: ["group", "change"], 4764: ["group", "change"]}  # fmt: skip
 _IDS = (4611, 4616, 4624, 4625, 4634, 4647, 4648, 4672, 4697, 4719, 4720, 4722, 4724, 4725,
         4726, 4728, 4732, 4738, 4756, 4768, 4769, 4798, 4907, 5140, 5379)  # fmt: skip
+_CONST_IDS = (4717, 4718, 4902, 5024, 5033, 5382, 4826, 5058, 5059, 5061, 6417)
 
 PAYLOADS = {
     # a process created under the creator's own token: no target account
@@ -165,6 +166,13 @@ RECORDS = {
     # a logon with no subject user information (MSL4624: the NULL SID), its name
     # the placeholder "-"
     "S4624": _record(4624, {**FULL, "SubjectUserName": "-"}),
+    # ids no payload field is read from: each takes a constant or nothing
+    **{f"N{eid}": _record(eid, {}) for eid in _CONST_IDS},
+}
+# the event logging service shut down (MSL1100): an empty UserData element
+U1100 = _record(1100, None, provider=EVENTLOG)
+U1100["Event"]["UserData"] = {
+    "ServiceShutdown": {"#attributes": {"xmlns": "http://example.test/ns"}}
 }
 # a log cleared: its fields are in UserData
 U1102 = _record(1102, None, provider=EVENTLOG)
@@ -177,7 +185,7 @@ U1102["Event"]["UserData"] = {
         "SubjectLogonId": "0x1111111",
     }
 }
-ALL = {**RECORDS, "U1102": U1102}  # fmt: skip
+ALL = {**RECORDS, "U1102": U1102, "U1100": U1100}  # fmt: skip
 
 ROWS = [
     ("d-name", "R688D", "user.name", "alice"),
@@ -321,6 +329,22 @@ CATEGORISED = [
     ("F5379", ["iam"], ["user", "info"]),
     ("C4778", ["session"], ["start"]),
     ("C4779", ["session"], ["end"]),
+    # the provider's message for each (MAN-SEC; MSL1100) and the types ECS817-E
+    # expects for its category: system security access granted to an account,
+    # removed from one, the per-user audit policy table created
+    ("N4717", ["iam", "configuration"], ["admin", "change"]),
+    ("N4718", ["iam", "configuration"], ["admin", "deletion"]),
+    ("N4902", ["iam", "configuration"], ["admin", "creation"]),
+    # the Windows Firewall service, then its driver, started
+    ("N5024", ["process"], ["start"]),
+    ("N5033", ["driver"], ["start"]),
+    # vault credentials read: a user's, changing nothing
+    ("N5382", ["iam"], ["user", "info"]),
+    # the event logging service shut down
+    ("U1100", ["process"], ["end"]),
+    # boot configuration loaded, key file and migration operations, a cryptographic
+    # operation, the FIPS self-tests: no category or type
+    *((f"N{eid}", [], []) for eid in (4826, 5058, 5059, 5061, 6417)),
 ]  # fmt: skip
 # each id whose Microsoft page names the subject and its logon id
 ROWS += [
