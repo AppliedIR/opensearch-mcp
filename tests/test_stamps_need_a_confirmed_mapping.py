@@ -16,12 +16,16 @@ field maps it text, as OpenSearch's dynamic mapping does."""
 from __future__ import annotations
 
 from fnmatch import fnmatch
+from unittest.mock import patch
 
 import pytest
-from opensearchpy.exceptions import RequestError
+from opensearchpy.exceptions import ConnectionError, ConnectionTimeout, RequestError
 from test_triage_every_value import Mapped, _background, gateway  # noqa: F401
 
+from opensearch_mcp import server as srv
 from opensearch_mcp import triage_remote as tr
+
+pytestmark = pytest.mark.stamp_gate  # the real check of which indices a stamp may go into
 
 CONFLICT = "mapper [triage.value] cannot be changed from type [text] to [keyword]"
 
@@ -137,3 +141,53 @@ def test_an_old_index_s_checked_value_is_never_mapped_as_text(old_indices):
     _background(cluster)
     assert "text" not in cluster.mappings.values(), cluster.mappings
     assert all(not reached for _, reached, _ in cluster.writes), cluster.writes
+
+
+def _listing_fails(cluster):
+    cluster.cat.indices.side_effect = ConnectionError("N/A", "connection refused", None)
+
+
+def _listing_names_none(cluster):
+    cluster.cat.indices.side_effect = lambda **kw: cluster._log("list", kw, [])
+
+
+def _field_read_fails(cluster):
+    cluster.indices.get_field_mapping.side_effect = ConnectionTimeout("TIMEOUT", "timed out", None)
+
+
+def _status(route, cluster):
+    """The run's status, as the tool call or the post-ingest run reports it, and its
+    results."""
+    if route == "tool":
+        with patch.object(srv, "_get_os", return_value=cluster):
+            resp = srv.idx_enrich_triage(case_id="c1")
+        return resp["status"], resp["details"]
+    res = _background(cluster)
+    failed, incomplete = tr.unfinished(res)
+    return ("incomplete" if failed or incomplete else "complete"), res
+
+
+@pytest.mark.parametrize("route", ["tool", "background"])
+@pytest.mark.parametrize(
+    "unanswered, named",
+    [
+        (_listing_fails, "couldn't list"),
+        (_listing_names_none, "named no index"),
+        (_field_read_fails, "couldn't read"),
+    ],
+    ids=["the listing fails", "the listing names none", "the field read fails"],
+)
+def test_a_run_that_cannot_confirm_any_index_says_incomplete_and_why(
+    old_indices, route, unanswered, named
+):
+    """When the cluster doesn't answer which indices there are, or which of them
+    have the checked value mapped, the run confirms none: it writes no stamp, and
+    says incomplete, naming what it couldn't learn, never complete."""
+    cluster = old_indices(5, 0.3, 1)
+    unanswered(cluster)
+    status, res = _status(route, cluster)
+    assert all(not reached for _, reached, _ in cluster.writes), cluster.writes
+    assert "text" not in cluster.mappings.values(), cluster.mappings
+    assert status == "incomplete", res
+    assert res["_unstamped"]["status"] == "incomplete", res.get("_unstamped")
+    assert named in res["_unstamped"]["reason"], res["_unstamped"]
