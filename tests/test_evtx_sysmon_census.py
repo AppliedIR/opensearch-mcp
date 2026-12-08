@@ -310,6 +310,31 @@ def test_a_network_connection_names_its_protocol(name, want):
     assert normalize_event(_record(3, DestinationPortName=name)).get("network.protocol") == want
 
 
+# Signed (6, 7) says whether the file has a signature, SignatureStatus whether
+# it verified. ECS code_signature.valid is a signature verified against the
+# file's content (ECS code_signature.yml): true only when Signed is true and
+# SignatureStatus is Valid; a signature that failed, or no signature, is false
+SIGNATURES = [
+    ("true", "Valid", True),
+    ("true", "Invalid", False),
+    ("true", "Expired", False),
+    ("false", "Valid", False),
+    ("false", "-", False),
+    ("-", "Valid", None),
+]
+
+
+@pytest.mark.parametrize("eid", [6, 7])
+@pytest.mark.parametrize("signed, status, want", SIGNATURES)
+def test_a_signature_is_valid_only_when_it_verified(eid, signed, status, want):
+    doc = normalize_event(_record(eid, Signed=signed, SignatureStatus=status))
+    status = None if status == "-" else status
+    assert (doc.get("file.code_signature.valid"), doc.get("file.code_signature.status")) == (
+        want,
+        status,
+    )
+
+
 # PipeName (17, 18) is the pipe's name, kept as Sysmon writes it, leading and
 # inner backslashes included; "<Anonymous Pipe>" is Sysmon's placeholder for
 # a pipe without a name, so it names no file (the raw value stays in event_data)
