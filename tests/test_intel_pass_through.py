@@ -144,6 +144,7 @@ class TestWhatAnEntryHolds:
         assert not [d for d in docs.values() if "threat_intel.verdict" in d]
 
 
+@pytest.mark.integration
 def test_two_ssdeeps_differing_only_in_case_are_two_entries(os_client, quick):
     """Entries are keyed on the exact lookup form: an SSDEEP's case carries
     meaning, so two that differ only in case are two IOCs."""
