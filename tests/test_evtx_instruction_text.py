@@ -97,7 +97,7 @@ PLAIN_ECS |= {
     "file.hash.md5", "file.hash.sha256", "file.pe.imphash", "file.pe.company",
     "file.pe.description", "file.pe.file_version", "file.pe.original_file_name",
     "file.pe.product", "file.code_signature.valid", "file.code_signature.subject_name",
-    "file.code_signature.status",
+    "file.code_signature.status", "network.direction",
 }  # fmt: skip
 EXPLAINED |= {
     "sysmon.file.archived": "sysmon.file.archived",

@@ -415,7 +415,8 @@
         "file.code_signature.subject_name": {"type": "keyword", "ignore_above": 8191},
         "file.code_signature.status": {"type": "keyword", "ignore_above": 8191},
         "sysmon.file.archived": {"type": "boolean"},
-        "sysmon.file.is_executable": {"type": "boolean"}
+        "sysmon.file.is_executable": {"type": "boolean"},
+        "network.direction": {"type": "keyword", "ignore_above": 8191}
       }
     }
   },

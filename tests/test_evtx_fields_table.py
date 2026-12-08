@@ -1249,4 +1249,5 @@ ECS_NEW += [
     "file.pe.description", "file.pe.file_version", "file.pe.original_file_name",
     "file.pe.product", "file.code_signature.valid", "file.code_signature.subject_name",
     "file.code_signature.status", "sysmon.file.archived", "sysmon.file.is_executable",
+    "network.direction",
 ]  # fmt: skip
