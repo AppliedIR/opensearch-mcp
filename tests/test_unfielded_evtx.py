@@ -378,10 +378,17 @@ REAL = [Path(p) for p in os.environ.get("VHIR_TEST_EVTX", "").split(os.pathsep) 
 
 
 def _keys(src: dict, prefix: str = ""):
-    """The fields a record writes (an empty object writes none)."""
+    """The fields a record writes (an empty object writes none; a list of
+    objects writes its objects' fields, as an object field maps it)."""
     for k, v in src.items():
         if isinstance(v, dict):
             yield from _keys(v, f"{prefix}{k}.")
+        elif isinstance(v, list) and any(isinstance(i, dict) for i in v):
+            for i in v:
+                if isinstance(i, dict):
+                    yield from _keys(i, f"{prefix}{k}.")
+                else:
+                    yield prefix + k
         else:
             yield prefix + k
 

@@ -739,7 +739,7 @@ class TestVol3:
 
         assert len(TIER_1) == 8  # netscan moved to tier 2
         assert len(TIER_2) == 17
-        assert len(TIER_3) == 26
+        assert len(TIER_3) == 24  # hashdump and vadinfo left tier 3
         assert "windows.pslist" in TIER_1
         assert "windows.malfind" in TIER_3
         assert "windows.malfind" not in TIER_1
@@ -770,12 +770,21 @@ class TestVol3:
         assert id1 == id2
 
     def test_vol3_doc_id_different_source(self):
+        """Two images, each its own evidence unit as an ingest opens it, never
+        share an id, even under one file name; one image's id is stable."""
+        from opensearch_mcp import write_context as wc
         from opensearch_mcp.parse_memory import _vol3_doc_id
 
         record = {"PID": 4, "CreateTime": "2023-01-15T10:00:00Z"}
-        id1 = _vol3_doc_id("idx", "windows.pslist", record, "mem1.raw")
-        id2 = _vol3_doc_id("idx", "windows.pslist", record, "mem2.raw")
-        assert id1 != id2
+        case = wc.case_dir_for("test-case")
+        ids = {}
+        for locator in ("evidence/host-a/memory.raw", "evidence/host-b/memory.raw"):
+            unit = wc.open_unit(case, locator, "TEST-HOST", source="test")
+            with wc.writing(unit):
+                ids[locator] = _vol3_doc_id("idx", "windows.pslist", record, "memory.raw")
+                again = _vol3_doc_id("idx", "windows.pslist", record, "memory.raw")
+            assert again == ids[locator]
+        assert len(set(ids.values())) == 2
 
     def test_handle_type_filtering(self):
         from opensearch_mcp.parse_memory import _HANDLE_TYPES_KEEP
