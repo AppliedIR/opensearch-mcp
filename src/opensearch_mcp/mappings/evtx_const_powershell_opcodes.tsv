@@ -1,0 +1,19 @@
+code	text	cite
+1	Start	MAN-PS
+2	Stop	MAN-PS
+10	Open (async)	MAN-PS
+11	Close (Async)	MAN-PS
+12	connect	MAN-PS
+13	Disconnect	MAN-PS
+14	Negotiate	MAN-PS
+15	On create calls	MAN-PS
+16	to be used when an object is constructed	MAN-PS
+17	To be used when an object is disposed	MAN-PS
+18	To be used when an event handler is raised	MAN-PS
+19	To be used when an exception is raised	MAN-PS
+20	To be used when operation is just executing a method	MAN-PS
+21	Send (Async)	MAN-PS
+22	Receive (Async)	MAN-PS
+23	Rehydration	MAN-PS
+24	Serialization settings	MAN-PS
+25	Shutting down	MAN-PS

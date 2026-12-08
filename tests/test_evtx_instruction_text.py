@@ -103,6 +103,18 @@ EXPLAINED |= {
     "sysmon.file.archived": "sysmon.file.archived",
     "sysmon.file.is_executable": "sysmon.file.is_executable",
 }
+# the PowerShell ids' own fields: a remote session's accounts in their ECS place
+PLAIN_ECS |= {
+    "event.sequence", "source.user.name", "source.user.domain", "destination.user.name",
+    "destination.user.domain",
+}  # fmt: skip
+EXPLAINED |= {
+    "powershell.id": "powershell.id",
+    "powershell.command.name": "powershell.command.name",
+    "powershell.command.type": "powershell.command.type",
+    "powershell.command.value": "powershell.command.value",
+    "powershell.command.invocation_details": "powershell.command.invocation_details",
+}
 
 ECS_SENTENCE = "Other fields this version adds keep their ECS meanings."
 

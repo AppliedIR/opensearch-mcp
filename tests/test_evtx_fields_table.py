@@ -1359,3 +1359,9 @@ ECS_NEW += [
     "file.code_signature.status", "sysmon.file.archived", "sysmon.file.is_executable",
     "network.direction", "dns.answers",
 ]  # fmt: skip
+# the PowerShell ids' own fields
+ECS_NEW += [
+    "powershell.id", "powershell.command.name", "powershell.command.type",
+    "powershell.command.value", "powershell.command.invocation_details", "event.sequence",
+    "source.user.name", "source.user.domain", "destination.user.name", "destination.user.domain",
+]  # fmt: skip

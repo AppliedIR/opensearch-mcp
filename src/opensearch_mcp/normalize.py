@@ -71,29 +71,30 @@ def _kv_name(line: str) -> str | None:
     return name.strip() if sep else None
 
 
-def _kv_block(text: str) -> dict:
+def _kv_block(text: str, spans=_KV_SPANS, ends=_KV_TAIL) -> dict:
     """Each key of a block of Key=Value lines, the shape PowerShell writes its
     host and context details in, to its value: the first line whose name,
     before its first "=", is the key. A block naming the host's command line
-    (HostApplication, which can span lines) is read from its end: when its last
-    lines are the eight it ends with (_KV_TAIL), the command line runs from its
-    own line up to them. Otherwise the command line is the rest of the block,
-    and the eight have no value. So no line inside the command line ends it or
-    names a field, whatever key it names. Linear in the block's size."""
+    (one of `spans`: HostApplication, which can span lines) is read from its
+    end: when its last lines are the ones it ends with (`ends`: _KV_TAIL's
+    eight), the command line runs from its own line up to them. Otherwise the
+    command line is the rest of the block, and those lines have no value. So
+    no line inside the command line ends it or names a field, whatever key it
+    names. Linear in the block's size."""
     lines = text.rstrip().split("\n")
     names = [_kv_name(line) for line in lines]
-    span = next((i for i, n in enumerate(names) if n in _KV_SPANS), None)
+    span = next((i for i, n in enumerate(names) if n in spans), None)
     out: dict = {}
     for name, line in zip(names[:span], lines[:span]):
         if name is not None and name not in out:
             out[name] = line.partition("=")[2].strip() or None
     if span is None:
         return out
-    tail = len(lines) - len(_KV_TAIL)
-    whole = tail > span and names[tail:] == _KV_TAIL
+    tail = len(lines) - len(ends)
+    whole = tail > span and names[tail:] == ends
     value = "\n".join(lines[span : tail if whole else len(lines)]).partition("=")[2]
     out.setdefault(names[span], value.strip() or None)
-    for name, line in zip(_KV_TAIL, lines[tail:] if whole else []):
+    for name, line in zip(ends, lines[tail:] if whole else []):
         out.setdefault(name, line.partition("=")[2].strip() or None)
     return out
 
@@ -101,6 +102,35 @@ def _kv_block(text: str) -> dict:
 def _kv(key: str, value) -> str | None:
     """The value of `key` in a Key=Value block (`_kv_block`)."""
     return _kv_block(str(value)).get(key)
+
+
+# Microsoft-Windows-PowerShell's ContextInfo (events 4100 and 4103): "Key = Value"
+# lines, CRLF ends, the host's command line (Host Application, which can span
+# lines) the fifth, and these eleven lines, one each, after it (measured: every
+# captured 4100 and 4103 record)
+_CONTEXT_SPANS = frozenset({"Host Application"})
+_CONTEXT_INFO_TAIL = ["Engine Version", "Runspace ID", "Pipeline ID", "Command Name",
+                      "Command Type", "Script Name", "Command Path", "Sequence Number",
+                      "User", "Connected User", "Shell ID"]  # fmt: skip
+
+
+def _context_info(value) -> dict:
+    """Each key of a ContextInfo block to its value, read as `_kv_block` reads
+    a block, its line ends as LF first."""
+    text = str(value).replace("\r\n", "\n")
+    return _kv_block(text, _CONTEXT_SPANS, _CONTEXT_INFO_TAIL)
+
+
+def _ctx(key: str, value) -> str | None:
+    """The value of `key` in a ContextInfo block."""
+    return _context_info(value).get(key)
+
+
+def _ctx_remote(key: str, value) -> str | None:
+    """The value of `key` in a ContextInfo block whose Connected User is set
+    (a remote session's command), else None."""
+    block = _context_info(value)
+    return block.get(key) if block.get("Connected User") else None
 
 
 # the lines Windows PowerShell's pipeline context block (event 800) writes, one
@@ -317,6 +347,38 @@ def _utc_time(payload) -> str | None:
     return value.replace(" ", "T") + "Z"
 
 
+# A pipeline detail line: its kind, the command it is about in parentheses, its
+# text after ": " (measured: CommandInvocation, ParameterBinding and
+# TerminatingError lines in 4103 Payload and 800's third item)
+_DETAIL_LINE = re.compile(r"([A-Za-z]+)\((.*?)\): (.*)")
+# a ParameterBinding line's text: the parameter's name, then its value
+_BOUND = re.compile(r'name="(.*?)"; value="(.*)"')
+
+
+def _invocation_details(value) -> list[dict] | None:
+    """A pipeline's detail lines as a list, one object per line, blank lines
+    skipped: a line of a kind is its type, related_command and value (the text,
+    one pair of surrounding quotes removed), and a parameter binding's name; a
+    line of no kind is its value alone. No line gives None."""
+    details = []
+    for line in str(value).replace("\r\n", "\n").split("\n"):
+        if not line.strip():
+            continue
+        kind = _DETAIL_LINE.fullmatch(line)
+        if kind is None:
+            details.append({"value": line})
+            continue
+        item = {"type": kind[1], "related_command": kind[2]}
+        text, bound = kind[3], _BOUND.fullmatch(kind[3])
+        if bound:
+            item.update(name=bound[1], value=bound[2])
+        else:
+            quoted = len(text) >= 2 and text[0] == text[-1] == '"'
+            item["value"] = text[1:-1] if quoted else text
+        details.append(item)
+    return details or None
+
+
 # What a row's transform makes of a source value; None means no value
 _TRANSFORMS = {
     "none": lambda v: v,
@@ -344,13 +406,14 @@ _TRANSFORMS = {
     # a connection it initiated is egress, one it accepted ingress
     "direction": lambda v: {"true": "egress", "false": "ingress"}.get(str(v).strip().lower()),
     "port": _port,  # reads the record's IpAddress too
+    "invocation_details": _invocation_details,
     "const": None,  # the row's sources are the value, always a list
 }
 # A DOMAIN\name split's two halves come from one source: the first the record
 # has. A half that source lacks is absent, never taken from the next source.
 _ONE_SOURCE = (_TRANSFORMS["name"], _TRANSFORMS["domain"])
 # The transforms a row names with a parameter, as name:parameter
-_PARAMETERISED = {"kv": _kv, "hashes": _hash}
+_PARAMETERISED = {"kv": _kv, "hashes": _hash, "ctx": _ctx, "ctx_remote": _ctx_remote}
 # The transforms that also read the record's other items: kvctx (800's context
 # block, read against the pipeline's command line, the first item)
 _RECORD_PARAMETERISED = {"kvctx": lambda key, v, record: _kv_context(key, v, record.get("param1"))}
@@ -444,9 +507,26 @@ def _transform(name: str):
     """The function a row's transform cell names, or None for const; raises
     KeyError on a name that isn't one, a parameter that is empty or has
     spaces around it, or a constant table that isn't there (ValueError on
-    one it can't trust)."""
+    one it can't trust). Steps joined by "|" apply in order, each to what the
+    one before it made, None ending them; only the first may read the record
+    or be const's."""
     if name in _TRANSFORMS:
         return _TRANSFORMS[name]
+    if "|" in name:
+        first, *rest = [_transform(step) for step in name.split("|")]
+        if first is None or any(s is None or s in _TAKES_RECORD for s in rest):
+            raise KeyError(name)
+
+        def then(value):
+            for step in rest:
+                value = None if value is None else step(value)
+            return value
+
+        if first in _TAKES_RECORD:
+            composed = lambda v, record: then(first(v, record))  # noqa: E731
+            _TAKES_RECORD.add(composed)
+            return composed
+        return lambda v: then(first(v))
     kind, sep, param = name.partition(":")
     if not sep or not param or param != param.strip():
         raise KeyError(name)
@@ -580,6 +660,14 @@ _FIELDS = load_fields_table(_MAPPINGS / "evtx_fields.tsv")
 _KEYWORD_NAMES = load_constant_table(_MAPPINGS / "evtx_const_keywords.tsv", _code)
 _LEVEL_NAMES = load_constant_table(_MAPPINGS / "evtx_const_levels.tsv", _code)
 _OPCODE_NAMES = load_constant_table(_MAPPINGS / "evtx_const_opcodes.tsv", _code)
+# A provider whose manifest names its own opcodes: Windows renders an opcode as its
+# message there, the generic names for the codes it doesn't name
+_OPCODE_TABLES: dict[str, dict] = {
+    "Microsoft-Windows-PowerShell": {
+        **_OPCODE_NAMES,
+        **load_constant_table(_MAPPINGS / "evtx_const_powershell_opcodes.tsv", _code),
+    },
+}
 _TASK_NAMES = load_constant_table(_MAPPINGS / "evtx_const_security_tasks.tsv", _code)
 # Each provider's task names by task number, from its cited table (a provider's
 # manifest names its tasks, and Windows renders a task as its message there): the
@@ -729,6 +817,11 @@ def _clean_ip(value: str | None) -> str | None:
     return str(mapped) if mapped else value
 
 
+# A row's source naming the record header's SID (System/Security@UserID), not an
+# event-data item
+_HEADER_USER = "System/Security@UserID"
+
+
 def _header_sid(system: dict) -> str | None:
     """System/Security@UserID: the SID in the record header, often the
     account the provider ran as. None when absent or empty, whatever shape
@@ -749,6 +842,7 @@ def _header(system: dict, provider_name: str, eid=None) -> dict:
     an absent or zero number is left out, and so is a code with no name."""
     keywords = _num(system.get("Keywords")) or 0
     opcode, level = system.get("Opcode"), system.get("Level")
+    opcodes = _OPCODE_TABLES.get(provider_name, _OPCODE_NAMES)
     task = _TASK_TABLES.get(provider_name, {}).get(_num(system.get("Task")))
     actions = _ACTION_TABLES.get(provider_name)
     action = task if actions is None else actions.get(eid)
@@ -770,7 +864,7 @@ def _header(system: dict, provider_name: str, eid=None) -> dict:
         "winlog.record_id": str(record_id) if record_id else None,
         "winlog.computer_name": system.get("Computer"),
         "winlog.version": _long(system.get("Version")) or None,
-        "winlog.opcode": None if opcode is None else _OPCODE_NAMES.get(_num(opcode)),
+        "winlog.opcode": None if opcode is None else opcodes.get(_num(opcode)),
         "winlog.keywords": [n for bit, n in _KEYWORD_NAMES.items() if keywords & bit] or None,
         "log.level": None if level is None else _LEVEL_NAMES.get(_num(level)),
         "winlog.activity_id": _guid(correlation.get("ActivityID") or ""),
@@ -878,7 +972,14 @@ def _derive(doc: dict, names=()) -> None:
     related = {
         "related.user": [
             doc.get(k)
-            for k in ("user.name", "user.target.name", "user.effective.name", "user.changes.name")
+            for k in (
+                "user.name",
+                "user.target.name",
+                "user.effective.name",
+                "user.changes.name",
+                "source.user.name",
+                "destination.user.name",
+            )
         ]
         + list(names),
         "related.ip": [doc.get("source.ip"), doc.get("destination.ip"), *resolved],
@@ -995,6 +1096,9 @@ def normalize_event(data: dict) -> dict:
     if isinstance(event_data, dict) and event_data.get("Data") is not None:
         params = _params(event_data["Data"])
     payload = {**params, **payload}
+    # the header's SID, to the rows by a name no event-data item can have (set
+    # last, so an item of that name doesn't replace it)
+    payload[_HEADER_USER] = _header_sid(system)
     for row in rows:
         target, sources, skip, function = row
         if function is None:

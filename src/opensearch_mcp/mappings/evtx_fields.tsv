@@ -244,6 +244,34 @@ Microsoft-Windows-PowerShell/Operational	Microsoft-Windows-PowerShell	*	powershe
 Microsoft-Windows-PowerShell/Operational	Microsoft-Windows-PowerShell	*	powershell.file.script_block_text	ScriptBlockText	-	text_lines	REFPARSER PS4104
 Microsoft-Windows-PowerShell/Operational	Microsoft-Windows-PowerShell	*	powershell.sequence	MessageNumber	-	int	REFPARSER PS4104
 Microsoft-Windows-PowerShell/Operational	Microsoft-Windows-PowerShell	*	powershell.total	MessageTotal	-	int	REFPARSER PS4104
+Microsoft-Windows-PowerShell/Operational	Microsoft-Windows-PowerShell	4100,4103,4104,32784,40961,40962,53504	event.category	process	-	const	MAN-PS ECS-CAT ECS817-E
+Microsoft-Windows-PowerShell/Operational	Microsoft-Windows-PowerShell	4100,4103,4104,32784,40961,40962,53504	event.type	info	-	const	MAN-PS ECS-CAT ECS817-E
+Microsoft-Windows-PowerShell/Operational	Microsoft-Windows-PowerShell	4100,4103,4104,32784,40961,40962,53504	user.id	System/Security@UserID	-	none	MAN-PS CAP-PS ECS-UU
+Microsoft-Windows-PowerShell/Operational	Microsoft-Windows-PowerShell	4104	powershell.file.script_block_id	ScriptBlockId	-	none	PS4104 CAP-PS
+Microsoft-Windows-PowerShell/Operational	Microsoft-Windows-PowerShell	4104	powershell.file.script_block_text	ScriptBlockText	-	text_lines	PS4104 CAP-PS
+Microsoft-Windows-PowerShell/Operational	Microsoft-Windows-PowerShell	4104	powershell.sequence	MessageNumber	-	int	PS4104 CAP-PS
+Microsoft-Windows-PowerShell/Operational	Microsoft-Windows-PowerShell	4104	powershell.total	MessageTotal	-	int	PS4104 CAP-PS
+Microsoft-Windows-PowerShell/Operational	Microsoft-Windows-PowerShell	4104	script_block_text	ScriptBlockText	-	none	PS4104
+Microsoft-Windows-PowerShell/Operational	Microsoft-Windows-PowerShell	4104	file.path	Path	-	none	MAN-PS CAP-PS ECS817-F
+Microsoft-Windows-PowerShell/Operational	Microsoft-Windows-PowerShell	4103	process.title	ContextInfo	-	ctx:Host Name	MAN-PS CAP-PS ECS817-P
+Microsoft-Windows-PowerShell/Operational	Microsoft-Windows-PowerShell	4103	powershell.process.executable_version	ContextInfo	-	ctx:Host Version	MAN-PS CAP-PS
+Microsoft-Windows-PowerShell/Operational	Microsoft-Windows-PowerShell	4103	process.entity_id	ContextInfo	-	ctx:Host ID	MAN-PS CAP-PS ECS817-P
+Microsoft-Windows-PowerShell/Operational	Microsoft-Windows-PowerShell	4103	process.command_line	ContextInfo	-	ctx:Host Application	MAN-PS CAP-PS ECS817-P
+Microsoft-Windows-PowerShell/Operational	Microsoft-Windows-PowerShell	4103	powershell.engine.version	ContextInfo	-	ctx:Engine Version	MAN-PS CAP-PS
+Microsoft-Windows-PowerShell/Operational	Microsoft-Windows-PowerShell	4103	powershell.runspace_id	ContextInfo	-	ctx:Runspace ID	MAN-PS CAP-PS
+Microsoft-Windows-PowerShell/Operational	Microsoft-Windows-PowerShell	4103	powershell.pipeline_id	ContextInfo	-	ctx:Pipeline ID	MAN-PS CAP-PS
+Microsoft-Windows-PowerShell/Operational	Microsoft-Windows-PowerShell	4103	powershell.command.name	ContextInfo	-	ctx:Command Name	MAN-PS CAP-PS
+Microsoft-Windows-PowerShell/Operational	Microsoft-Windows-PowerShell	4103	powershell.command.type	ContextInfo	-	ctx:Command Type	MAN-PS CAP-PS
+Microsoft-Windows-PowerShell/Operational	Microsoft-Windows-PowerShell	4103	event.sequence	ContextInfo	-	ctx:Sequence Number|int	MAN-PS CAP-PS ECS817-E
+Microsoft-Windows-PowerShell/Operational	Microsoft-Windows-PowerShell	4103	powershell.id	ContextInfo	-	ctx:Shell ID	MAN-PS CAP-PS
+Microsoft-Windows-PowerShell/Operational	Microsoft-Windows-PowerShell	4103	file.path	ContextInfo	-	ctx:Script Name	MAN-PS CAP-PS ECS817-F
+Microsoft-Windows-PowerShell/Operational	Microsoft-Windows-PowerShell	4103	user.name	ContextInfo	-	ctx:User|name	MAN-PS CAP-PS ECS-UU
+Microsoft-Windows-PowerShell/Operational	Microsoft-Windows-PowerShell	4103	user.domain	ContextInfo	-	ctx:User|domain	MAN-PS CAP-PS ECS-UU
+Microsoft-Windows-PowerShell/Operational	Microsoft-Windows-PowerShell	4103	source.user.name	ContextInfo	-	ctx:Connected User|name	MAN-PS CAP-PS ECS817-SRC ECS-UU
+Microsoft-Windows-PowerShell/Operational	Microsoft-Windows-PowerShell	4103	source.user.domain	ContextInfo	-	ctx:Connected User|domain	MAN-PS CAP-PS ECS817-SRC ECS-UU
+Microsoft-Windows-PowerShell/Operational	Microsoft-Windows-PowerShell	4103	destination.user.name	ContextInfo	-	ctx_remote:User|name	MAN-PS CAP-PS ECS817-DST ECS-UU
+Microsoft-Windows-PowerShell/Operational	Microsoft-Windows-PowerShell	4103	destination.user.domain	ContextInfo	-	ctx_remote:User|domain	MAN-PS CAP-PS ECS817-DST ECS-UU
+Microsoft-Windows-PowerShell/Operational	Microsoft-Windows-PowerShell	4103	powershell.command.invocation_details	Payload	-	invocation_details	MAN-PS CAP-PS
 Windows PowerShell	PowerShell	400,403,600	process.title	param3	-	kv:HostName	REFPARSER ECS817-P
 Windows PowerShell	PowerShell	600	powershell.provider.name	param1	-	none	REFPARSER
 Windows PowerShell	PowerShell	600	powershell.provider.new_state	param3	-	kv:NewProviderState	REFPARSER
@@ -262,6 +290,19 @@ Windows PowerShell	PowerShell	800	powershell.runspace_id	param2	-	kvctx:Runspace
 Windows PowerShell	PowerShell	800	powershell.pipeline_id	param2	-	kvctx:PipelineId	REFPARSER CAPTURE-PS
 Windows PowerShell	PowerShell	800	process.command_line	param2	-	kvctx:HostApplication	REFPARSER CAPTURE-PS ECS817-P
 Windows PowerShell	PowerShell	800	process.entity_id	param2	-	kvctx:HostId	REFPARSER CAPTURE-PS ECS817-P
+Windows PowerShell	PowerShell	400,403,600,800	event.category	process	-	const	MAN-PS-CLASSIC ECS-CAT ECS817-E
+Windows PowerShell	PowerShell	400	event.type	start	-	const	MAN-PS-CLASSIC ECS-CAT ECS817-E
+Windows PowerShell	PowerShell	403	event.type	end	-	const	MAN-PS-CLASSIC ECS-CAT ECS817-E
+Windows PowerShell	PowerShell	600,800	event.type	info	-	const	MAN-PS-CLASSIC ECS-CAT ECS817-E
+Windows PowerShell	PowerShell	400,403,600	event.sequence	param3	-	kv:SequenceNumber|int	MAN-PS-CLASSIC CAP-PS ECS817-E
+Windows PowerShell	PowerShell	800	event.sequence	param2	-	kvctx:SequenceNumber|int	MAN-PS-CLASSIC CAP-PS ECS817-E
+Windows PowerShell	PowerShell	800	file.path	param2	-	kvctx:ScriptName	MAN-PS-CLASSIC CAP-PS ECS817-F
+Windows PowerShell	PowerShell	800	user.name	param2	-	kvctx:UserId|name	MAN-PS-CLASSIC CAP-PS ECS-UU
+Windows PowerShell	PowerShell	800	user.domain	param2	-	kvctx:UserId|domain	MAN-PS-CLASSIC CAP-PS ECS-UU
+Windows PowerShell	PowerShell	800	powershell.sequence	param2	-	kvctx:DetailSequence|int	MAN-PS-CLASSIC CAP-PS
+Windows PowerShell	PowerShell	800	powershell.total	param2	-	kvctx:DetailTotal|int	MAN-PS-CLASSIC CAP-PS
+Windows PowerShell	PowerShell	800	powershell.command.value	param1	-	text_lines	MAN-PS-CLASSIC CAP-PS
+Windows PowerShell	PowerShell	800	powershell.command.invocation_details	param3	-	invocation_details	MAN-PS-CLASSIC CAP-PS
 Microsoft-Windows-AppReadiness/Admin	Microsoft-Windows-AppReadiness	209,211,240,241	source.ip	IpAddress,Address	-	ip	ECS-SRC CAPTURE-APPR
 Microsoft-Windows-AppReadiness/Admin	Microsoft-Windows-AppReadiness	209,211,240,241	process.executable	Image,NewProcessName	-	none	ECS-P CAPTURE-APPR
 Microsoft-Windows-AppReadiness/Admin	Microsoft-Windows-AppReadiness	209,211,240,241	process.command_line	CommandLine	-	none	ECS-P CAPTURE-APPR
