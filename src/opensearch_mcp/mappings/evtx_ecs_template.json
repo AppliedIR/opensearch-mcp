@@ -390,7 +390,32 @@
         "powershell.engine.version": {"type": "keyword", "ignore_above": 8191},
         "powershell.process.executable_version": {"type": "keyword", "ignore_above": 8191},
         "powershell.runspace_id": {"type": "keyword", "ignore_above": 8191},
-        "powershell.pipeline_id": {"type": "keyword", "ignore_above": 8191}
+        "powershell.pipeline_id": {"type": "keyword", "ignore_above": 8191},
+        "network.transport": {"type": "keyword", "ignore_above": 8191},
+        "process.parent.command_line": {
+          "type": "text",
+          "fields": {"keyword": {"type": "keyword", "ignore_above": 2048}}
+        },
+        "process.working_directory": {"type": "keyword", "ignore_above": 8191},
+        "process.thread.id": {"type": "long"},
+        "process.pe.company": {"type": "keyword", "ignore_above": 8191},
+        "process.pe.description": {"type": "keyword", "ignore_above": 8191},
+        "process.pe.file_version": {"type": "keyword", "ignore_above": 8191},
+        "process.pe.original_file_name": {"type": "keyword", "ignore_above": 8191},
+        "process.pe.product": {"type": "keyword", "ignore_above": 8191},
+        "file.hash.md5": {"type": "keyword", "ignore_above": 8191},
+        "file.hash.sha256": {"type": "keyword", "ignore_above": 8191},
+        "file.pe.imphash": {"type": "keyword", "ignore_above": 8191},
+        "file.pe.company": {"type": "keyword", "ignore_above": 8191},
+        "file.pe.description": {"type": "keyword", "ignore_above": 8191},
+        "file.pe.file_version": {"type": "keyword", "ignore_above": 8191},
+        "file.pe.original_file_name": {"type": "keyword", "ignore_above": 8191},
+        "file.pe.product": {"type": "keyword", "ignore_above": 8191},
+        "file.code_signature.valid": {"type": "boolean"},
+        "file.code_signature.subject_name": {"type": "keyword", "ignore_above": 8191},
+        "file.code_signature.status": {"type": "keyword", "ignore_above": 8191},
+        "sysmon.file.archived": {"type": "boolean"},
+        "sysmon.file.is_executable": {"type": "boolean"}
       }
     }
   },

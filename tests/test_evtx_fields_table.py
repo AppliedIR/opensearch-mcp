@@ -25,6 +25,9 @@ from unittest.mock import MagicMock, patch
 import pytest
 from test_evtx_ecs_parity import AUD, DERIVE_ROWS, DERIVED, MSOBJS, TYPES, _typed
 from test_evtx_ecs_parity import ROWS as PARITY_ROWS
+from test_evtx_sysmon_census import CASES as SYSMON_CASES
+from test_evtx_sysmon_census import _record as _sysmon_record
+from test_evtx_sysmon_census import _sysmon
 
 from opensearch_mcp import mappings, normalize
 from opensearch_mcp.normalize import normalize_event
@@ -1153,3 +1156,64 @@ def test_reading_params_leaves_the_stored_event_data_as_it_was():
         "param1": "named",
         "param3": "third",
     }
+
+
+# --- Sysmon ids with rows of their own: each id's own fields -----------------
+
+# a keyed Sysmon id repeats each row it took before: given every source those
+# rows read, it writes what it wrote, but for a field its own source gives
+_GUID = "{4CD97B22-0E9A-63B3-1D00-000000001300}"
+_KEPT_DATA = {"RuleName": "r1", "QueryStatus": "0", "Details": "DWORD (0x00000001)",
+              "ProcessGuid": _GUID, "ProcessId": "4321", "User": "EXAMPLE\\alice",
+              "IpAddress": "192.0.2.7",
+              "Image": "C:\\Windows\\System32\\cmd.exe", "CommandLine": "cmd.exe /c whoami",
+              "ParentImage": "C:\\Windows\\explorer.exe", "TargetFilename": "C:\\Temp\\a.txt",
+              "ScriptBlockText": "Get-Date"}  # fmt: skip
+_KEPT = {"rule.name": "r1", "sysmon.dns.status": "ERROR_SUCCESS",
+         "registry.data.type": "REG_DWORD", "registry.data.strings": ["1"],
+         "process.entity_id": _GUID, "process.pid": 4321, "user.name": "alice",
+         "user.domain": "EXAMPLE", "source.ip": "192.0.2.7",
+         "process.executable": "C:\\Windows\\System32\\cmd.exe",
+         "process.command_line": "cmd.exe /c whoami",
+         "process.parent.executable": "C:\\Windows\\explorer.exe",
+         "file.path": "C:\\Temp\\a.txt", "script_block_text": "Get-Date"}  # fmt: skip
+# the fields an id's own source gives: the loaded image's or the device's path,
+# the source process's image and id
+_OWN_SOURCE = {6: {"file.path"}, 7: {"file.path"}, 9: {"file.path"},
+               8: {"process.executable", "process.pid"},
+               10: {"process.executable", "process.pid"}}  # fmt: skip
+# and 24's schema has no TargetFilename: it never wrote file.path
+_NOT_KEPT = {**_OWN_SOURCE, 24: {"file.path"}}
+SYSMON_KEPT = [(f"sysmon-{eid}-kept-{field}", _sysmon(eid, _KEPT_DATA), field, want)
+               for eid in (6, 7, 8, 9, 10, 23, 24, 26, 28, 29) for field, want in _KEPT.items()
+               if field not in _NOT_KEPT.get(eid, set())]  # fmt: skip
+
+
+@pytest.mark.parametrize("rec, field, want", [r[1:] for r in SYSMON_KEPT],
+                         ids=[r[0] for r in SYSMON_KEPT])  # fmt: skip
+def test_a_keyed_sysmon_id_still_writes_each_field_it_wrote(rec, field, want):
+    assert normalize_event(rec).get(field, ABSENT) == want
+
+
+@pytest.mark.parametrize("eid", sorted(_OWN_SOURCE))
+def test_a_keyed_sysmon_id_takes_that_field_only_from_its_own_source(eid):
+    doc = normalize_event(_sysmon(eid, _KEPT_DATA))
+    assert sorted(f for f in _OWN_SOURCE[eid] if f in doc) == []
+
+
+# the rows above and the census's each expect a value from a Sysmon row
+PARITY_ROWS = [*PARITY_ROWS, *SYSMON_KEPT,
+               *[(f"sysmon-{e}-{f}", _sysmon_record(e), f, w)
+                 for e, f, w in SYSMON_CASES]]  # fmt: skip
+TYPES = {**TYPES, "process.parent.command_line": "text", "process.thread.id": "long",
+         "file.code_signature.valid": "boolean", "sysmon.file.archived": "boolean",
+         "sysmon.file.is_executable": "boolean"}  # fmt: skip
+ECS_NEW += [
+    "network.transport", "process.parent.command_line", "process.working_directory",
+    "process.thread.id", "process.pe.company", "process.pe.description",
+    "process.pe.file_version", "process.pe.original_file_name", "process.pe.product",
+    "file.hash.md5", "file.hash.sha256", "file.pe.imphash", "file.pe.company",
+    "file.pe.description", "file.pe.file_version", "file.pe.original_file_name",
+    "file.pe.product", "file.code_signature.valid", "file.code_signature.subject_name",
+    "file.code_signature.status", "sysmon.file.archived", "sysmon.file.is_executable",
+]  # fmt: skip

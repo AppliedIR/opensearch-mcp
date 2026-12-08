@@ -133,6 +133,54 @@ Microsoft-Windows-Sysmon/Operational	Microsoft-Windows-Sysmon	1	process.command_
 Microsoft-Windows-Sysmon/Operational	Microsoft-Windows-Sysmon	1	process.parent.executable	ParentImage,ParentProcessName	-	none	ECS-P
 Microsoft-Windows-Sysmon/Operational	Microsoft-Windows-Sysmon	1	file.path	TargetFilename	-	none	ECS-F
 Microsoft-Windows-Sysmon/Operational	Microsoft-Windows-Sysmon	1	script_block_text	ScriptBlockText	-	none	PS4104
+Microsoft-Windows-Sysmon/Operational	Microsoft-Windows-Sysmon	6,7,8,9,10,23,24,26,28,29	rule.name	RuleName	-	none	MS-SYSMON ECS817-RULE
+Microsoft-Windows-Sysmon/Operational	Microsoft-Windows-Sysmon	6,7,8,9,10,23,24,26,28,29	sysmon.dns.status	QueryStatus	-	code:dns_status	MS-SEC-0-499 MS-SEC-1300-1699 MS-SEC-9000-11999
+Microsoft-Windows-Sysmon/Operational	Microsoft-Windows-Sysmon	6,7,8,9,10,23,24,26,28,29	registry.data.type	Details	-	registry_type	MS-REGTYPES
+Microsoft-Windows-Sysmon/Operational	Microsoft-Windows-Sysmon	6,7,8,9,10,23,24,26,28,29	registry.data.strings	Details	-	registry_dword	ECS-REG CAPTURE-REG
+Microsoft-Windows-Sysmon/Operational	Microsoft-Windows-Sysmon	6,7,8,9,10,23,24,26,28,29	process.entity_id	ProcessGuid	-	none	MS-SYSMON ECS817-P
+Microsoft-Windows-Sysmon/Operational	Microsoft-Windows-Sysmon	6,7,8,9,10,23,24,26,28,29	user.name	TargetUserName,User	-	name	ECS-U
+Microsoft-Windows-Sysmon/Operational	Microsoft-Windows-Sysmon	6,7,8,9,10,23,24,26,28,29	user.domain	TargetUserName,User	-	domain	ECS-U
+Microsoft-Windows-Sysmon/Operational	Microsoft-Windows-Sysmon	6,7,8,9,10,23,24,26,28,29	source.ip	IpAddress,Address	-	ip	ECS-SRC
+Microsoft-Windows-Sysmon/Operational	Microsoft-Windows-Sysmon	6,7,8,9,10,23,24,26,28,29	process.command_line	CommandLine	-	none	ECS-P
+Microsoft-Windows-Sysmon/Operational	Microsoft-Windows-Sysmon	6,7,8,9,10,23,24,26,28,29	process.parent.executable	ParentImage,ParentProcessName	-	none	ECS-P
+Microsoft-Windows-Sysmon/Operational	Microsoft-Windows-Sysmon	6,7,8,9,10,23,24,26,28,29	script_block_text	ScriptBlockText	-	none	PS4104
+Microsoft-Windows-Sysmon/Operational	Microsoft-Windows-Sysmon	6,7,9,23,24,26,28,29	process.pid	ProcessId	-	int	MS-SYSMON ECS817-P
+Microsoft-Windows-Sysmon/Operational	Microsoft-Windows-Sysmon	6,7,9,23,24,26,28,29	process.executable	Image,NewProcessName	-	none	ECS-P
+Microsoft-Windows-Sysmon/Operational	Microsoft-Windows-Sysmon	8,10	process.pid	SourceProcessId	-	int	MS-SYSMON ECS817-P
+Microsoft-Windows-Sysmon/Operational	Microsoft-Windows-Sysmon	8,10	process.executable	SourceImage	-	none	MS-SYSMON ECS817-P
+Microsoft-Windows-Sysmon/Operational	Microsoft-Windows-Sysmon	10	process.thread.id	SourceThreadId	-	int	MS-SYSMON ECS817-P
+Microsoft-Windows-Sysmon/Operational	Microsoft-Windows-Sysmon	8,10,23,26,28,29	file.path	TargetFilename	-	none	ECS-F
+Microsoft-Windows-Sysmon/Operational	Microsoft-Windows-Sysmon	6,7	file.path	ImageLoaded	-	none	MS-SYSMON ECS817-F
+Microsoft-Windows-Sysmon/Operational	Microsoft-Windows-Sysmon	9	file.path	Device	-	none	MS-SYSMON ECS817-F
+Microsoft-Windows-Sysmon/Operational	Microsoft-Windows-Sysmon	6,7,29	file.hash.md5	Hashes	-	hashes:MD5	MS-SYSMON ECS817-H
+Microsoft-Windows-Sysmon/Operational	Microsoft-Windows-Sysmon	6,7,29	file.hash.sha256	Hashes	-	hashes:SHA256	MS-SYSMON ECS817-H
+Microsoft-Windows-Sysmon/Operational	Microsoft-Windows-Sysmon	6,7,29	file.pe.imphash	Hashes	-	hashes:IMPHASH	MS-SYSMON ECS817-PE
+Microsoft-Windows-Sysmon/Operational	Microsoft-Windows-Sysmon	6,7	file.code_signature.valid	Signed	-	bool	MS-SYSMON ECS817-CS
+Microsoft-Windows-Sysmon/Operational	Microsoft-Windows-Sysmon	6,7	file.code_signature.subject_name	Signature	-	none	MS-SYSMON ECS817-CS
+Microsoft-Windows-Sysmon/Operational	Microsoft-Windows-Sysmon	6,7	file.code_signature.status	SignatureStatus	-	none	MS-SYSMON ECS817-CS
+Microsoft-Windows-Sysmon/Operational	Microsoft-Windows-Sysmon	7	file.pe.company	Company	-	none	MS-SYSMON ECS817-PE
+Microsoft-Windows-Sysmon/Operational	Microsoft-Windows-Sysmon	7	file.pe.description	Description	-	none	MS-SYSMON ECS817-PE
+Microsoft-Windows-Sysmon/Operational	Microsoft-Windows-Sysmon	7	file.pe.file_version	FileVersion	-	none	MS-SYSMON ECS817-PE
+Microsoft-Windows-Sysmon/Operational	Microsoft-Windows-Sysmon	7	file.pe.original_file_name	OriginalFileName	-	none	MS-SYSMON ECS817-PE
+Microsoft-Windows-Sysmon/Operational	Microsoft-Windows-Sysmon	7	file.pe.product	Product	-	none	MS-SYSMON ECS817-PE
+Microsoft-Windows-Sysmon/Operational	Microsoft-Windows-Sysmon	23,26	process.hash.md5	Hashes	-	hashes:MD5	MS-SYSMON ECS817-H
+Microsoft-Windows-Sysmon/Operational	Microsoft-Windows-Sysmon	23,26	process.hash.sha256	Hashes	-	hashes:SHA256	MS-SYSMON ECS817-H
+Microsoft-Windows-Sysmon/Operational	Microsoft-Windows-Sysmon	23,24	sysmon.file.archived	Archived	-	bool	CAPTURE-SYSMON-SCHEMA
+Microsoft-Windows-Sysmon/Operational	Microsoft-Windows-Sysmon	23,26,28	sysmon.file.is_executable	IsExecutable	-	bool	CAPTURE-SYSMON-SCHEMA
+Microsoft-Windows-Sysmon/Operational	Microsoft-Windows-Sysmon	1	process.pe.company	Company	-	none	MS-SYSMON ECS817-PE
+Microsoft-Windows-Sysmon/Operational	Microsoft-Windows-Sysmon	1	process.pe.description	Description	-	none	MS-SYSMON ECS817-PE
+Microsoft-Windows-Sysmon/Operational	Microsoft-Windows-Sysmon	1	process.pe.file_version	FileVersion	-	none	MS-SYSMON ECS817-PE
+Microsoft-Windows-Sysmon/Operational	Microsoft-Windows-Sysmon	1	process.pe.original_file_name	OriginalFileName	-	none	MS-SYSMON ECS817-PE
+Microsoft-Windows-Sysmon/Operational	Microsoft-Windows-Sysmon	1	process.pe.product	Product	-	none	MS-SYSMON ECS817-PE
+Microsoft-Windows-Sysmon/Operational	Microsoft-Windows-Sysmon	1	process.parent.command_line	ParentCommandLine	-	none	MS-SYSMON ECS817-P
+Microsoft-Windows-Sysmon/Operational	Microsoft-Windows-Sysmon	1	process.parent.pid	ParentProcessId	-	int	MS-SYSMON ECS817-P
+Microsoft-Windows-Sysmon/Operational	Microsoft-Windows-Sysmon	1	process.working_directory	CurrentDirectory	-	none	MS-SYSMON ECS817-P
+Microsoft-Windows-Sysmon/Operational	Microsoft-Windows-Sysmon	*	source.port	SourcePort	-	int	MS-SYSMON ECS817-SRC
+Microsoft-Windows-Sysmon/Operational	Microsoft-Windows-Sysmon	*	source.domain	SourceHostname	-	none	MS-SYSMON ECS817-SRC
+Microsoft-Windows-Sysmon/Operational	Microsoft-Windows-Sysmon	*	destination.domain	DestinationHostname	-	none	MS-SYSMON ECS817-DST
+Microsoft-Windows-Sysmon/Operational	Microsoft-Windows-Sysmon	*	network.transport	Protocol	-	lower	MS-SYSMON ECS817-NET
+Microsoft-Windows-Sysmon/Operational	Microsoft-Windows-Sysmon	*	file.hash.md5	Hash	-	hashes:MD5	MS-SYSMON ECS817-H
+Microsoft-Windows-Sysmon/Operational	Microsoft-Windows-Sysmon	*	file.hash.sha256	Hash	-	hashes:SHA256	MS-SYSMON ECS817-H
 Microsoft-Windows-PowerShell/Operational	Microsoft-Windows-PowerShell	*	powershell.file.script_block_id	ScriptBlockId	-	none	REFPARSER PS4104
 Microsoft-Windows-PowerShell/Operational	Microsoft-Windows-PowerShell	*	powershell.file.script_block_text	ScriptBlockText	-	text_lines	REFPARSER PS4104
 Microsoft-Windows-PowerShell/Operational	Microsoft-Windows-PowerShell	*	powershell.sequence	MessageNumber	-	int	REFPARSER PS4104

@@ -89,6 +89,20 @@ PLAIN_ECS = {
     "winlog.related_activity_id", "winlog.task", "winlog.user_data.xml_name",
     "winlog.version",
 }  # fmt: skip
+# each Sysmon id's own fields
+PLAIN_ECS |= {
+    "network.transport", "process.parent.command_line", "process.working_directory",
+    "process.thread.id", "process.pe.company", "process.pe.description",
+    "process.pe.file_version", "process.pe.original_file_name", "process.pe.product",
+    "file.hash.md5", "file.hash.sha256", "file.pe.imphash", "file.pe.company",
+    "file.pe.description", "file.pe.file_version", "file.pe.original_file_name",
+    "file.pe.product", "file.code_signature.valid", "file.code_signature.subject_name",
+    "file.code_signature.status",
+}  # fmt: skip
+EXPLAINED |= {
+    "sysmon.file.archived": "sysmon.file.archived",
+    "sysmon.file.is_executable": "sysmon.file.is_executable",
+}
 
 ECS_SENTENCE = "Other fields this version adds keep their ECS meanings."
 
