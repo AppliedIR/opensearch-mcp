@@ -394,46 +394,37 @@ def _utc_time(payload) -> str | None:
     return value.replace(" ", "T") + "Z"
 
 
-# A pipeline detail item's first line: its kind, the command it is about in
+# A pipeline detail item's line: its kind, the command it is about in
 # parentheses, its text after ": " (the kinds measured in 4103 Payload and 800's
 # third item: CommandInvocation, ParameterBinding, TerminatingError)
 _DETAIL_ITEM = re.compile(r"(CommandInvocation|ParameterBinding|TerminatingError)\((.*?)\): (.*)")
-# a ParameterBinding's text: the parameter's name, then its value, which can
-# span lines
-_BOUND = re.compile(r"name=(.*?); value=(.*)", re.DOTALL)
+# a ParameterBinding's text on its line: the parameter's name, then its value
+_BOUND = re.compile(r"name=(.*?); value=(.*)")
 
 
 def _invocation_details(value) -> list[dict] | None:
-    """A pipeline's details as a list, one object per item, its line ends as
-    LF and the ones it starts or ends with dropped. An item starts at a line of
-    a kind (`_DETAIL_ITEM`) and takes every line after it up to the next such
-    line, blank lines too, so a value written over lines is whole: its type,
-    related_command and value (its text after ": "), a ParameterBinding's text
-    split into its name and value. Each is as written, quotes and whitespace
-    kept. Lines before the first item are one object, their value alone. Text
-    of whitespace alone gives None."""
+    """A pipeline's details as a list, one object per line, in order, its line
+    ends as LF and the ones it starts or ends with dropped. A line of a kind
+    (`_DETAIL_ITEM`) is an item: its type, related_command and value (its text
+    after ": "), a ParameterBinding's text split into its name and value. Any
+    other line, blank ones too, is an object of its own, its value alone. Each
+    is as written, quotes and whitespace kept. Text of whitespace alone gives
+    None."""
     text = str(value).replace("\r\n", "\n").strip("\n")
     if not text.strip():
         return None
-    items: list[list[str]] = []
-    for line in text.split("\n"):
-        if not items or _DETAIL_ITEM.fullmatch(line):
-            items.append([line])
-        else:
-            items[-1].append(line)
     details = []
-    for first, *rest in items:
-        kind = _DETAIL_ITEM.fullmatch(first)
+    for line in text.split("\n"):
+        kind = _DETAIL_ITEM.fullmatch(line)
         if kind is None:
-            details.append({"value": "\n".join([first, *rest])})
+            details.append({"value": line})
             continue
         item = {"type": kind[1], "related_command": kind[2]}
-        written = "\n".join([kind[3], *rest])
-        bound = _BOUND.fullmatch(written) if kind[1] == "ParameterBinding" else None
+        bound = _BOUND.fullmatch(kind[3]) if kind[1] == "ParameterBinding" else None
         if bound:
             item.update(name=bound[1], value=bound[2])
         else:
-            item["value"] = written
+            item["value"] = kind[3]
         details.append(item)
     return details
 
