@@ -112,9 +112,9 @@ MSL5061	Microsoft Learn	https://learn.microsoft.com/en-us/previous-versions/wind
 MAN-CRED	Provider manifest: Security 5379, "a user performs a read operation on stored credentials"
 CAPTURE-CRED	Measured records: Security event 5379, with SubjectLogonId; ReadOperation is a %%N token
 CAPTURE-GUID	Measured records: Security 4625, Sysmon 13; Windows and pyevtx-rs give braced lower GUIDs
-MAN-SYSMON	Provider manifest: Microsoft-Windows-Sysmon, Sysmon 15.22 (wevtutil gp), task messages
-MAN-PS	Provider manifest: Microsoft-Windows-PowerShell 5.1 (wevtutil gp), task and opcode messages
-MAN-PS-CLASSIC	Provider manifest: PowerShell 5.1, the Windows PowerShell log (wevtutil gp), tasks
+MAN-SYSMON	Provider manifest: Microsoft-Windows-Sysmon, Sysmon 15.22 (wevtutil gp), sha256 25642c28ce52bc4e28346480850c852cf7ade49851781e837b01b48ec285594d: task messages
+MAN-PS	Provider manifest: Microsoft-Windows-PowerShell 5.1 (wevtutil gp), sha256 474efaf8eb1bf7c2878a64268e66982d24f690b2d842358a701c44bebbad287c: task and opcode messages
+MAN-PS-CLASSIC	Provider manifest: PowerShell 5.1, the Windows PowerShell log (wevtutil gp), sha256 b36533f860a08300b109d5608c54746a8e1a1e4029d728279c06476b63539298: tasks
 CAP-PS	Captured records: Windows 11, PowerShell 5.1: Microsoft-Windows-PowerShell/Operational events 4100, 4103, 4104, 32784, 40961, 40962 and 53504 (header UserID, ContextInfo, Payload, Path) and Windows PowerShell events 400, 403, 600 and 800 (their detail blocks)
 ECS817-F	ECS	https://raw.githubusercontent.com/elastic/ecs/v8.17.0/schemas/file.yml
 ECS817-CS	ECS	https://raw.githubusercontent.com/elastic/ecs/v8.17.0/schemas/code_signature.yml

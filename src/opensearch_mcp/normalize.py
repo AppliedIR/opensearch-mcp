@@ -742,9 +742,10 @@ def load_constant_table(path, parse) -> dict:
 _MAPPINGS = Path(__file__).resolve().parent / "mappings"
 _FIELDS = load_fields_table(_MAPPINGS / "evtx_fields.tsv")
 # The standard keyword bits, levels and opcodes every provider shares, the
-# Security-Auditing task numbers (the task messages the provider's manifest
-# gives, which are the audit subcategories the Microsoft event pages name: Audit
-# Policy Change keeps its leading "Audit ") and each channel's module. A keyword
+# Security-Auditing task numbers (every task message the provider's manifest
+# gives: the audit subcategories the Microsoft event pages name, where Audit
+# Policy Change keeps its leading "Audit ", and 65280, Subcategory could not be
+# determined) and each channel's module. A keyword
 # row's cite lists its bit's value and enum name; its text is the name Windows
 # renders for the bit (a record's rendered keywords, or a provider's keyword
 # display name), measured, not that page's name. Bit 49 (WdiContext) has no

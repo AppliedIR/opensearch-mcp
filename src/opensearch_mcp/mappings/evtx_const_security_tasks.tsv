@@ -2,23 +2,61 @@ code	text	cite
 12288	Security State Change	MSL4608 MSL4616
 12289	Security System Extension	MSL4610 MSL4611 MSL4697
 12290	System Integrity	MAN-SEC
+12291	IPsec Driver	MAN-SEC
 12292	Other System Events	MAN-SEC
 12544	Logon	MSL4624 MSL4648
 12545	Logoff	MSL4634 MSL4647
+12546	Account Lockout	MAN-SEC
+12547	IPsec Main Mode	MAN-SEC
 12548	Special Logon	MSL4672
+12549	IPsec Quick Mode	MAN-SEC
+12550	IPsec Extended Mode	MAN-SEC
 12551	Other Logon/Logoff Events	MSL4778 MSL4779
+12552	Network Policy Server	MAN-SEC
+12553	User / Device Claims	MAN-SEC
+12554	Group Membership	MAN-SEC
+12555	Access Rights	MAN-SEC
+12800	File System	MAN-SEC
 12801	Registry	MSL4657
+12802	Kernel Object	MAN-SEC
+12803	SAM	MAN-SEC
 12804	Other Object Access Events	MSL4698
+12805	Certification Services	MAN-SEC
+12806	Application Generated	MAN-SEC
+12807	Handle Manipulation	MAN-SEC
 12808	File Share	MSL5140
+12809	Filtering Platform Packet Drop	MAN-SEC
+12810	Filtering Platform Connection	MAN-SEC
 12811	Detailed File Share	MSL5145
+12812	Removable Storage	MAN-SEC
+12813	Central Access Policy Staging	MAN-SEC
+13056	Sensitive Privilege Use	MAN-SEC
+13057	Non Sensitive Privilege Use	MAN-SEC
+13058	Other Privilege Use Events	MAN-SEC
 13312	Process Creation	MSL4688
 13313	Process Termination	MSL4689
+13314	DPAPI Activity	MAN-SEC
+13315	RPC Events	MAN-SEC
+13316	Plug and Play Events	MAN-SEC
+13317	Token Right Adjusted Events	MAN-SEC
 13568	Audit Policy Change	MAN-SEC MSL4719
 13569	Authentication Policy Change	MSL4717 MSL4718 MSL4739
 13570	Authorization Policy Change	MSL4703
+13571	MPSSVC Rule-Level Policy Change	MAN-SEC
+13572	Filtering Platform Policy Change	MAN-SEC
 13573	Other Policy Change Events	MAN-SEC
 13824	User Account Management	MSL4720
+13825	Computer Account Management	MAN-SEC
 13826	Security Group Management	MSL4732
+13827	Distribution Group Management	MAN-SEC
+13828	Application Group Management	MAN-SEC
+13829	Other Account Management Events	MAN-SEC
+14080	Directory Service Access	MAN-SEC
+14081	Directory Service Changes	MAN-SEC
+14082	Directory Service Replication	MAN-SEC
+14083	Detailed Directory Service Replication	MAN-SEC
 14336	Credential Validation	MSL4776
 14337	Kerberos Service Ticket Operations	MSL4769 MSL4770
+14338	Other Account Logon Events	MAN-SEC
 14339	Kerberos Authentication Service	MSL4768 MSL4771
+65280	Subcategory could not be determined	MAN-SEC
