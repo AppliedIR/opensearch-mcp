@@ -454,8 +454,33 @@ def _token_texts(table: dict, value) -> str | list[str] | None:
     return texts[0] if len(texts) == 1 else texts
 
 
-# "type: N data", N a DNS RR type: a 16-bit number, so at most 5 digits
-_DNS_TYPED = re.compile(r"type:\s*(\d{1,5})\s+(.+)")
+# The most characters an answer, and a query's answers, are read as records:
+# a DNS name is at most 255 octets (RFC 1035 2.3.4) and a message at most
+# 65,535 (RFC 1035 4.2.2). Past either, the text is data alone, so the work
+# per record is bounded.
+_DNS_ANSWER_MAX = 1024
+_DNS_RESULTS_MAX = 65536
+
+
+def _dns_typed(item: str) -> tuple[str, str] | None:
+    """A "type: N data" answer's N, as written, and data, else None. N is a
+    DNS RR type, a 16-bit number: 1 to 5 digits, up to 65535. Whitespace,
+    line ends too, may
+    come before and after N; the data is one line. Read left to right, never
+    backtracking, so the time is linear in the answer's length."""
+    if not item.startswith("type:"):
+        return None
+    rest = item[len("type:") :].lstrip()
+    digits = 0
+    while digits < len(rest) and rest[digits].isdecimal():
+        digits += 1
+    code, rest = rest[:digits], rest[digits:]
+    if not 1 <= digits <= 5 or not rest[:1].isspace():
+        return None
+    data = rest.lstrip()
+    if not data or "\n" in data or int(code) > 0xFFFF:
+        return None
+    return code, data
 
 
 def _dns_address(item: str) -> tuple[str, int] | None:
@@ -475,15 +500,22 @@ def _dns_answers(table: dict, value) -> list[dict] | None:
     address is an A record's data, an AAAA record's when it is IPv6 (an
     IPv4-mapped address as its IPv4 address); "type: N data", N up to
     65535, is a record of the type the cited table names N (N as written
-    when the table lacks it); anything else is data alone. No answer gives
-    None."""
+    when the table lacks it); anything else is data alone. An answer longer
+    than _DNS_ANSWER_MAX is data alone, and answers longer than
+    _DNS_RESULTS_MAX in all are one answer, their text as written. No answer
+    gives None."""
+    text = str(value)
+    if len(text) > _DNS_RESULTS_MAX:
+        return [{"data": text}]
     answers = []
-    for item in (part.strip() for part in str(value).split(";")):
+    for item in (part.strip() for part in text.split(";")):
         if not item:
             continue
-        typed = _DNS_TYPED.fullmatch(item)
-        if typed and int(typed[1]) <= 0xFFFF:
-            answers.append({"data": typed[2], "type": table.get(int(typed[1]), typed[1])})
+        if len(item) > _DNS_ANSWER_MAX:
+            answers.append({"data": item})
+        elif typed := _dns_typed(item):
+            code, data = typed
+            answers.append({"data": data, "type": table.get(int(code), code)})
         elif found := _dns_address(item):
             address, code = found
             answers.append({"data": address, "type": table.get(code, str(code))})
