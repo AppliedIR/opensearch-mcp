@@ -70,6 +70,33 @@ def test_a_file_in_a_drive_root_has_the_root_as_its_directory():
     assert doc["file.extension"] == "txt"
 
 
+def _note(field: str) -> str:
+    (line,) = [ln for ln in DOC.splitlines() if ln.startswith(f"- **`{field}`**")]
+    return line
+
+
+def test_a_ptr_answer_s_host_name_is_a_related_host():
+    assert "In a Sysmon 22 record it also holds the host name each PTR answer gives." in _note(
+        "related.hosts"
+    )
+    query = "4.2.0.192.in-addr.arpa"
+    doc = _sysmon(22, {"QueryName": query, "QueryResults": "type: 12 host1.example.test;"})
+    assert doc["related.hosts"] == [query, "host1.example.test"]
+
+
+def test_the_network_protocol_falls_back_to_the_source_port_name():
+    note = _note("network.protocol")
+    assert "the destination port's service name (`DestinationPortName`) in lower case" in note
+    assert (
+        "when the record names none (`-` or empty), the source port's (`SourcePortName`)" in note
+    )
+    ports = {"DestinationPortName": "HTTPS", "SourcePortName": "LDAP"}
+    assert _sysmon(3, ports)["network.protocol"] == "https"
+    for none in ("-", ""):
+        doc = _sysmon(3, {**ports, "DestinationPortName": none})
+        assert doc["network.protocol"] == "ldap"
+
+
 def test_the_qword_example_is_the_code_output():
     assert "`QWORD (0x00000001-0x00000002)` is `4294967298`" in _row("D18")
     assert normalize._registry_data("QWORD (0x00000001-0x00000002)") == ["4294967298"]
