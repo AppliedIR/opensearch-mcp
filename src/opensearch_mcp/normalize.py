@@ -286,14 +286,17 @@ def _port(value, record) -> int | None:
 
 
 _SYSMON = "Microsoft-Windows-Sysmon/Operational"
+# Sysmon's UtcTime as written: zero-padded ASCII digits, one space, a fraction
+_UTC_TIME = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2} [0-9]{2}:[0-9]{2}:[0-9]{2}\.[0-9]{1,6}")
 
 
 def _utc_time(payload) -> str | None:
     """A Sysmon event's own time: its UtcTime field, UTC as "YYYY-MM-DD
     HH:MM:SS.fff" (Sysmon's event schema), with the digits as written. None
-    when UtcTime is absent or not that form, and the record time stands."""
+    when UtcTime is absent, not exactly that form or not a real time, and the
+    record time stands."""
     value = payload.get("UtcTime")
-    if not isinstance(value, str):
+    if not isinstance(value, str) or not _UTC_TIME.fullmatch(value):
         return None
     try:
         datetime.strptime(value, "%Y-%m-%d %H:%M:%S.%f")

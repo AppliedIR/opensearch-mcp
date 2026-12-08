@@ -104,4 +104,4 @@ MSL4826	Microsoft Learn	https://learn.microsoft.com/en-us/previous-versions/wind
 MSL5058	Microsoft Learn	https://learn.microsoft.com/en-us/previous-versions/windows/it-pro/windows-10/security/threat-protection/auditing/event-5058
 MSL5059	Microsoft Learn	https://learn.microsoft.com/en-us/previous-versions/windows/it-pro/windows-10/security/threat-protection/auditing/event-5059
 MSL5061	Microsoft Learn	https://learn.microsoft.com/en-us/previous-versions/windows/it-pro/windows-10/security/threat-protection/auditing/event-5061
-CAPTURE-CRED	Measured records: Security event 5379, whose ReadOperation is a %%N message token
+CAPTURE-CRED	Measured records: Security event 5379, with SubjectLogonId; ReadOperation is a %%N token
