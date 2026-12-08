@@ -13,7 +13,13 @@ import time
 
 from opensearchpy import ConnectionTimeout, OpenSearch
 
-from opensearch_mcp.client import REQUEST_TIMEOUT, TimeLeft, cut_by_time_limit, watch_run
+from opensearch_mcp.client import (
+    REQUEST_TIMEOUT,
+    TimeLeft,
+    cut_by_time_limit,
+    stopped_by_time_limit,
+    watch_run,
+)
 from opensearch_mcp.gateway import call_tool, gateway_available
 from opensearch_mcp.winsplit import _program
 
@@ -1398,7 +1404,8 @@ def _all_hits(client, index, query, deadline=None):
     """Every hit for the query, read in pages through a scroll. A failure
     after the first page raises _PartialRead. With a deadline (a time.monotonic()
     value), as a Distinct page: each request waits only for what is left of it, no
-    page starts past it, and one that fails there is a stop, raising _ReadStopped."""
+    page starts past it, and one that fails there, or that the client marked as the
+    time limit's cut (stopped_by_time_limit), is a stop, raising _ReadStopped."""
 
     def limit() -> dict:
         if deadline is None:
@@ -1420,7 +1427,7 @@ def _all_hits(client, index, query, deadline=None):
             **limit(),
         )
     except Exception as e:
-        if past():
+        if stopped_by_time_limit(e, deadline):
             raise _ReadStopped(str(e)) from e
         raise
     scroll_id = resp.get("_scroll_id")
@@ -1434,7 +1441,7 @@ def _all_hits(client, index, query, deadline=None):
             try:
                 resp = client.scroll(scroll_id=scroll_id, scroll="2m", **limit())
             except Exception as e:
-                if past():
+                if stopped_by_time_limit(e, deadline):
                     raise _ReadStopped(str(e)) from e
                 raise _PartialRead(str(e)) from e
             scroll_id = resp.get("_scroll_id", scroll_id)
