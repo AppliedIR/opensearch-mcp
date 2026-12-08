@@ -176,6 +176,21 @@ WANT = {
 
 CASES = [(eid, field, want) for eid, fields in WANT.items() for field, want in fields.items()]
 
+# each id's ECS categorization: what the Sysmon page says the event is, in
+# ECS event.category and event.type allowed values (event.yml, ECS 8.17)
+KIND = {
+    1: (["process"], ["start"]), 2: (["file"], ["change"]),
+    3: (["network"], ["connection", "start"]), 5: (["process"], ["end"]),
+    6: (["driver"], ["start"]), 7: (["library"], ["start"]),
+    10: (["process"], ["access"]), 11: (["file"], ["creation"]),
+    13: (["registry"], ["change"]), 14: (["registry"], ["change"]),
+    15: (["file"], ["creation"]), 16: (["configuration"], ["change"]),
+    23: (["file"], ["deletion"]), 26: (["file"], ["deletion"]),
+    29: (["file"], ["creation"]),
+}  # fmt: skip
+CASES += [(eid, "event.category", category) for eid, (category, _) in KIND.items()]
+CASES += [(eid, "event.type", kind) for eid, (_, kind) in KIND.items()]
+
 
 def _same(got, want):
     """related.* are sets: their order is not the claim."""
@@ -217,7 +232,8 @@ def test_an_unresolved_host_name_writes_no_domain():
 
 
 # the fields every id wrote before: the process it is about, its user, a
-# target file and a registry object, wherever the schema has their source
+# target file, a registry object, its addresses and a DNS query, wherever the
+# schema has their source
 @pytest.mark.parametrize("eid", sorted(SCHEMA))
 def test_every_sysmon_id_still_writes_its_shared_fields(eid):
     names = set(SCHEMA[eid].split(","))
@@ -226,10 +242,19 @@ def test_every_sysmon_id_still_writes_its_shared_fields(eid):
         "process.executable": "Image" in names and VALUES["Image"],
         "process.entity_id": "ProcessGuid" in names and _GUID,
         "process.pid": "ProcessId" in names and 4321,
+        "process.command_line": "CommandLine" in names and VALUES["CommandLine"],
         "user.name": "User" in names and "alice",
         "user.domain": "User" in names and "EXAMPLE",
         "file.path": "TargetFilename" in names and VALUES["TargetFilename"],
         "registry.path": "TargetObject" in names and VALUES["TargetObject"],
+        "registry.value": "TargetObject" in names and "Value",
+        "registry.data.type": "Details" in names and "REG_DWORD",
+        "registry.data.strings": "Details" in names and ["1"],
+        "source.ip": "SourceIp" in names and VALUES["SourceIp"],
+        "destination.ip": "DestinationIp" in names and VALUES["DestinationIp"],
+        "destination.port": "DestinationPort" in names and 443,
+        "dns.question.name": "QueryName" in names and VALUES["QueryName"],
+        "sysmon.dns.status": "QueryStatus" in names and "ERROR_SUCCESS",
     }
     want = {f: v for f, v in want.items() if v}
     if eid in (6, 7, 9):  # file.path is the loaded image's or the device's
