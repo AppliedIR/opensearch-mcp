@@ -117,7 +117,8 @@ _CUT_OFF = "still running at the tool call's time limit; the cluster may still f
 
 def _write_limit(by) -> dict:
     """The request limit for a stamp write, or a mapping request, that must start
-    and finish by `by` (a time.monotonic() value); none, and the client's own."""
+    before `by` (a time.monotonic() value) and is given what is left of it; none,
+    and the client's own."""
     if by is None:
         return {}
     left = by - time.monotonic()
@@ -437,8 +438,8 @@ def enrich_remote(
     deadline (a time.monotonic() value): the paged value reads stop before a
     page that would start after it; none, and they read every page.
     write_deadline (the same): each stamp write starts only before it and is
-    given what is left of it, and one it stops is counted unwritten and named;
-    none, and they wait their own.
+    given what is left of it (at least 1 s), and one it stops is counted
+    unwritten and named; none, and they wait their own.
 
     On either route, a request the cluster leaves unanswered (a lost connection,
     or a timeout that isn't the time limit) ends the run after its step: every
@@ -985,8 +986,8 @@ def _count(
     """The docs `query` matches, from a search of its own, as (n, None); or
     (0, why) when that count failed, why in short and never empty: "timed
     out", "N shard(s) failed", "no time left", or the error's first line with
-    text (else its type name, else "failed"). Under `deadline` it is given only
-    what is left, as a Distinct page is, and with none left it isn't
+    text (else its type name, else "failed"). Under `deadline` it is given what
+    is left, at least 1 s, as a Distinct page is, and with none left it isn't
     made. A connection that deadline kept from opening timed out too."""
     found, kw, why = None, {}, "no time left"
     if deadline is not None:
@@ -1088,7 +1089,7 @@ def _batch_stamp_verdicts(
     the call waits on, so one that outlasts the client's read timeout is
     still counted as written. unwritten gets the paths not written, by verdict.
     by (a time.monotonic() value): each write starts only before it and is
-    given what is left of it; cut
+    given what is left of it, at least 1 s; cut
     gets each chunk it stops, named; answered, what a failed write was answered with.
     """
     from collections import defaultdict
@@ -1209,8 +1210,8 @@ _AMCACHE_HASH_LIMIT = 31457280  # Amcache's SHA1 covers only the first 30 MiB of
 
 
 def _clear_stamps(client, case_ix, deadline=None):
-    """Remove the stamps this version no longer writes. Its listings keep to
-    `deadline` and come before the first clear: one the limit stops raises
+    """Remove the stamps this version no longer writes. Its listings are limited
+    by `deadline` and come before the first clear: one the limit stops raises
     ScopeTimeLimit with nothing cleared."""
     script = {
         "source": "for (f in params.f) { ctx._source.remove(f) }",
@@ -1273,10 +1274,11 @@ def _ubq_to_completion(
     (and its response, with one header per batch, can be misread), so the
     caller would carry on, and stamp, while it still runs. Polling the task
     gives the true count, and nothing after it starts first. A deadline (a
-    time.monotonic() value) gives the wait and each request only what is left
-    of it as well. `by` is stricter, for a stamp write: one its first poll
-    would cut doesn't start, every request it makes is given what is left of
-    it, and one it stops raises _TimeLimit.
+    time.monotonic() value) gives the wait what is left of it, and each request
+    what is left of it, at least 1 s, as well. `by` is stricter, for a stamp
+    write: one its first poll would cut doesn't start, every request it makes
+    is given what is left of it, at least 1 s, and one it stops raises
+    _TimeLimit.
     answered (an _Answers) gets the documents it left on a version conflict.
     A stamp the client sends in parts (ops.StampingClient.stamp_targets) runs one
     part after another, each its own task; one sent to no index writes nothing."""
@@ -1565,7 +1567,8 @@ def _services_stopped(where: str) -> str:
 def _all_hits(client, index, query, deadline=None):
     """Every hit for the query, read in pages through a scroll. A failure
     after the first page raises _PartialRead. With a deadline (a time.monotonic()
-    value), as a Distinct page: each request is given only what is left of it, no
+    value), as a Distinct page: each request is given what is left of it, at least
+    1 s, no
     page starts past it, and one that fails there, or that the client marked as the
     time limit's cut (stopped_by_time_limit), is a stop, raising _ReadStopped."""
 
@@ -1628,7 +1631,8 @@ def _enrich_services(
     """check_service once per (name, executable string); the verdict goes only
     to the docs that carry that pair. Every matching doc is read.
 
-    deadline (a time.monotonic() value): the read's pages are given what is left of it (_all_hits),
+    deadline (a time.monotonic() value): the read's pages are given what is left
+    of it, at least 1 s (_all_hits),
     and no service is asked about after it; a read it stops checks nothing, those
     left unasked are counted in not_asked, and either way the step fails, saying so.
     write_deadline (the same): each stamp write starts only before it and is
@@ -2030,7 +2034,8 @@ def _enrich_registry_persistence(client, case_ix, on_progress=None, deadline=Non
 
     No gateway calls — queries OpenSearch directly. Runs even when
     gateway is unavailable. With a deadline (a time.monotonic() value), no
-    rule starts after it and none runs past it; a listing it stopped starts none.
+    rule starts after it and each is given what is left of it; a listing it
+    stopped starts none.
     """
     from opensearch_mcp.case_scope import ScopeTimeLimit
 

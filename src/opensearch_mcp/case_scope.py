@@ -340,8 +340,8 @@ class Distinct:
     at a time with no value count: the one reader of a field's distinct values.
     Iterating yields each bucket. A search error, or a page of only some shards
     (PageIncomplete), ends it with `error` set; `deadline` (a time.monotonic()
-    value) ends it before the next value, with `stopped` set, and bounds each
-    page's request to what is left of it. `total`: the docs matched, when
+    value) ends it before the next value, with `stopped` set, and gives each
+    page's request what is left of it, at least 1 s. `total`: the docs matched, when
     `track_total` asks."""
 
     def __init__(
@@ -374,7 +374,7 @@ class Distinct:
             if self.track_total:
                 body["track_total_hits"] = True
             kw = self.search_kw
-            if self.deadline is not None:  # a page is given only what's left of the deadline
+            if self.deadline is not None:  # a page: what's left of the deadline, at least 1 s
                 left = self.deadline - time.monotonic()
                 limit = TimeLeft(max(1.0, min(REQUEST_TIMEOUT, left)), self.deadline)
                 kw = {**kw, "request_timeout": limit}
@@ -402,7 +402,7 @@ class Distinct:
                 self.total = total.get("value", 0) if isinstance(total, dict) else total
             page = resp.get("aggregations", {}).get("p", {})
             for bucket in page.get("buckets", []):
-                if self._past():  # each value, so a call ends one check past it at most
+                if self._past():  # the deadline is checked before each value
                     return
                 yield bucket
             after = page.get("after_key")

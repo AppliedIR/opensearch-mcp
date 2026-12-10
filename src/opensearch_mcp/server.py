@@ -471,7 +471,7 @@ def _answered_text(e: Exception) -> str | None:
 def _tool_client():
     """A client for a tool call: each work request it sends (a search, count,
     get, write or by-query request) and that request's retries share one
-    limit, so none runs past the gateway's tool limit. Every client server.py
+    limit, set under the gateway's tool limit. Every client server.py
     makes comes from here."""
     client = get_client()
     client.transport.tool_call = True
@@ -485,8 +485,8 @@ def _get_os(by: float | None = None):
     the next _get_os() call will create a fresh client and re-verify.
 
     by (a time.monotonic() value, the triage tool call's deadline): the health
-    probe's retries share it, and every step of the template install keeps to
-    it; what it cut is left in _install_cut for the call's reply. None, and
+    probe's retries share it, and every step of the template install is limited
+    by it; what it cut is left in _install_cut for the call's reply. None, and
     each keeps its own limit, as before.
     """
     global _client, _client_verified, _install_settled, _install_at, _install_cut
@@ -5060,8 +5060,8 @@ def idx_enrich_intel(
 # Seconds idx_enrich_triage's paged value reads may run: below the gateway's
 # 300 s tool-call limit, leaving room for the service checks and the reply.
 _ENRICH_DEADLINE = 240
-# Seconds by which its stamp writes must have started, each given what is left, still
-# under the 300 s.
+# Seconds by which its stamp writes must have started, each given what is left (at
+# least 1 s), still under the 300 s.
 _STAMP_DEADLINE = 290
 
 

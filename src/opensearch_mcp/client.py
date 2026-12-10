@@ -48,7 +48,7 @@ CONNECT_TIMEOUT = 10
 
 
 class TimeLeft(float):
-    """A request limit that is what is left of a tool call's time limit, `by` that limit
+    """A request limit set from what is left of a tool call's time limit, `by` that limit
     (a time.monotonic() value). Its retries share it: none starts past it, and each is
     given only what is left. Any other limit keeps opensearch-py's retries, each with the whole
     limit."""
