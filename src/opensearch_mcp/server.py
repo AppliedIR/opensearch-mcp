@@ -1486,6 +1486,36 @@ def _detect_preparsed_csvs(path: Path) -> str | None:
     return " ".join(parts) if parts else None
 
 
+_OTHER_LAYOUTS = (
+    "It also takes a triage package or mounted volume (a Windows, Linux or "
+    "macOS root, or a folder of host folders that each hold one), and a "
+    "container image (E01, VHDX, VHD, VMDK, raw/dd/img/iso, zip, 7z, tar, dmg)."
+)
+
+
+def _evtx_layout_hint(path: Path) -> str | None:
+    """How to pass event logs, for a refused .evtx file or a folder holding
+    .evtx files; None for anything else."""
+    if path.is_file():
+        if path.suffix.lower() != ".evtx":
+            return None
+        return (
+            "idx_ingest takes .evtx files as a folder: put this file in a folder "
+            "of its own and pass that folder, with hostname set to the machine "
+            "the log came from. " + _OTHER_LAYOUTS
+        )
+    try:
+        has_evtx = any(f.suffix.lower() == ".evtx" and f.is_file() for f in path.iterdir())
+    except OSError:
+        return None
+    if not has_evtx:
+        return None
+    return (
+        "idx_ingest takes a folder of .evtx files when hostname names the machine "
+        "they came from: pass this folder again with hostname set. " + _OTHER_LAYOUTS
+    )
+
+
 def _kept(folder: Path, keep, skipped: list, prefix: str = "") -> list[Path]:
     """A folder's entries `keep` takes, never a link; each link `keep` would
     take is added to `skipped` (as `prefix` + its name), to be named."""
@@ -4163,7 +4193,11 @@ def idx_ingest(
         # dry_run=False falls through to subprocess launch below
 
     elif not evidence_path.is_dir():
-        return {"error": f"Not a directory or supported container: {path}"}
+        resp = {"error": f"Not a directory or supported container: {path}"}
+        hint = _evtx_layout_hint(evidence_path)
+        if hint:
+            resp["suggestion"] = hint
+        return resp
 
     # Discover (directories only — containers handled by CLI subprocess)
     if evidence_path.is_dir():
@@ -4178,7 +4212,11 @@ def idx_ingest(
                 "error": ("No raw Windows artifacts found (no registry hives, evtx files, etc.)."),
                 "suggestion": csv_hint,
             }
-        return {"error": f"No Windows, Linux or macOS artifacts found in {path}"}
+        resp = {"error": f"No Windows, Linux or macOS artifacts found in {path}"}
+        hint = _evtx_layout_hint(evidence_path)
+        if hint:
+            resp["suggestion"] = hint
+        return resp
 
     # dry_run: return discovery summary
     if dry_run:
