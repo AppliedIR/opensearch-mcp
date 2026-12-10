@@ -39,8 +39,10 @@ def _readme_text() -> str:
 
 
 def test_the_table_lists_every_recorded_difference():
+    """The numbers keep their gaps: a retired number is never reused."""
+    retired = {9, 13, 27}
     numbered = re.findall(r"^\| (D\d+) \|", DOC, re.M)
-    assert numbered == [f"D{n}" for n in (*range(1, 27), *range(28, 38))]
+    assert numbered == [f"D{n}" for n in range(1, 38) if n not in retired]
 
 
 def test_a_security_task_is_named_only_from_the_task_table():
