@@ -525,11 +525,24 @@ def plaso_python() -> str:
     return "/usr/bin/python3"
 
 
+def _needs_plaso(python: str) -> str:
+    """Why the volumes weren't listed when the interpreter has no dfVFS."""
+    return (
+        "volumes not listed: listing an image's volumes needs Plaso (log2timeline) "
+        f"installed, with its dfVFS, and {python} has no dfVFS. The listing runs under "
+        "Plaso's own Python: the interpreter on the first line (#!) of log2timeline.py "
+        "on PATH, or /usr/bin/python3 when log2timeline.py isn't on PATH. Install Plaso "
+        "as the installation instructions at https://plaso.readthedocs.io describe; "
+        "the image is parsed from its mounts only"
+    )
+
+
 def volume_inventory(image: Path, timeout: int = 300) -> tuple[list[dict], str]:
     """The image's volumes as the helper lists them, or ([], why not)."""
+    python = plaso_python()
     try:
         result = subprocess.run(
-            [plaso_python(), "-I", str(_INVENTORY), str(image)],
+            [python, "-I", str(_INVENTORY), str(image)],
             capture_output=True,
             text=True,
             timeout=timeout,
@@ -537,6 +550,8 @@ def volume_inventory(image: Path, timeout: int = 300) -> tuple[list[dict], str]:
     except (OSError, subprocess.SubprocessError) as e:
         return [], f"volumes not listed ({e}); the image is parsed from its mounts only"
     if result.returncode != 0:
+        if "No module named 'dfvfs" in result.stderr:
+            return [], _needs_plaso(python)
         why = (result.stderr.strip().splitlines() or [f"exit {result.returncode}"])[-1]
         return [], f"volumes not listed ({why}); the image is parsed from its mounts only"
     leaves = []
