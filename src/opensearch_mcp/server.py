@@ -583,7 +583,7 @@ def _install_templates(client, by: float | None = None) -> dict[str, str]:
     entry, not one a minute). Idempotent: validate-before-PUT means a broken
     pipeline body never replaces the running one.
 
-    by: each request of the steps of _CUT_STEPS keeps to it. An install where
+    by: each request of the steps of _CUT_STEPS is limited by it. An install where
     one of them timed out isn't kept as done, nor as tried: the next call, of
     any tool, installs again as the first. Returns what timed out or the
     limit cut, by reply key, said for the examiner ({} for nothing)."""
@@ -5060,7 +5060,8 @@ def idx_enrich_intel(
 # Seconds idx_enrich_triage's paged value reads may run: below the gateway's
 # 300 s tool-call limit, leaving room for the service checks and the reply.
 _ENRICH_DEADLINE = 240
-# Seconds by which its stamp writes must have started and ended, still under the 300 s.
+# Seconds by which its stamp writes must have started, each given what is left, still
+# under the 300 s.
 _STAMP_DEADLINE = 290
 
 

@@ -110,7 +110,7 @@ class ScopeTimeLimit(TimeoutError):
 
 def _listing(client, pattern: str, deadline: float | None):
     """The open indices matching `pattern`. With a deadline (a time.monotonic()
-    value), the listing waits only for what is left of it, none starts with
+    value), the listing is given only what is left of it, none starts with
     under a second left, and one that fails once it has passed, or that the
     client marked as the deadline's cut (it ended under a second before it), is
     a stop: each raises ScopeTimeLimit."""
@@ -144,8 +144,8 @@ def case_read_scope(
     """The index expression of a case (or of one artifact type in it):
     `case-<c12>-*`, plus its pre-0.6.4 indices for a case from before 0.6.4.
 
-    deadline (a time.monotonic() value): each listing of the indices waits only
-    for what is left of it, and one it stops raises ScopeTimeLimit; none, and
+    deadline (a time.monotonic() value): each listing of the indices is given
+    only what is left of it, and one it stops raises ScopeTimeLimit; none, and
     each keeps the client's own limit."""
     scope = scope_of(case_id)
     token = f"{sanitize_index_component(artifact_type)}-" if artifact_type else ""
@@ -374,7 +374,7 @@ class Distinct:
             if self.track_total:
                 body["track_total_hits"] = True
             kw = self.search_kw
-            if self.deadline is not None:  # a page waits only for what's left of the deadline
+            if self.deadline is not None:  # a page is given only what's left of the deadline
                 left = self.deadline - time.monotonic()
                 limit = TimeLeft(max(1.0, min(REQUEST_TIMEOUT, left)), self.deadline)
                 kw = {**kw, "request_timeout": limit}

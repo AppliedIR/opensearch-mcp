@@ -566,7 +566,7 @@ def install_all_templates(
     """
     if limit is not None and not isinstance(limit, _OneLimit):
         limit = _OneLimit(limit)
-    # with a limit, every step's requests keep to it and mark their timeouts
+    # with a limit, every step's requests are given what is left of it and mark their timeouts
     limited = {"limit": limit, "mark_cut": True} if limit is not None else {}
     comp_results = install_component_templates(client, **limited)
     template_limit = _Limited(limit or dict)

@@ -345,7 +345,7 @@ def _index(
 ) -> str:
     """The case's indices of `artifact_type` (all of them when empty); a
     bare case id reads without the client, so no pre-0.6.4 alias members.
-    deadline: each listing keeps to it (case_scope.case_read_scope)."""
+    deadline: each listing is limited by it (case_scope.case_read_scope)."""
     from opensearch_mcp.case_scope import case_read_scope
 
     if isinstance(case_ix, str):
@@ -436,8 +436,9 @@ def enrich_remote(
 
     deadline (a time.monotonic() value): the paged value reads stop before a
     page that would start after it; none, and they read every page.
-    write_deadline (the same): each stamp write starts and ends before it, and
-    one it stops is counted unwritten and named; none, and they wait their own.
+    write_deadline (the same): each stamp write starts only before it and is
+    given what is left of it, and one it stops is counted unwritten and named;
+    none, and they wait their own.
 
     On either route, a request the cluster leaves unanswered (a lost connection,
     or a timeout that isn't the time limit) ends the run after its step: every
@@ -502,7 +503,7 @@ def _enrich(client, case_id, on_progress, audit, deadline, write_deadline, run, 
     results: dict = {"_reference_op": ref}
 
     # Refresh indices so aggregations see all recently ingested docs. The listings
-    # that name them keep to the limit too: one it stops ends the call there.
+    # that name them are limited by it too: one it stops ends the call there.
     def listing_stopped(before: str) -> dict:
         results["_mapped"] = [{"index": _index(case_id), "error": _NOT_STARTED}]
         results["_stopped"] = _listing_stop(before)
@@ -624,7 +625,7 @@ def _enrich(client, case_id, on_progress, audit, deadline, write_deadline, run, 
         ("tasks", "tasks", "task.command", "*"),
         ("vol_dlls", "vol-dlllist", "Path.keyword", "*"),
     ]:
-        try:  # the listing that names its indices keeps to the limit too
+        try:  # the listing that names its indices is limited by it too
             index_pattern = _index(case_ix, suffix, deadline=deadline)
         except ScopeTimeLimit:  # the reply its check gives when stopped before a page
             results[name] = _unread(
@@ -650,8 +651,8 @@ def _enrich(client, case_id, on_progress, audit, deadline, write_deadline, run, 
 
     # Service enrichment (check_service): name plus executable, each doc's own pair.
     # None starts, nor lists its indices, after the time limit; one running at it reads
-    # no further page and asks no further service, and each stamp write starts and ends
-    # before the write limit.
+    # no further page and asks no further service, and each stamp write starts only
+    # before the write limit and is given what is left of it.
     for name, suffix, query, extract in [
         ("evtx_svc", "evtx", {"term": {"event.code": 7045}}, _svc_from_7045),
         ("vol_svcs", "vol-svcscan", {"match_all": {}}, _svc_from_svcscan),
@@ -984,8 +985,8 @@ def _count(
     """The docs `query` matches, from a search of its own, as (n, None); or
     (0, why) when that count failed, why in short and never empty: "timed
     out", "N shard(s) failed", "no time left", or the error's first line with
-    text (else its type name, else "failed"). Under `deadline` it waits only
-    for what is left, as a Distinct page does, and with none left it isn't
+    text (else its type name, else "failed"). Under `deadline` it is given only
+    what is left, as a Distinct page is, and with none left it isn't
     made. A connection that deadline kept from opening timed out too."""
     found, kw, why = None, {}, "no time left"
     if deadline is not None:
@@ -1086,7 +1087,8 @@ def _batch_stamp_verdicts(
     per batch to avoid timeouts on large cases. Each write runs as a task
     the call waits on, so one that outlasts the client's read timeout is
     still counted as written. unwritten gets the paths not written, by verdict.
-    by (a time.monotonic() value): each write starts and ends before it; cut
+    by (a time.monotonic() value): each write starts only before it and is
+    given what is left of it; cut
     gets each chunk it stops, named; answered, what a failed write was answered with.
     """
     from collections import defaultdict
@@ -1271,9 +1273,10 @@ def _ubq_to_completion(
     (and its response, with one header per batch, can be misread), so the
     caller would carry on, and stamp, while it still runs. Polling the task
     gives the true count, and nothing after it starts first. A deadline (a
-    time.monotonic() value) ends the wait and each request at it as well. `by`
-    is stricter, for a stamp write: one its first poll would cut doesn't
-    start, every request it makes ends by it, and one it stops raises _TimeLimit.
+    time.monotonic() value) gives the wait and each request only what is left
+    of it as well. `by` is stricter, for a stamp write: one its first poll
+    would cut doesn't start, every request it makes is given what is left of
+    it, and one it stops raises _TimeLimit.
     answered (an _Answers) gets the documents it left on a version conflict.
     A stamp the client sends in parts (ops.StampingClient.stamp_targets) runs one
     part after another, each its own task; one sent to no index writes nothing."""
@@ -1562,7 +1565,7 @@ def _services_stopped(where: str) -> str:
 def _all_hits(client, index, query, deadline=None):
     """Every hit for the query, read in pages through a scroll. A failure
     after the first page raises _PartialRead. With a deadline (a time.monotonic()
-    value), as a Distinct page: each request waits only for what is left of it, no
+    value), as a Distinct page: each request is given only what is left of it, no
     page starts past it, and one that fails there, or that the client marked as the
     time limit's cut (stopped_by_time_limit), is a stop, raising _ReadStopped."""
 
@@ -1625,11 +1628,12 @@ def _enrich_services(
     """check_service once per (name, executable string); the verdict goes only
     to the docs that carry that pair. Every matching doc is read.
 
-    deadline (a time.monotonic() value): the read's pages end by it (_all_hits),
+    deadline (a time.monotonic() value): the read's pages are given what is left of it (_all_hits),
     and no service is asked about after it; a read it stops checks nothing, those
     left unasked are counted in not_asked, and either way the step fails, saying so.
-    write_deadline (the same): each stamp write starts and ends before it, and
-    one it stops is counted unwritten and named (_write_limit, _cut).
+    write_deadline (the same): each stamp write starts only before it and is
+    given what is left of it, and one it stops is counted unwritten and named
+    (_write_limit, _cut).
     None, and neither limits the step."""
     try:
         hits = list(_all_hits(client, index, query, deadline))

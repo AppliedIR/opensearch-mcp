@@ -49,8 +49,8 @@ CONNECT_TIMEOUT = 10
 
 class TimeLeft(float):
     """A request limit that is what is left of a tool call's time limit, `by` that limit
-    (a time.monotonic() value). Its retries share it: none starts past it, and each waits
-    only what is left. Any other limit keeps opensearch-py's retries, each with the whole
+    (a time.monotonic() value). Its retries share it: none starts past it, and each is
+    given only what is left. Any other limit keeps opensearch-py's retries, each with the whole
     limit."""
 
     def __new__(cls, seconds, by=None):
@@ -229,7 +229,7 @@ class _ConnectsWithin:
     the connection: the TCP connect and, for HTTPS, the TLS handshake. It is one limit,
     within the attempt's, from the first address tried to the end of the handshake: each
     address, and the handshake, gets only what is left of it. Once established, sending
-    the body has what is left of the attempt's limit, on a new connection or one used
+    the body is given what is left of the attempt's limit, on a new connection or one used
     again; urllib3 then gives the reply what is left (its Timeout total). A connection not
     established in time, TCP or TLS, is a host that is unreachable: urllib3's
     ConnectTimeoutError, which opensearch-py raises as its ConnectionError and retries,
@@ -255,7 +255,7 @@ class _ConnectsWithin:
     def request(self, *args, **kw):
         left = _attempt_left()
         if left is not None:
-            self.timeout = left  # urllib3 gives the socket this for the send
+            self.timeout = left  # the send's socket timeout: what is left
         return super().request(*args, **kw)
 
     def _new_conn(self):
@@ -330,8 +330,8 @@ class _Connection(Urllib3HttpConnection):
     """The connection the client sends through. A request's limit is the whole of each
     attempt, handed to urllib3 as its public Timeout `total`, and kept for the attempt
     (_attempt_end) on this thread while urllib3 sends it: opening the connection may take
-    CONNECT_TIMEOUT of it at most, sending the body and waiting for the answer get what is
-    left, so none runs past the limit (a TimeLeft's deadline). A connection not opened in
+    CONNECT_TIMEOUT of it at most; sending the body and waiting for the answer are given
+    what is left of the limit (a TimeLeft's deadline). A connection not opened in
     time, TCP or TLS, is a lost connection: the cluster isn't answering (RunWatch). Each
     pool opensearch-py makes, at the start or after a close, connects through
     _ConnectsWithin."""
