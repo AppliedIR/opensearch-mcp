@@ -22,6 +22,8 @@ fi
 
 if ! docker compose version &>/dev/null; then
     echo "Error: Docker Compose (v2) is not available."
+    echo "Install it: sudo apt install docker-compose-v2 (Ubuntu), or Docker's"
+    echo "docker-compose-plugin: https://docs.docker.com/compose/install/linux/"
     exit 1
 fi
 
