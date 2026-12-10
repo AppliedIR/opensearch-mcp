@@ -14,6 +14,7 @@ import time
 import uuid
 from datetime import datetime, timezone
 from pathlib import Path
+from typing import NoReturn
 
 import yaml
 from sift_common.audit import AuditWriter
@@ -1235,11 +1236,26 @@ def _discover_volumes(
     return hosts
 
 
+def _cant_read(case_id: str, error: Exception) -> NoReturn:
+    """What reading the image needs isn't there (a program, with its package;
+    partition support in the nbd module): the run ends failed, with why."""
+    from opensearch_mcp.ingest_status import write_status
+
+    why = str(error)
+    run = env_run_id()
+    if run:
+        started = datetime.now(timezone.utc).isoformat()
+        write_status(case_id, os.getpid(), run, "failed", [], {}, started, error=why)
+    print(f"Error: {why}", file=sys.stderr, flush=True)
+    sys.exit(1)
+
+
 @_closes_write_context
 @_run_step("idx_ingest", "path")
 def cmd_scan(args: argparse.Namespace) -> None:
     """Scan a directory for artifacts, run EZ tools, index."""
     from opensearch_mcp.containers import (
+        CantRead,
         MountContext,
         cleanup_orphaned_mounts,
         cleanup_tmpdir,
@@ -1387,7 +1403,10 @@ def cmd_scan(args: argparse.Namespace) -> None:
                     # (silent "admin01-triage" pollution). Registry detect
                     # against the mounted volume happens below after mount.
                     if detect_container(img) != "dmg":
-                        volumes = mount_image(img, tmpdir, mount_ctx)
+                        try:
+                            volumes = mount_image(img, tmpdir, mount_ctx)
+                        except CantRead as e:
+                            _cant_read(case_id, e)
                     image_hosts, image_covered, image_notes = _image_hosts(
                         img, image_id, examiner_hostname
                     )
@@ -1439,7 +1458,10 @@ def cmd_scan(args: argparse.Namespace) -> None:
             tmpdir = make_ingest_tmpdir(case_id)
             print(f"Mounting {input_path.name}...", flush=True)
             image_id = _image_id(input_path.stem, image_key, _case_dir_for(case_id))
-            volumes = mount_image(input_path, tmpdir, mount_ctx)
+            try:
+                volumes = mount_image(input_path, tmpdir, mount_ctx)
+            except CantRead as e:
+                _cant_read(case_id, e)
             image_hosts, image_covered, image_notes = _image_hosts(
                 input_path, image_id, examiner_hostname
             )

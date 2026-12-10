@@ -118,9 +118,28 @@ def test_without_a_free_nbd_device_the_vhdx_s_files_are_extracted(run_open, no_n
     (vol,) = C.mount_image(image, _dest(tmp_path), ctx)
     assert (vol / "marker.txt").read_text() == "hello\n"
     assert ctx.extracted
-    assert ctx.not_mounted == [f"tiny.vhdx: {C.NO_NBD_NOTE}"]
+    why = "No available NBD devices (nbd0-nbd7 all in use)"
+    assert ctx.not_mounted == [f"tiny.vhdx: {C.NO_NBD_NOTE} (NBD: {why})"]
     assert ctx.offsets == {vol: 63 * 512}
     assert no_nbd == [["sudo", "modprobe", "nbd", "max_part=8"]]  # tried, never ran
+
+
+def test_with_nbd_without_partitions_the_vhdx_is_extracted_and_says_why(
+    run_open, no_sudo, tmp_path, monkeypatch
+):
+    """nbd loaded with max_part 0: nothing is attached, the files are
+    extracted, and the run's note says why NBD wasn't used."""
+    max_part = tmp_path / "max_part"
+    max_part.write_text("0\n")
+    monkeypatch.setattr(C, "NBD_MAX_PART", max_part)
+    monkeypatch.setattr(C, "check_sudo", lambda: None)
+    image = _image("kape-like-tiny.vhdx.xz", run_open / "evidence" / "tiny.vhdx")
+    ctx = C.MountContext()
+    (vol,) = C.mount_image(image, _dest(tmp_path), ctx)
+    assert (vol / "marker.txt").read_text() == "hello\n"
+    (note,) = ctx.not_mounted
+    assert note.startswith(f"tiny.vhdx: {C.NO_NBD_NOTE} (NBD: nbd is loaded without partition")
+    assert no_sudo == [["sudo", "modprobe", "nbd", "max_part=8"]]  # nothing attached
 
 
 def test_without_sudo_the_vhdx_s_files_are_extracted(run_open, no_sudo, tmp_path, monkeypatch):

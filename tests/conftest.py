@@ -226,6 +226,15 @@ def _case_for_every_ingest(request, monkeypatch):
 
 
 @pytest.fixture(autouse=True)
+def _nbd_not_loaded(monkeypatch):
+    """Rows start with no nbd module loaded, whatever the machine's is: its
+    max_part file is absent. A row about it writes its own."""
+    from opensearch_mcp import containers
+
+    monkeypatch.setattr(containers, "NBD_MAX_PART", Path("/nonexistent/nbd/max_part"))
+
+
+@pytest.fixture(autouse=True)
 def _templates_installed(request, monkeypatch):
     """A process's first write installs the index templates once. Rows about
     something else (often with a stand-in client) start as if that install had

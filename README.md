@@ -316,6 +316,13 @@ Also:
 
 Optional:
 - Volatility 3 (for memory forensics)
+- For disk images and the timeline, these programs when present:
+  - qemu-utils (`qemu-nbd`, `qemu-img`): VHDX, VHD and VMDK images
+  - sleuthkit (`mmls`, `tsk_recover`): a VHDX read without NBD
+  - ewf-tools (`ewfmount`): E01 images
+  - plaso (`log2timeline.py`, `psort.py`): the Plaso timeline
+
+  A dry run of an image lists any it needs that aren't installed.
 - Gateway + windows-triage-mcp (for triage enrichment)
 - Gateway + the threat-intel backend (for threat intel enrichment)
 

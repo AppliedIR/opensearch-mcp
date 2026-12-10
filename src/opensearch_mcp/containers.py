@@ -232,9 +232,12 @@ def mount_image(path: Path, dest: Path, ctx: MountContext) -> list[Path]:
         if not volumes:  # no sudo or no free NBD device: read it without either
             ctx.cleanup()  # a device attached with nothing mounted is detached first
             print(f"  {path.name}: {why}; {NO_NBD_NOTE}", file=sys.stderr, flush=True)
-            volumes = _extract_disk_image(path, dest, ctx)
+            try:
+                volumes = _extract_disk_image(path, dest, ctx)
+            except MissingProgram as e:  # the run's reason says both attempts
+                raise MissingProgram(f"{path.name}: {e} (not mounted with NBD: {why})") from None
             ctx.extracted = True
-            ctx.not_mounted.append(f"{path.name}: {NO_NBD_NOTE}")
+            ctx.not_mounted.append(f"{path.name}: {NO_NBD_NOTE} (NBD: {why})")
             return volumes  # recorded as an extraction: nothing was mounted
     elif suffix in (".vmdk", ".vhd"):
         volumes = _mount_nbd(path, dest, ctx)
@@ -248,6 +251,7 @@ def mount_image(path: Path, dest: Path, ctx: MountContext) -> list[Path]:
 
 def _mount_ewf(path: Path, dest: Path, ctx: MountContext) -> list[Path]:
     """Mount E01/Ex01 via ewfmount (FUSE)."""
+    _need("ewfmount")
     check_sudo()
     ewf_mount = dest / "_ewf"
     ewf_mount.mkdir()
@@ -421,11 +425,15 @@ IMAGE_FORMATS = {".vhdx": "vhdx", ".vhd": "vpc", ".vmdk": "vmdk"}
 def _mount_nbd(path: Path, dest: Path, ctx: MountContext) -> list[Path]:
     """Mount VMDK/VHD/VHDX via qemu-nbd, in the format its name says."""
     fmt = IMAGE_FORMATS[path.suffix.lower()]
+    _need("qemu-nbd")
     check_sudo()
     subprocess.run(
         ["sudo", "modprobe", "nbd", "max_part=8"],
         capture_output=True,
     )
+    why = nbd_without_partitions()
+    if why:  # its devices would show no partition: nothing is attached
+        raise NbdNoPartitions(why)
     nbd_dev = _find_free_nbd()
     subprocess.run(
         ["sudo", "qemu-nbd", "-r", "-f", fmt, "-c", nbd_dev, str(path)],
@@ -478,12 +486,84 @@ NO_NBD_NOTE = (
 )
 
 
+# The package each program that reads a disk image comes in
+PACKAGES = {
+    "qemu-nbd": "qemu-utils",
+    "qemu-img": "qemu-utils",
+    "mmls": "sleuthkit",
+    "tsk_recover": "sleuthkit",
+    "ewfmount": "ewf-tools",
+}
+
+
+class CantRead(RuntimeError):
+    """What reading the image needs isn't there on this machine: the run ends
+    failed with this reason."""
+
+
+class MissingProgram(CantRead):
+    """A program reading the image needs isn't installed: the message names
+    it and its package."""
+
+
+class NbdNoPartitions(CantRead):
+    """The nbd module is loaded without partition support."""
+
+
+# max_part of the loaded nbd module; absent when the module isn't loaded
+NBD_MAX_PART = Path("/sys/module/nbd/parameters/max_part")
+
+
+def nbd_without_partitions() -> str:
+    """Why qemu-nbd would show no partitions, or "": the nbd module is loaded
+    with max_part 0, which `modprobe nbd max_part=8` doesn't change once it
+    is loaded."""
+    try:
+        value = NBD_MAX_PART.read_text().strip()
+    except OSError:
+        return ""  # not loaded: the mount loads it with max_part=8
+    if value != "0":
+        return ""
+    return (
+        f"nbd is loaded without partition support: {NBD_MAX_PART} is 0, and loading "
+        "it again with max_part=8 does nothing while it is loaded. When no NBD device "
+        "is in use, unload it (sudo modprobe -r nbd) and ingest again"
+    )
+
+
+def _need(*programs: str) -> None:
+    """Raise MissingProgram naming each of `programs` not on PATH."""
+    missing = [p for p in programs if shutil.which(p) is None]
+    if missing:
+        raise MissingProgram("; ".join(f"{p} not found: install {PACKAGES[p]}" for p in missing))
+
+
+def missing_programs(path: Path, sudo_ok: bool = True) -> list[str]:
+    """The programs reading the image `path` needs that aren't installed, as
+    "program (package)"; [] when it can be read. A .vhdx is read by qemu-nbd
+    (with sudo) or else by qemu-img, mmls and tsk_recover."""
+    suffix = path.suffix.lower()
+    gone = [p for p in PACKAGES if shutil.which(p) is None]
+    if suffix in (".e01", ".ex01"):
+        need = ["ewfmount"]
+    elif suffix in (".vmdk", ".vhd"):
+        need = ["qemu-nbd"]
+    elif suffix == ".vhdx":
+        extract = [p for p in ("qemu-img", "mmls", "tsk_recover") if p in gone]
+        if (sudo_ok and "qemu-nbd" not in gone) or not extract:
+            return []
+        need = (["qemu-nbd"] if sudo_ok else []) + extract
+    else:
+        return []
+    return [f"{p} ({PACKAGES[p]})" for p in need if p in gone]
+
+
 def _tool(cmd: list[str], package: str, **kw) -> subprocess.CompletedProcess:
     """Run a tool the extraction needs; its package named when it is missing."""
     try:
         return subprocess.run(cmd, capture_output=True, text=True, **kw)
     except FileNotFoundError:
-        raise RuntimeError(f"{cmd[0]} not found: install {package}") from None
+        raise MissingProgram(f"{cmd[0]} not found: install {package}") from None
 
 
 def _partition_starts(raw: Path) -> tuple[list[tuple[int, int]], list[str]]:
@@ -534,6 +614,7 @@ def _extract_disk_image(path: Path, dest: Path, ctx: MountContext) -> list[Path]
     hashed. No run open, or the entry not written, refuses the image."""
     from opensearch_mcp import ops
 
+    _need("qemu-img", "mmls", "tsk_recover")  # each one missing, named at once
     run = ops.current_run()
     if run is None:
         raise RuntimeError(f"{path.name}: no ingest run is open to record its extraction")

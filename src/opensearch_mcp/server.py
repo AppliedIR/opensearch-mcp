@@ -4124,7 +4124,12 @@ def idx_ingest(
     import sys
     from pathlib import Path
 
-    from opensearch_mcp.containers import SUDO_REMEDY, detect_container
+    from opensearch_mcp.containers import (
+        SUDO_REMEDY,
+        detect_container,
+        missing_programs,
+        nbd_without_partitions,
+    )
     from opensearch_mcp.ingest import discover
 
     active = _active_case()  # one read: the input's folder and the run's case
@@ -4160,6 +4165,16 @@ def idx_ingest(
                 container_type == "dmg"
                 or _check_sp.run(["sudo", "-n", "true"], capture_output=True).returncode == 0
             )
+            missing = missing_programs(evidence_path, sudo_ok)
+            needs = (
+                f"Programs reading this image needs are not installed: {', '.join(missing)}. "
+                "Install them before the ingest. "
+                if missing
+                else ""
+            )
+            nbd = nbd_without_partitions() if container_type == "nbd" else ""
+            if nbd:
+                needs += f"{nbd}. "
             resp = {
                 "status": "preview",
                 "container": {
@@ -4169,10 +4184,14 @@ def idx_ingest(
                 },
                 "case_id": case_id,
                 "message": (
-                    f"Container image detected ({container_type}). "
+                    f"Container image detected ({container_type}). {needs}"
                     "Set dry_run=false to mount and ingest."
                 ),
             }
+            if missing:
+                resp["missing_programs"] = missing
+            if nbd:
+                resp["nbd"] = nbd
             if not sudo_ok:
                 resp["warning"] = SUDO_REMEDY
             if hostname:
