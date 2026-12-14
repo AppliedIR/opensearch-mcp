@@ -29,14 +29,22 @@ jobs:
         with:
           python-version: ${{ matrix.python-version }}
 
-      # The disk image tests run qemu-img, mmls and tsk_recover (in bwrap) for real
+      # The disk image tests run qemu-img, mmls and tsk_recover (in bwrap) for real, and look for ewfmount
       - name: Install disk image tools
         run: |
-          sudo apt-get update && sudo apt-get install -y qemu-utils sleuthkit bubblewrap
+          sudo apt-get update && sudo apt-get install -y qemu-utils sleuthkit bubblewrap ewf-tools
           sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
 
+      # Sibling repos: the public ones, or, where the repository variable SIBLING_SUFFIX is set, the
+      # repos named with that suffix, read with the secret SIBLINGS_TOKEN
+      - name: Read access to the sibling repos
+        if: vars.SIBLING_SUFFIX != ''
+        env:
+          SIBLINGS_TOKEN: ${{ secrets.SIBLINGS_TOKEN }}
+        run: git config --global url."https://x-access-token:${SIBLINGS_TOKEN}@github.com/AppliedIR/".insteadOf "https://github.com/AppliedIR/"
+
       - name: Install sift-common (from sift-mcp monorepo)
-        run: pip install "sift-common @ git+https://github.com/AppliedIR/sift-mcp.git#subdirectory=packages/sift-common"
+        run: pip install "sift-common @ git+https://github.com/AppliedIR/sift-mcp${{ vars.SIBLING_SUFFIX }}.git#subdirectory=packages/sift-common"
 
       - name: Install package with test deps
         run: pip install -e ".[test]"
