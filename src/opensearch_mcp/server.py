@@ -5273,6 +5273,7 @@ def _spawn_ingest(cmd, env, stdout, run_id):
         scoped = False
     if not scoped:
         return bare()
+    scope += _scope_args_kept(env, deadline)
 
     # With --scope, systemd-run becomes the command it runs, so the worker's
     # exit status reads as systemd-run's. A starter between them says when it
@@ -5328,6 +5329,32 @@ def _spawn_ingest(cmd, env, stdout, run_id):
     _forget_units(env, f"{unit}.scope")
     logger.warning("Ingest %s runs outside a scope: %s", unit, why)
     return bare()
+
+
+def _scope_args_kept(env, deadline):
+    """The systemd-run option that hands a scope's command its arguments as
+    given. From systemd 258 a scope's command has $NAME replaced from the
+    environment and $$ made $, as a service's has: a worker argument holding a
+    "$" (an evidence path such as $MFT or C$) would reach the worker changed.
+    The option is there from systemd 254; earlier ones refuse it and replace
+    nothing. A version that can't be read, within what is left of the launch's
+    bound, gets no option."""
+    import subprocess as _sp
+    import time
+
+    try:
+        said = _sp.run(
+            ["systemd-run", "--version"],
+            env=env,
+            stdin=_sp.DEVNULL,
+            capture_output=True,
+            text=True,
+            timeout=max(0.0, deadline - time.monotonic()),
+        )
+        version = int(said.stdout.split()[1])
+    except (OSError, _sp.TimeoutExpired, ValueError, IndexError):
+        return []
+    return ["--expand-environment=no"] if version >= 254 else []
 
 
 # How long the scope check and the scoped launch together may take before the

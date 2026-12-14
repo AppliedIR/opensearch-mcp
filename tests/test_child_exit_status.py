@@ -187,6 +187,27 @@ def test_a_worker_that_fails_fast_is_launched_once_in_its_scope(tmp_path):
     assert all(r["worker"] == [str(n) for n in r["launched"]] for r in runs["runs"]), runs
 
 
+@pytest.mark.skipif(not _user_scopes_start(), reason="no user systemd scopes here")
+def test_a_scoped_worker_gets_its_arguments_as_given(tmp_path):
+    """Was: from systemd 258 a scope's command has $NAME replaced from the
+    environment and $$ made $, so an evidence path such as $MFT reached the
+    worker changed."""
+    given = ["$MFT", "C$", "$$", "${HOME}/$Recycle.Bin", "100%", "a b"]
+    got = _run(
+        tmp_path,
+        f"""
+        import uuid
+        out = {str(tmp_path)!r} + "/args"
+        cmd = ["/bin/sh", "-c", 'for a; do echo "$a"; done > ' + out, "sh"] + {given!r}
+        env = {{"PATH": "/usr/bin:/bin"}}
+        proc = server._spawn_ingest(cmd, env, subprocess.DEVNULL, str(uuid.uuid4()))
+        proc.wait()
+        print(json.dumps(open(out).read().splitlines()))
+        """,
+    )
+    assert got == given
+
+
 # A real systemd-run whose scope starts a child that stays, then waits 5 s
 # before it runs the starter: past a 2 s bound, with the scope still active.
 _SLOW_REAL_SCOPE = """for a; do last=$a; done
