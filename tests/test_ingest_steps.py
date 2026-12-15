@@ -687,6 +687,227 @@ def test_a_kape_zip_s_extraction_is_a_step_before_its_files_are_read(case, tmp_p
     assert at_ingest and extraction in at_ingest[0]  # recorded before any file is read
 
 
+_VR_LOGS = "uploads/auto/C%3A/Windows/System32/winevt/Logs"
+_VR_FILES = {  # as Velociraptor stores them: each name URL-encoded
+    f"{_VR_LOGS}/Security.evtx": b"E" * 100,
+    f"{_VR_LOGS}/Microsoft-Windows-TaskScheduler%254Operational.evtx": b"T" * 100,
+    "uploads/auto/C%3A/%24MFT": b"M" * 100,
+    "uploads/auto/C%3A/Windows/System32/config/SYSTEM": b"R" * 10,
+}
+_VR_READ = {  # the names its steps read
+    "uploads/auto/C:/Windows/System32/winevt/Logs/Security.evtx": b"E" * 100,
+    "uploads/auto/C:/Windows/System32/winevt/Logs/"
+    "Microsoft-Windows-TaskScheduler%4Operational.evtx": b"T" * 100,
+    "uploads/auto/C:/$MFT": b"M" * 100,
+    "uploads/auto/C:/Windows/System32/config/SYSTEM": b"R" * 10,
+}
+
+
+def _velociraptor_scan(case, tmp_path, monkeypatch, at_ingest, extra=None):
+    """A Velociraptor ZIP through cmd_scan up to its ingest, which calls
+    `at_ingest(work)` with the run's extracted files still known, then stops.
+    `extra` adds files to the collection as stored."""
+    import opensearch_mcp.containers as C
+    from opensearch_mcp import ingest_cli as cli
+
+    archive = case / "evidence" / "fs01.zip"
+    archive.parent.mkdir(parents=True)
+    archive.write_bytes(b"PK\x03\x04" + b"v" * 32)
+    _register(case, archive)
+    work = tmp_path / "work"
+    work.mkdir()
+
+    def extract(path, dest, password=None):
+        for rel, data in {**_VR_FILES, **(extra or {})}.items():
+            (dest / rel).parent.mkdir(parents=True, exist_ok=True)
+            (dest / rel).write_bytes(data)
+        ctx = {"client_info": {"hostname": "FS01", "client_id": "C.1"}}
+        (dest / "collection_context.json").write_text(json.dumps(ctx))
+
+    class Stop(Exception):
+        pass
+
+    def ingest(hosts=None, **kw):
+        at_ingest(work)
+        raise Stop
+
+    for name, value in (
+        ("detect_container", lambda p: "archive"),
+        ("cleanup_orphaned_mounts", lambda: None),
+        ("extract_container", extract),
+        ("make_ingest_tmpdir", lambda case_id: work),
+        ("cleanup_tmpdir", lambda *a, **k: None),
+        ("check_sudo", lambda: None),
+    ):
+        monkeypatch.setattr(C, name, value)
+    monkeypatch.setattr(cli, "ingest", ingest)
+    for name in ("_preflight_shard_capacity", "_ensure_case_active", "get_client", "_gate"):
+        monkeypatch.setattr(cli, name, MagicMock())
+    monkeypatch.setattr(cli, "_resolve_case_id", lambda c: "acme")
+    monkeypatch.setattr(cli, "_case_dir_for", lambda c: case)
+    args = argparse.Namespace(
+        path=str(archive), case="acme", yes=True, hostname=None, vss=False,
+        all_logs=False, no_hayabusa=True, skip_triage=True,
+    )  # fmt: skip
+    with pytest.raises((Stop, SystemExit)):
+        cli.cmd_scan(args)
+    (extraction,) = [e for e in _entries(case) if e["tool"] == "extract_archive"]
+    return extraction
+
+
+def _graded(case, inputs) -> tuple[str, str]:
+    """A step reading `inputs`, written as the run's, and its grade."""
+    from sift_common import provenance as pv
+
+    from opensearch_mcp import ingest_cli as cli
+    from opensearch_mcp import ops
+
+    aid = ops.write(cli._run_writer(), "ingest_evtx", params={}, summary="s", inputs=inputs)
+    t = pv.trace_op(pv.load_case(case), aid)
+    return t.grade, (t.break_ or {}).get("kind", "")
+
+
+def test_a_velociraptor_zip_s_extraction_records_the_decoded_names_its_steps_read(
+    case, tmp_path, monkeypatch
+):
+    seen = []
+    extraction = _velociraptor_scan(
+        case, tmp_path, monkeypatch, lambda work: seen.append(_entries(case))
+    )
+    work = tmp_path / "work"
+    made = {os.path.relpath(o["path"], work): o["sha256"] for o in extraction["outputs"]}
+    assert made == {
+        **{rel: hashlib.sha256(data).hexdigest() for rel, data in _VR_READ.items()},
+        "collection_context.json": _sha(work / "collection_context.json"),
+    }
+    assert not [p for p in made if "%3A" in p or "%24" in p or "%25" in p]
+    assert sorted(extraction["params"]["renamed"]) == sorted([
+        [f"{_VR_LOGS}/Microsoft-Windows-TaskScheduler%254Operational.evtx",
+         f"{_VR_LOGS}/Microsoft-Windows-TaskScheduler%4Operational.evtx"],
+        ["uploads/auto/C%3A/%24MFT", "uploads/auto/C%3A/$MFT"],
+        ["uploads/auto/C%3A", "uploads/auto/C:"],
+    ])  # fmt: skip
+    assert extraction["params"]["rename_refused"] == []
+    assert seen and extraction in seen[0]  # recorded before any file is read
+
+
+def test_each_file_of_a_velociraptor_zip_traces_full_to_the_registered_archive(
+    case, tmp_path, monkeypatch
+):
+    from opensearch_mcp import ops
+
+    grades = {}
+
+    def at_ingest(work):
+        for rel in _VR_READ:
+            entry, _ = ops.file_input(case, work / rel)
+            grades[rel] = (entry.get("produced_by"), *_graded(case, [entry]))
+        logs = work / "uploads/auto/C:/Windows/System32/winevt/Logs"
+        grades["Logs/"] = (None, *_graded(case, ops.step_inputs(case, logs)[0]))
+
+    extraction = _velociraptor_scan(case, tmp_path, monkeypatch, at_ingest)
+    aid = extraction["audit_id"]
+    assert grades == {
+        **{rel: (aid, "FULL", "") for rel in _VR_READ},
+        "Logs/": (None, "FULL", ""),
+    }
+
+
+def test_a_file_added_to_a_velociraptor_collection_after_extraction_stays_broken(
+    case, tmp_path, monkeypatch
+):
+    from opensearch_mcp import ops
+
+    grades = {}
+
+    def at_ingest(work):
+        logs = work / "uploads/auto/C:/Windows/System32/winevt/Logs"
+        (logs / "Planted.evtx").write_bytes(b"not from the zip")
+        grades["planted"] = _graded(case, [ops.file_input(case, logs / "Planted.evtx")[0]])
+        grades["folder"] = _graded(case, ops.step_inputs(case, logs)[0])
+        # the name as stored, with its extracted hash: no recorded output has that path
+        old = ops.place(work / _VR_LOGS / "Security.evtx")
+        old["sha256"] = hashlib.sha256(b"E" * 100).hexdigest()
+        grades["stored name"] = _graded(case, [old])
+
+    _velociraptor_scan(case, tmp_path, monkeypatch, at_ingest)
+    assert grades["planted"] == ("BROKEN", "no-recorded-origin")
+    assert grades["folder"] == ("BROKEN", "no-recorded-origin")
+    assert grades["stored name"] == ("BROKEN", "no-recorded-origin")
+
+
+def test_a_velociraptor_file_read_with_another_hash_stays_broken(case, tmp_path, monkeypatch):
+    from opensearch_mcp import ops
+
+    grades = {}
+
+    def at_ingest(work):
+        path = work / "uploads/auto/C:/Windows/System32/winevt/Logs/Security.evtx"
+        for name, data in (("right hash", b"E" * 100), ("wrong hash", b"other bytes")):
+            entry = ops.place(path)
+            entry["sha256"] = hashlib.sha256(data).hexdigest()
+            grades[name] = _graded(case, [entry])
+
+    _velociraptor_scan(case, tmp_path, monkeypatch, at_ingest)
+    assert grades["right hash"] == ("FULL", "")
+    assert grades["wrong hash"][0] == "BROKEN" and grades["wrong hash"][1]
+
+
+def test_a_velociraptor_zip_s_extraction_is_recorded_before_its_hostname_is_read(
+    case, tmp_path, monkeypatch
+):
+    import opensearch_mcp.containers as C
+
+    at_read = []
+    real = C.read_velociraptor_hostname
+
+    def read(d):
+        at_read.append([e["tool"] for e in _entries(case)])
+        return real(d)
+
+    monkeypatch.setattr(C, "read_velociraptor_hostname", read)
+    _velociraptor_scan(case, tmp_path, monkeypatch, lambda work: None)
+    assert at_read and "extract_archive" in at_read[0]
+
+
+def test_a_velociraptor_zip_whose_names_can_t_be_decoded_stops_before_any_record(
+    case, tmp_path, monkeypatch
+):
+    import opensearch_mcp.containers as C
+
+    def fail(d):
+        raise OSError("uploads is a link")
+
+    monkeypatch.setattr(C, "normalize_velociraptor", fail)
+    read = []
+    with pytest.raises(ValueError):  # no extraction entry: _velociraptor_scan finds none
+        _velociraptor_scan(case, tmp_path, monkeypatch, lambda work: read.append(work))
+    assert read == []
+    assert not [e for e in _entries(case) if e["tool"] == "extract_archive"]
+
+
+def test_a_velociraptor_name_whose_decoded_name_is_taken_is_kept_and_traces_full(
+    case, tmp_path, monkeypatch
+):
+    from opensearch_mcp import ops
+
+    logs = "uploads/auto/C%3A/Windows/System32/winevt/Logs"
+    extra = {f"{logs}/a%20b.evtx": b"encoded", f"{logs}/a b.evtx": b"plain"}
+    grades = {}
+
+    def at_ingest(work):
+        d = work / "uploads/auto/C:/Windows/System32/winevt/Logs"
+        for name in ("a%20b.evtx", "a b.evtx"):
+            grades[name] = (
+                (d / name).read_bytes(),
+                *_graded(case, [ops.file_input(case, d / name)[0]]),
+            )
+
+    extraction = _velociraptor_scan(case, tmp_path, monkeypatch, at_ingest, extra=extra)
+    assert grades == {"a%20b.evtx": (b"encoded", "FULL", ""), "a b.evtx": (b"plain", "FULL", "")}
+    assert extraction["params"]["rename_refused"] == [[f"{logs}/a%20b.evtx", f"{logs}/a b.evtx"]]
+
+
 def test_a_memory_ingest_registers_nothing(case, monkeypatch):
     image = case / "evidence" / "wks1.raw"
     image.parent.mkdir(parents=True)

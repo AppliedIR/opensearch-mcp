@@ -1359,18 +1359,37 @@ def cmd_scan(args: argparse.Namespace) -> None:
             from opensearch_mcp import ops
             from opensearch_mcp.containers import extraction_command
 
+            # A Velociraptor collection's names are decoded before the
+            # extraction is recorded: its outputs are the paths later steps read
+            renames = None
+            if is_velociraptor_collection(tmpdir):
+                print("Detected Velociraptor offline collector")
+                try:
+                    scan_root, renamed, refused = normalize_velociraptor(tmpdir)
+                except (OSError, ValueError) as e:
+                    print(
+                        f"Error: {input_path}: its names couldn't be decoded: {e}", file=sys.stderr
+                    )
+                    sys.exit(1)
+                renames = {"renamed": renamed, "rename_refused": refused}
+                if refused:  # kept as stored: a rename never overwrites, nor leaves its folder
+                    kept = ", ".join(f[0] for f in refused[:5])
+                    more = " ..." if len(refused) > 5 else ""
+                    status_notes.append(("velociraptor", (
+                        f"{len(refused)} name(s) kept as stored, decoded name taken or not plain: "
+                        f"{kept}{more}"
+                    )))  # fmt: skip
+
             try:  # the extraction, with every file it wrote, before any is read
                 ops.extraction_step(
                     _run_writer(), _case_dir_for(case_id), input_path, tmpdir,
-                    extraction_command(input_path, tmpdir),
+                    extraction_command(input_path, tmpdir), params=renames,
                 )  # fmt: skip
             except ops.NoEntry as e:
                 print(f"Error: {input_path}: {e}.", file=sys.stderr)
                 sys.exit(1)
 
-            # Check for Velociraptor offline collector
-            if is_velociraptor_collection(tmpdir):
-                print("Detected Velociraptor offline collector")
+            if renames is not None:
                 if not hostname:
                     hostname = read_velociraptor_hostname(tmpdir)
                     if hostname:
@@ -1379,7 +1398,6 @@ def cmd_scan(args: argparse.Namespace) -> None:
                 velociraptor = names_scan.velociraptor_unit(
                     tmpdir, input_path, _case_dir_for(case_id)
                 )
-                scan_root = normalize_velociraptor(tmpdir)
             else:
                 # Check if extraction produced a disk image (e.g., VHDX.7z, E01.7z)
                 _IMAGE_EXTS = {".vhdx", ".vhd", ".vmdk", ".e01", ".ex01", ".dd", ".raw", ".img"}

@@ -227,12 +227,86 @@ class TestVelociraptor:
         (auto / "C%3A" / "Windows" / "System32" / "config" / "SYSTEM").touch()
         (auto / "C%3A" / "Program%20Files").mkdir(parents=True)
 
-        result = normalize_velociraptor(tmp_path)
+        result, _, _ = normalize_velociraptor(tmp_path)
         assert result == auto
         # C%3A should be renamed to C:
         assert (auto / "C:" / "Windows" / "System32" / "config" / "SYSTEM").is_file()
         # Program%20Files should be renamed to Program Files
         assert (auto / "C:" / "Program Files").is_dir()
+
+    def test_normalize_velociraptor_returns_each_rename(self, tmp_path):
+        auto = tmp_path / "uploads" / "auto"
+        (auto / "C%3A" / "Program%20Files").mkdir(parents=True)
+        (auto / "C%3A" / "%24MFT").write_bytes(b"M")
+        (auto / "C%3A" / "plain.txt").write_bytes(b"p")
+
+        _, renamed, refused = normalize_velociraptor(tmp_path)
+        assert sorted(renamed) == [
+            ["uploads/auto/C%3A", "uploads/auto/C:"],
+            ["uploads/auto/C%3A/%24MFT", "uploads/auto/C%3A/$MFT"],
+            ["uploads/auto/C%3A/Program%20Files", "uploads/auto/C%3A/Program Files"],
+        ]
+        assert renamed[-1] == ["uploads/auto/C%3A", "uploads/auto/C:"]  # children first
+        assert refused == []
+
+    def test_normalize_velociraptor_never_overwrites_a_file(self, tmp_path):
+        auto = tmp_path / "uploads" / "auto"
+        (auto / "C").mkdir(parents=True)
+        (auto / "C" / "a%20b.txt").write_bytes(b"encoded")
+        (auto / "C" / "a b.txt").write_bytes(b"plain")
+        (auto / "C" / "x%2Etxt").write_bytes(b"dot")  # decodes to x.txt, free
+        (auto / "C" / "%2E").write_bytes(b"one dot")  # decodes to ".", the folder itself
+
+        _, renamed, refused = normalize_velociraptor(tmp_path)
+        assert (auto / "C" / "a b.txt").read_bytes() == b"plain"
+        assert (auto / "C" / "a%20b.txt").read_bytes() == b"encoded"
+        assert (auto / "C" / "%2E").read_bytes() == b"one dot"
+        assert sorted(refused) == [
+            ["uploads/auto/C/%2E", "uploads/auto/C/."],
+            ["uploads/auto/C/a%20b.txt", "uploads/auto/C/a b.txt"],
+        ]
+        assert renamed == [["uploads/auto/C/x%2Etxt", "uploads/auto/C/x.txt"]]
+
+    def test_normalize_velociraptor_never_replaces_a_folder(self, tmp_path):
+        auto = tmp_path / "uploads" / "auto"
+        (auto / "C%3A").mkdir(parents=True)
+        (auto / "C%3A" / "one.txt").write_bytes(b"1")
+        (auto / "C:").mkdir()
+        (auto / "C:" / "two.txt").write_bytes(b"2")
+
+        _, renamed, refused = normalize_velociraptor(tmp_path)
+        assert (auto / "C%3A" / "one.txt").read_bytes() == b"1"
+        assert (auto / "C:" / "two.txt").read_bytes() == b"2"
+        assert refused == [["uploads/auto/C%3A", "uploads/auto/C:"]]
+        assert renamed == []
+
+    def test_normalize_velociraptor_keeps_and_lists_a_name_that_isn_t_plain(self, tmp_path):
+        auto = tmp_path / "uploads" / "auto"
+        (auto / "C").mkdir(parents=True)
+        for name in ("a%2Fb", "k%5Cv", "My%20Report..docx", "a%2E%2Eb", "n%00ul"):
+            (auto / "C" / name).write_bytes(name.encode())
+
+        _, renamed, refused = normalize_velociraptor(tmp_path)
+        assert renamed == []
+        assert sorted(f for f, _ in refused) == sorted(
+            f"uploads/auto/C/{n}"
+            for n in ("a%2Fb", "k%5Cv", "My%20Report..docx", "a%2E%2Eb", "n%00ul")
+        )
+        for name in ("a%2Fb", "k%5Cv", "My%20Report..docx", "a%2E%2Eb", "n%00ul"):
+            assert (auto / "C" / name).read_bytes() == name.encode()
+
+    @pytest.mark.parametrize("link", ["uploads", "uploads/auto"])
+    def test_normalize_velociraptor_renames_nothing_through_a_link(self, tmp_path, link):
+        outside = tmp_path / "outside"
+        (outside / "auto" / "C%3A").mkdir(parents=True)
+        (outside / "auto" / "C%3A" / "%24MFT").write_bytes(b"M")
+        x = tmp_path / "x"
+        (x / link).parent.mkdir(parents=True, exist_ok=True)
+        (x / link).symlink_to(outside if link == "uploads" else outside / "auto")
+
+        with pytest.raises(OSError, match="is a link"):
+            normalize_velociraptor(x)
+        assert (outside / "auto" / "C%3A" / "%24MFT").read_bytes() == b"M"
 
     def test_normalize_velociraptor_no_auto_dir_raises(self, tmp_path):
         with pytest.raises(ValueError, match="Not a Velociraptor"):

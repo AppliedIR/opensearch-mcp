@@ -870,29 +870,48 @@ def is_velociraptor_collection(extract_dir: Path) -> bool:
     return (extract_dir / "uploads" / "auto").is_dir()
 
 
-def normalize_velociraptor(extract_dir: Path) -> Path:
+def normalize_velociraptor(extract_dir: Path) -> tuple[Path, list, list]:
     """Normalize Velociraptor offline collector directory structure.
 
-    URL-decodes all path names under uploads/auto/ (e.g., C%3A → C:).
-    Returns the auto/ directory for volume root scanning.
+    URL-decodes all path names under uploads/auto/ (e.g., C%3A → C:). A
+    name whose decoded name is already taken, or isn't a plain name of one
+    folder level, keeps its name: nothing is overwritten. Returns the auto/
+    directory for volume root scanning, the renames done and the renames
+    refused, each as [from, to] relative to `extract_dir`, in the order
+    done, with the names they had then. Raises OSError when uploads/ or
+    auto/ is a link (its renames would be made outside `extract_dir`).
     """
     auto_dir = extract_dir / "uploads" / "auto"
     if not auto_dir.is_dir():
         raise ValueError("Not a Velociraptor offline collector (no uploads/auto/)")
+    for d in (auto_dir.parent, auto_dir):
+        if d.is_symlink():
+            raise OSError(f"{d.relative_to(extract_dir)} is a link")
 
+    renamed: list = []
+    refused: list = []
     # URL-decode all directory and file names (bottom-up to avoid
     # renaming parents before children).
     for path in sorted(auto_dir.rglob("*"), key=lambda p: len(p.parts), reverse=True):
         decoded = urllib.parse.unquote(path.name)
         if decoded != path.name:
-            # Validate decoded name doesn't contain path separators or traversal
-            if "/" in decoded or "\\" in decoded or ".." in decoded:
+            rel = str(path.relative_to(extract_dir))
+            move = [rel, f"{rel.rsplit('/', 1)[0]}/{decoded}"]
+            # Never a separator, traversal, NUL or the folder itself: kept as stored
+            if any(c in decoded for c in ("/", "\\", "..", "\0")) or decoded == ".":
+                refused.append(move)
+                print(f"  Warning: not renamed {path.name}: {decoded!r} isn't a plain name")
                 continue
             new_path = path.parent / decoded
+            if os.path.lexists(new_path):  # never overwritten
+                refused.append(move)
+                print(f"  Warning: not renamed {path.name} -> {decoded}: that name is taken")
+                continue
             path.rename(new_path)
+            renamed.append(move)
             print(f"  Renamed {path.name} -> {decoded}")
 
-    return auto_dir
+    return auto_dir, renamed, refused
 
 
 def read_velociraptor_hostname(extract_dir: Path) -> str | None:
