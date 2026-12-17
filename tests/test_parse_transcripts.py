@@ -34,6 +34,8 @@ import logging
 import sys
 import types
 
+import pytest
+
 
 def _make_volume(tmp_path):
     """Build the minimal volume layout `_read_transcript_config` probes."""
@@ -265,3 +267,66 @@ class TestReadTranscriptConfigRegipyPathFormat:
             assert p.startswith("\\"), (
                 f"Transcription path must also carry leading backslash; got {p!r}"
             )
+
+
+def _utf16(text):
+    return text.encode("utf-16-le")
+
+
+# A Windows 7 TimeZoneKeyName as regipy returns it: the name and its NUL, the end
+# of a longer name set before it, then bytes that are no text in any encoding
+_STALE_TAIL = _utf16("ard Time\x00") + b"\x00" * 12 + b"\xb8\xd5\x93\x02\x00\xdc\xff\xff\x17\xb1"
+_KEY_NAME = _utf16("Eastern Standard Time\x00") + _STALE_TAIL
+
+
+class TestRegistryTextWithAStaleTail:
+    @pytest.mark.parametrize(
+        "value, want",
+        [
+            (_KEY_NAME, "Eastern Standard Time"),
+            (_utf16("Eastern Standard Time"), "Eastern Standard Time"),  # no NUL
+            (_utf16("UTC") + b"\x00", "UTC"),  # an odd byte over
+            # decoded only as UTF-8: each letter's high byte left in as a NUL
+            (_utf16("UTC\x00").decode("utf-8"), "UTC"),
+            ("Eastern Standard Time\x00ard Time", "Eastern Standard Time"),
+            (_utf16("C:\\Journaux\u00e9\x00"), "C:\\Journaux\u00e9"),
+            (b"\x00\xd8\x00\xd8", None),  # no text at all
+            (b"\x00\x00\x01\x02", None),
+            (1, None),
+        ],
+    )
+    def test_text_ends_at_the_first_nul(self, value, want):
+        from opensearch_mcp.parse_transcripts import _registry_text
+
+        assert _registry_text(value) == want
+
+    @pytest.mark.parametrize(
+        "key_name, zone, source",
+        [
+            (_KEY_NAME, "America/New_York", "registry"),
+            (b"\x00\xd8\x00\xd8", None, ""),  # unreadable: no zone, and no crash
+        ],
+    )
+    def test_discovery_goes_on(self, tmp_path, monkeypatch, key_name, zone, source):
+        """The bytes used to end the whole ingest with a TypeError."""
+        from opensearch_mcp import discover
+
+        class FakeHive:
+            def __init__(self, path):
+                pass
+
+            def get_key(self, path):
+                if "TimeZoneInformation" not in path:
+                    raise RuntimeError("not found")
+                fake = type("FakeKey", (), {})()
+                fake.iter_values = lambda: iter(
+                    [
+                        _fake_val("StandardName", "@tzres.dll,-112"),
+                        _fake_val("TimeZoneKeyName", key_name),
+                    ]
+                )
+                return fake
+
+        _install_fake_regipy(monkeypatch, FakeHive)
+        host = discover.make_host("HOST1", _make_volume(tmp_path))
+        assert (host.system_timezone, host.timezone_source) == (zone, source)

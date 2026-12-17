@@ -16,6 +16,26 @@ from opensearch_mcp.winsplit import _argv, _split
 logger = logging.getLogger(__name__)
 
 
+def _registry_text(value) -> str | None:
+    """A registry string value as text, up to its first NUL.
+
+    Windows can leave old bytes after a string's NUL (TimeZoneKeyName is a fixed
+    256-byte buffer). Where they don't decode, regipy returns the value's raw
+    bytes; where they decode only as UTF-8, text with a NUL after each letter.
+    """
+    if isinstance(value, str) and value[1:2] == "\x00":
+        value = value.encode("utf-8")
+    if isinstance(value, bytes):
+        end = next((i for i in range(0, len(value) - 1, 2) if value[i : i + 2] == b"\0\0"), None)
+        try:
+            value = value[: len(value) // 2 * 2 if end is None else end].decode("utf-16-le")
+        except UnicodeDecodeError:
+            return None
+    if not isinstance(value, str):
+        return None
+    return value.split("\x00", 1)[0] or None
+
+
 def _read_transcript_config(volume_root: Path) -> tuple[str | None, str | None]:
     """Read PS transcript GP config + system timezone from registry hives.
 
@@ -65,7 +85,7 @@ def _read_transcript_config(volume_root: Path) -> tuple[str | None, str | None]:
                 key = reg.get_key("\\Policies\\Microsoft\\Windows\\PowerShell\\Transcription")
                 for val in key.iter_values():
                     if val.name == "OutputDirectory" and val.value:
-                        transcript_dir = val.value
+                        transcript_dir = _registry_text(val.value)
             except Exception as e:
                 # Stays debug: the vast majority of hosts don't have PS
                 # Transcription GPO configured — not an error.
@@ -90,12 +110,12 @@ def _read_transcript_config(volume_root: Path) -> tuple[str | None, str | None]:
                     # Windows installs that predate TimeZoneKeyName.
                     for val in key.iter_values():
                         if val.name == "TimeZoneKeyName" and val.value:
-                            timezone = val.value
+                            timezone = _registry_text(val.value)
                             break
                     if not timezone:
                         for val in key.iter_values():
                             if val.name == "StandardName" and val.value:
-                                timezone = val.value
+                                timezone = _registry_text(val.value)
                                 break
                     if timezone:
                         break
