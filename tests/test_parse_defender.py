@@ -1,7 +1,7 @@
 """Unit tests for parse_defender — UTF-16LE encoding + MPDetection glob
 + DETECTION regex (3-bug chain).
 
-UAT 2026-04-24 regression coverage. Lives in its own file (not
+Regression coverage for the Defender parser. Lives in its own file (not
 test_all_parsers.py) because that module is gated on a local fixture
 directory (`/tmp/opensearch-test-data`) and CI would skip everything in
 it — these tests must actually run.
@@ -141,7 +141,7 @@ class TestEndToEndBehavioralDetection:
     """Bug A + B + C together — the primary regression path."""
 
     def test_utf16le_mpdetection_behavioral_detection_parsed(self, tmp_path):
-        """The full UAT repro: UTF-16LE MPDetection-*.log with a
+        """The full reproduction: UTF-16LE MPDetection-*.log with a
         `DETECTION Behavior:Win32/CobaltStrike.E!sms` line. Pre-fix:
         0 docs. Post-fix: 1 doc with all named-group fields populated
         AND the `behavior:process` context sub-parsed into
@@ -273,7 +273,7 @@ class TestExclusionRegression:
 class TestLegacyDetectionFallback:
     """Backward-compat pin — older Defender builds may emit
     `DETECTION_ADD ... Name:<threat>#`. The legacy-fallback regex
-    catches these and produces the pre-UAT field shape
+    catches these and produces the earlier field shape
     (`defender.event_type = "detection_add"/"detection_clean"/
     "detection_delete"` + `defender.threat_name`). Zero loss of
     coverage after the new-format regex landed."""

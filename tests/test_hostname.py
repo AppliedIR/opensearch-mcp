@@ -1,4 +1,4 @@
-"""Tests for hostname.py — Commit B of host-identity Rev 1.5.
+"""Tests for hostname.py (host identity).
 
 Covers:
   Test 3   — test_detect_hostname_from_volume (registry detect contract)

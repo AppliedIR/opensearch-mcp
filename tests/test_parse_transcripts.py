@@ -1,7 +1,7 @@
 """Unit tests for parse_transcripts — registry-hive reads and timezone
 resolution.
 
-UAT 2026-04-23 BUG 1+3 regression coverage. Lives in its own file (not
+Regression coverage for the transcript parsers. Lives in its own file (not
 test_all_parsers.py) because that module is gated on a local fixture
 directory (`/tmp/opensearch-test-data`) and CI would skip everything in
 it — these tests must actually run.
@@ -70,7 +70,7 @@ def _install_fake_regipy(monkeypatch, fake_hive_cls):
 
 class TestReadTranscriptConfigRegipyPathFormat:
     def test_get_key_called_with_leading_backslash(self, tmp_path, monkeypatch):
-        """BUG 1 pin: every path handed to regipy.get_key MUST start
+        """Pin: every path handed to regipy.get_key MUST start
         with a backslash. Without it regipy 6.2.1 raises
         RegistryKeyNotFoundException even for paths that exist in the
         hive."""
@@ -102,7 +102,7 @@ class TestReadTranscriptConfigRegipyPathFormat:
         assert tz == "Eastern Standard Time"
 
     def test_standard_name_fallback(self, tmp_path, monkeypatch):
-        """BUG 1 fix part 2: on older Windows installs without
+        """On older Windows installs without
         TimeZoneKeyName, fall back to StandardName."""
         from opensearch_mcp import parse_transcripts
 
@@ -132,7 +132,7 @@ class TestReadTranscriptConfigRegipyPathFormat:
         assert tz == "Pacific Standard Time"
 
     def test_hive_open_failure_logs_at_warning_level(self, tmp_path, monkeypatch, caplog):
-        """BUG 3 pin — hive-open split: when `RegistryHive(...)` itself
+        """Hive-open split: when `RegistryHive(...)` itself
         raises (corrupt / missing / locked hive), this is a
         system-level diagnostic that operators must see at default log
         level. Pre-fix it was `except Exception: pass`. Post-fix it
@@ -224,7 +224,7 @@ class TestReadTranscriptConfigRegipyPathFormat:
         assert parse_transcripts._read_transcript_config(tmp_path) == (None, None)
 
     def test_transcription_policy_extraction(self, tmp_path, monkeypatch):
-        """BUG 1 side: the SOFTWARE-hive path
+        """The SOFTWARE-hive path
         (Policies\\Microsoft\\Windows\\PowerShell\\Transcription) also
         required the leading-backslash fix. Assert the
         OutputDirectory value is read correctly when the policy key is

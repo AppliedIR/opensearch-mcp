@@ -60,7 +60,7 @@ def _detect_json_format(path: Path) -> str:
       - json_single — whole file is ONE pretty-printed JSON object.
                       Covers client_info.json / collection_context.json
                       from Velociraptor and any other producer that
-                      pretty-prints a single object (UAT 2026-04-24).
+                      pretty-prints a single object.
       - empty       — no content (see _no_content): a result of 0 rows
       - unknown     — file cannot be classified; caller rejects it
 
@@ -224,7 +224,7 @@ def ingest_json(
             stamped = {**record, "@timestamp": literal}
             doc_id = _doc_id(index_name, stamped, volatile_keys=_JSON_VOLATILE - {"@timestamp"})
 
-        # Per spec Rev 5 Fix C: prefer a per-doc hostname from the
+        # Prefer a per-doc hostname from the
         # shared priority list (Velociraptor "Hostname" + nested
         # "ClientInfo.Hostname", Windows "ComputerName", Kansa "Host",
         # etc.). Multi-host JSON sources (Velociraptor server exports,

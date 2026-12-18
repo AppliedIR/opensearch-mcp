@@ -403,7 +403,7 @@ class TestBuildCommandRegressions:
 
 
 # ---------------------------------------------------------------------------
-# UAT 2026-04-23 BUG 6: EZ-tool silent-failure diagnostics
+# EZ-tool silent-failure diagnostics
 # ---------------------------------------------------------------------------
 
 
@@ -423,7 +423,7 @@ class TestRunToolReturnsCapturedStreams:
 
 
 class TestSilentFailureDiagnostic:
-    """BUG 6 regression coverage — when an EZ tool exits 0 but produces
+    """Regression coverage: when an EZ tool exits 0 but produces
     no CSV output, the diagnostic must include path, size, magic bytes,
     any `.LOGx` files (dirty-hive signal for registry artifacts), and
     captured stderr. Applies to every Zimmerman binary in TOOLS."""

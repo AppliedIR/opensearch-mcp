@@ -77,7 +77,7 @@ _TIMESTAMP_FIELD: dict[str, str | None] = {
     # framework/plugins/windows/registry/userassist.py:380-390. The
     # JSON renderer preserves column names verbatim. Prior value
     # "LastWriteTime" never matched the emitted field, so @timestamp
-    # was silently left unset on every userassist row (UAT 2026-04-23).
+    # was silently left unset on every userassist row.
     "windows.registry.userassist": "Last Write Time",
     "windows.handles": None,
     "windows.filescan": None,

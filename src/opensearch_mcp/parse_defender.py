@@ -1,12 +1,11 @@
 """Parse Windows Defender MPLog + MPDetection files.
 
-UAT 2026-04-24 (3-bug chain): MPLog/MPDetection are UTF-16LE on disk
+Three defects had to be fixed together: MPLog/MPDetection are UTF-16LE on disk
 (per Defender's native encoding on Windows), the parser used to glob
 only `MPLog-*.log` so the MPDetection behavioral channel was invisible,
 and the `_DETECTION_PATTERN` regex targeted a legacy `DETECTION_ADD ...
 Name:<x>#` format that current Defender versions don't emit. All three
 defects had to be fixed together — any one alone still yielded 0 docs.
-See `parse-defender-3bug-chain-2026-04-24.md` for the full analysis.
 """
 
 from __future__ import annotations
@@ -36,7 +35,7 @@ _DETECTION_PATTERN = re.compile(
 
 # Legacy-format DETECTION (older Defender builds). Retained as a
 # fallback when `_DETECTION_PATTERN` doesn't match — zero loss of
-# coverage for corpora we haven't surveyed yet. Matches the pre-UAT
+# coverage for corpora we haven't surveyed yet. Matches the earlier
 # shape `DETECTION_ADD ... Name:<threat>#`.
 _LEGACY_DETECTION_PATTERN = re.compile(
     r"DETECTION[_\s]*(ADD|CLEAN|DELETE).*?Name[:\s]*(.+?)(?:#|$)"
@@ -260,7 +259,7 @@ def parse_mplog(
                 elif legacy_det:
                     # Backward-compat: older Defender builds emit
                     # "DETECTION_ADD ... Name:<threat>#". Preserve the
-                    # pre-UAT field shape so operators re-ingesting
+                    # earlier field shape so operators re-ingesting
                     # legacy corpora still see detection_add / _clean /
                     # _delete as before.
                     doc["defender.event_type"] = f"detection_{legacy_det.group(1).lower()}"

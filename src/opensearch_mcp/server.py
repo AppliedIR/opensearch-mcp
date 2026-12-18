@@ -1179,7 +1179,7 @@ def _sort_check(client, index: str, field: str, order: str, windowed: bool):
 
     seen: dict = {}  # the field, its parent and its .keyword: one read
 
-    def sortable(f: str) -> dict:  # f's holders, if a hint to sort by f passes the rules (R10)
+    def sortable(f: str) -> dict:  # f's holders, if a hint to sort by f passes the rules
         if f in _METADATA_FIELDS and f not in ("_id", "_index"):
             return {}
         t = _os_call(_field_holders, client, index, f, seen)[0]
@@ -5571,7 +5571,7 @@ def _launch_enrich_background(
     doesn't create new indices — it stamps existing docs). Returns
     immediately with `{status: "started", pid, run_id, log_file}` so
     the gateway's 300s synchronous tool timeout cannot kill a real
-    enrichment run (UAT 2026-04-23 B79: 5,426-IOC corpus × rate-limited
+    enrichment run (e.g. a 5,426-IOC corpus × rate-limited
     OpenCTI = 15–60 min, 3×–12× the timeout).
 
     Status records use `artifact_name="intel"` so the sweep + monotonic

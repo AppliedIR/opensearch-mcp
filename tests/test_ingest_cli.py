@@ -266,8 +266,8 @@ class TestCmdCsvValidation:
 
 
 # ---------------------------------------------------------------------------
-# Fix 1.4 regression — .ndjson discovery in cmd_ingest_json walker
-# UAT 2026-04-22: newline-delimited JSON files using the .ndjson extension
+# Regression — .ndjson discovery in cmd_ingest_json walker
+# Newline-delimited JSON files using the .ndjson extension
 # (tshark, suricata eve-json, community convention) were silently skipped
 # in recursive mode because the allowlist was ("json", "jsonl") only.
 # This test asserts the allowlist now includes .ndjson and a file with
@@ -320,15 +320,15 @@ class TestJsonWalkerNdjsonDiscovery:
         # The allowlist literal as it appears at line 884+.
         assert '".ndjson"' in src, (
             "ingest_cli.py must include '.ndjson' in the cmd_ingest_json "
-            "file-discovery allowlist (Fix 1.4). If the allowlist was "
+            "file-discovery allowlist. If the allowlist was "
             "refactored to a module constant, update this assertion to "
             "match the new symbol."
         )
 
 
 # ---------------------------------------------------------------------------
-# UAT 2026-04-23 regression — cmd_ingest_delimited wrappers must write a
-# terminal "complete" status on clean exit. Fix 3.1's atexit guard stamps
+# Regression — cmd_ingest_delimited wrappers must write a
+# terminal "complete" status on clean exit. The atexit guard stamps
 # `failed: process_died_unexpectedly` on any worker that exits while the
 # status file still says `running`/`starting`. When the recursive or
 # auto_hosts wrapper finishes with an empty subdirs/auto-hosts list, the
@@ -425,7 +425,7 @@ class TestDelimitedWrapperTerminalStatus:
 
 
 # ---------------------------------------------------------------------------
-# B82 regression pin (2026-04-23) — `recursive=True` is ONE LEVEL ONLY.
+# Regression pin — `recursive=True` is ONE LEVEL ONLY.
 # Documented in idx_ingest_delimited's docstring + --recursive help text.
 # This test mechanically enforces the contract so a future refactor (e.g.
 # swapping iterdir() for rglob()) cannot silently change behavior without
@@ -443,7 +443,7 @@ class TestDelimitedRecursiveIsOneLevel:
     def test_recursive_does_not_descend_into_nested_subdirs(self, tmp_path, monkeypatch):
         """A CSV at depth 2 (root/hostA/subdir/evidence.csv) must NOT be
         ingested by recursive=True; only files at depth 1 (directly in
-        root/hostA/) are considered. Documented behavior per B82."""
+        root/hostA/) are considered. Documented behavior."""
         from opensearch_mcp import ingest_cli
 
         # Layout:
@@ -514,7 +514,8 @@ class TestDelimitedRecursiveIsOneLevel:
         )
         # Depth-2 file must NOT have been sent — walker is one level only.
         assert not any(p.endswith("at_depth_2.csv") for p in ingested), (
-            f"recursive walk descended into nested subdir (B82 contract broken); saw: {ingested}"
+            f"recursive walk descended into nested subdir (one-level contract broken); "
+            f"saw: {ingested}"
         )
 
     def test_recursive_ignores_top_level_files(self, tmp_path, monkeypatch):
@@ -575,12 +576,13 @@ class TestDelimitedRecursiveIsOneLevel:
             f"recursive walk missed the subdir file; saw: {ingested}"
         )
         assert not any(p.endswith("summary.csv") for p in ingested), (
-            f"recursive walk picked up a top-level file (B82 contract broken); saw: {ingested}"
+            f"recursive walk picked up a top-level file (one-level contract broken); "
+            f"saw: {ingested}"
         )
 
 
 # ---------------------------------------------------------------------------
-# UAT 2026-04-24 B84 — cmd_scan TypeError on mixed Hayabusa result dict
+# cmd_scan TypeError on mixed Hayabusa result dict
 # Pre-fix: `sum(hb_results.values())` choked on per-host failure dicts
 # returned when Hayabusa rules were missing, crashing cmd_scan *after*
 # every parser had already completed (docs indexed, but the scan-summary
@@ -603,7 +605,7 @@ class TestSumHayabusaAlerts:
         assert _sum_hayabusa_alerts({"skipped": "hayabusa not installed"}) == 0
 
     def test_mixed_int_and_failure_dict_b84_regression(self):
-        """The exact B84 repro: some hosts succeed (int), others fail
+        """The exact reproduction: some hosts succeed (int), others fail
         with a dict value. Pre-fix `sum()` raised TypeError and
         crashed cmd_scan. Post-fix the dict-valued entries contribute
         zero."""
@@ -656,7 +658,7 @@ class TestSumHayabusaAlerts:
 
 
 # ---------------------------------------------------------------------------
-# UAT 2026-04-24 d334134 follow-up — Hayabusa summary line format pin.
+# Hayabusa summary line format pin.
 # The print statement at cmd_scan is operator-visible; a capsys test pins
 # the exact format so a future wording refactor doesn't silently drift
 # behavior (e.g. dropping the failure-count clause, mis-pluralizing, or
@@ -745,7 +747,7 @@ class TestHayabusaSummaryLine:
 
     def test_skipped_marker_suppresses_line(self):
         """`run_hayabusa_batch` returned the skipped marker → no line
-        printed (consistent with pre-B84 behavior for this case)."""
+        printed (consistent with earlier behavior for this case)."""
         line = self._emit_summary({"skipped": "hayabusa not installed"})
         assert line == ""
 

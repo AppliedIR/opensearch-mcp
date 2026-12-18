@@ -202,7 +202,7 @@ def peek_hostname_from_evidence(scan_root: Path) -> str | None:
     """Walk `scan_root` for the first parseable CSV/JSONL/JSON file and
     extract a hostname from its first record via `_HOST_FIELD_PRIORITY`.
 
-    Rev 1.5 Commit B fallback affordance — when registry detect fails,
+    Fallback affordance — when registry detect fails,
     gives cmd_scan's classify step a real hostname (from evidence
     content) instead of directory-scan junk like `_mnt_1`. So when
     host-unmapped.yaml lands, the operator sees a meaningful raw name

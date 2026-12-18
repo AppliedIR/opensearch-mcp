@@ -1,4 +1,4 @@
-"""Tests for Fix F — intel enrichment rate-limit backoff."""
+"""Tests for intel enrichment rate-limit backoff."""
 
 from __future__ import annotations
 
@@ -27,7 +27,7 @@ def _answer(ioc: str, outcome: str = "MATCH") -> dict:
 
 
 class TestParseWaitHint:
-    # Rev 6: jitter is +0.5s (was +2s). Clamp to [0.5, 120].
+    # Jitter is +0.5s (was +2s). Clamp to [0.5, 120].
     def test_standard_hint(self):
         assert _parse_wait_hint("Rate limit exceeded. Wait 18.2s.") == pytest.approx(18.7)
 
@@ -38,7 +38,7 @@ class TestParseWaitHint:
         assert _parse_wait_hint("rate limit, wait 5s please") == 5.5
 
     def test_uppercase_ignorecase(self):
-        # Rev 6: re.IGNORECASE — uppercase WAIT also matches.
+        # re.IGNORECASE — uppercase WAIT also matches.
         assert _parse_wait_hint("WAIT 7s") == 7.5
 
     def test_malformed_falls_back_to_default(self):
@@ -86,7 +86,7 @@ class TestIsRateLimit:
 
 
 class TestEnrichmentRateLimitFlow:
-    """Integration-style tests for the Rev 6 retry + pacing loop in
+    """Integration-style tests for the retry + pacing loop in
     threat_intel.batch_lookup. Shared fixture patches gateway + time +
     pacing + coverage-path.
     """
@@ -195,11 +195,11 @@ class TestEnrichmentRateLimitFlow:
         assert halt_count >= 1  # at least one got the breaker-halt marker
 
     # -------------------------------------------------------------------
-    # B79 follow-on (2026-04-23): cascade resilience at batch_lookup
+    # Follow-on: cascade resilience at batch_lookup
     # level. Existing tests above prove 3 rate-limit retries eventually
     # succeed; these prove retry *exhaustion* for one IOC (and an
     # unhandled exception from a lower layer) do NOT take the loop
-    # down. Original B78 failure: opensearch-mcp stopped when the
+    # down. Original failure: opensearch-mcp stopped when the
     # gateway cancelled its synchronous call after repeated rate
     # limits — async worker + per-IOC isolation + breaker-reset-on-
     # rate-limit together close that path. Worker-level coverage
@@ -237,7 +237,7 @@ class TestEnrichmentRateLimitFlow:
         assert halt_markers == []
 
     def test_cascade_of_rate_limit_exhaustions_does_not_trip_breaker(self, _patched):
-        """B78 worst case: 10+ consecutive IOCs all exhaust their retries.
+        """Worst case: 10+ consecutive IOCs all exhaust their retries.
         Per the `consecutive_failures = 0` reset on rate-limit (implicit
         via the `continue` path in threat_intel.py:326-328 — the
         non-rate-limit branch at :330-339 is the only one that
@@ -274,7 +274,7 @@ class TestEnrichmentRateLimitFlow:
         assert cov["enriched"] == []
 
     def test_call_tool_exception_isolated_per_ioc(self, _patched):
-        """The original B78 symptom was the backend crashing after
+        """The original symptom was the backend crashing after
         ~10 calls — not a clean rate-limit skip but an unhandled
         exception escaping call_tool. Per-IOC try/except at
         threat_intel.py:305-313 must contain any exception and mark
@@ -295,7 +295,7 @@ class TestEnrichmentRateLimitFlow:
 
         iocs = {"ip": ["a.example", "b.example", "c.example"]}
         # Critical: no exception escapes. If this line raises, the test
-        # fails in the way B78 originally did in production.
+        # fails in the way it originally did in production.
         results = threat_intel.batch_lookup(iocs)
 
         cov = results["_intel_coverage"]
@@ -308,7 +308,7 @@ class TestEnrichmentRateLimitFlow:
 
 
 # ---------------------------------------------------------------------------
-# CR follow-ons (B79 v0.6.x patch) — worker-level resilience coverage for
+# Worker-level resilience coverage for
 # idx_enrich_intel's async path. The batch_lookup-level tests above prove
 # per-IOC isolation survives rate-limit cascades; these exercise the
 # cmd_enrich_intel worker on top of that, confirming:
@@ -320,7 +320,7 @@ class TestEnrichmentRateLimitFlow:
 
 
 class TestEnrichWorkerResilience:
-    """B79 follow-ons: cmd_enrich_intel worker-level regression coverage."""
+    """cmd_enrich_intel worker-level regression coverage."""
 
     def test_rate_limit_storm_does_not_crash_worker(self, monkeypatch, tmp_path):
         """Every lookup returns RATE_LIMITED for several attempts, then
@@ -396,8 +396,8 @@ class TestEnrichWorkerResilience:
 
 
 # ---------------------------------------------------------------------------
-# IOC extractor structural validation (UAT 2026-04-23 follow-up to
-# rate-limit raise). The original B78 runtime observation was that
+# IOC extractor structural validation (follow-up to
+# rate-limit raise). The original runtime observation was that
 # extractor shipped non-hash text fragments to OpenCTI as
 # ioc_type=hash, OpenCTI fuzzy-matched them against label substrings,
 # and ~845K docs got stamped SUSPICIOUS + 8 MALICIOUS with real-looking
@@ -454,9 +454,9 @@ class TestIsValidHash:
         )  # noqa: E501
         assert _is_valid_hash("3:aaX:aX") is True  # trivial SSDEEP
 
-    # Reject: the exact bug repro from the B79 runtime observation.
+    # Reject: the exact bug repro from the runtime observation.
     def test_rejects_text_fragment_from_amcache_field(self):
-        """The exact false-positive input from UAT 2026-04-23: an
+        """The exact false-positive input seen in testing: an
         amcache text fragment wrongly mapped to a hash field. Pre-fix
         code shipped this to OpenCTI, which fuzzy-matched and stamped
         MALICIOUS. Post-fix: rejected before it leaves the extractor."""
@@ -519,7 +519,7 @@ class TestIsValidDomain:
             "-example.com",  # label starting with dash
             "example-.com",  # label ending with dash
             "a" * 254,  # total length >253
-            "astloggedonuser:[(-1,1)]",  # B79 garbage fragment
+            "astloggedonuser:[(-1,1)]",  # garbage fragment
         ],
     )
     def test_rejects_invalid_shapes(self, bad):
@@ -534,7 +534,7 @@ class TestExtractorRejectsGarbageAndSurfacesFieldAttribution:
 
     This is the regression test that would fail on pre-fix code — the
     `astloggedonuser:[(-1,1)]` sample used here is the exact
-    observation from the UAT run that drove 845K false-positive
+    observation from a real run that drove 845K false-positive
     SUSPICIOUS stamps."""
 
     def _mock_client(self, buckets_by_field: dict[str, list[str]]) -> MagicMock:

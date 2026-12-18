@@ -17,7 +17,7 @@ from typing import Any
 
 from opensearchpy import OpenSearch
 
-# --- Rate-limit pacing + hint parsing (Fix F) ---
+# --- Rate-limit pacing + hint parsing ---
 #
 # lookup_ioc (threat intel) answers a drained query limit with an error
 # carrying a wait hint ("Rate limit exceeded for {limit_type}. Wait
@@ -83,7 +83,7 @@ def _is_rate_limit(msg: str) -> bool:
     return "rate limit" in lower or "too many requests" in lower
 
 
-# --- Coverage map persistence (Fix F) ---
+# --- Coverage map persistence ---
 #
 # The enrichment loop persists a per-IOC status map to
 # {case_dir}/enrichment/coverage-{run_id}.json via atomic rename on
@@ -208,7 +208,7 @@ _DOMAIN_FIELDS = [
     "destination.domain.keyword",
     "query",  # json, delimited
     "query.keyword",
-    "source_host.keyword",  # B36 renamed field; often the collecting host
+    "source_host.keyword",  # renamed field; often the collecting host
     "server_name",  # delimited (Zeek ssl.log)
     "server_name.keyword",
     "winlog.event_data.QueryName",  # Sysmon DNS queries
@@ -267,8 +267,7 @@ def _is_external(ip_str: str) -> bool:
 
 
 # Hash validation — covers every STIX file-hash type OpenCTI's
-# stix_cyber_observable schema accepts (UAT 2026-04-23 follow-up to the
-# rate-limit raise). Without this, the extractor used to ship any value
+# stix_cyber_observable schema accepts. Without this, the extractor used to ship any value
 # from a SHA256/SHA1/MD5 field to OpenCTI, including text fragments
 # that looked nothing like a hash — OpenCTI's fuzzy search would return
 # real-looking label matches (malware-bazaar, rat, loader) and stamp
@@ -439,7 +438,7 @@ def extract_unique_iocs(
             }
         }
 
-    # Per-type validators (UAT 2026-04-23): without these, any value
+    # Per-type validators: without these, any value
     # aggregated from a *_HASH_FIELDS / *_DOMAIN_FIELDS field was passed
     # through to OpenCTI. OpenCTI's fuzzy-label match then produced
     # real-looking MALICIOUS stamps on doc fragments like

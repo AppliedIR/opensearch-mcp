@@ -1,10 +1,10 @@
 """Unit tests for parse_memory TIER lists.
 
-UAT 2026-04-23 BUG 4 regression coverage. Pins TIER_3 does NOT include
+Regression coverage. Pins TIER_3 does NOT include
 `windows.registry.hashdump` (unloadable in Vol3 2.26.2 — listed under
 "The following plugins could not be loaded" in the help output) or
 `windows.vadinfo` (compute-heavy, forensic value overlaps cheaper
-plugins already in the tier). Both were removed based on live-UAT
+plugins already in the tier). Both were removed based on live-run
 evidence.
 
 A plugin-availability auto-detect mechanism was drafted but reverted

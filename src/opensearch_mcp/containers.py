@@ -955,7 +955,7 @@ def cleanup_orphaned_mounts() -> None:
     """Clean up orphaned nbd connections from prior failed ingests.
 
     Skips cleanup if another ingest is currently running -- avoids
-    disconnecting devices held by a concurrent process (B18).
+    disconnecting devices held by a concurrent process.
 
     A device is this user's orphan only when every mount of it is under
     this user's own ingest temp dirs (<vhir>/cases/<case>/tmp/ingest-<ts>-<pid>/)

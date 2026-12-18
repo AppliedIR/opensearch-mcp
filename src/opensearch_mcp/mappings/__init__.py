@@ -1,6 +1,6 @@
 """Index template + ingest pipeline install helpers.
 
-Currently focused on the winlog Data normalization pipeline (Fix G).
+Currently focused on the winlog Data normalization pipeline.
 Exposed from here rather than from server.py so the installer is
 importable without pulling the MCP server module (useful for CLI
 paths and tests).
@@ -1266,13 +1266,13 @@ def ensure_winlog_pipeline(
 ) -> dict[str, Any]:
     """Install winlog_data_normalize_v1 pipeline + update evtx template.
 
-    Order (IMPORTANT — Rev 6 correctness correction):
+    Order (IMPORTANT):
       1. Collision check against any operator template at higher
          priority on matching pattern.
       2. Simulate pipeline inline against 5 input shapes BEFORE PUT:
          nested+object, nested+string, nested+list, flat-dotted+object,
          flat-dotted+string. Flat-dotted shapes are what parse_evtx.py
-         actually emits — G8 slipped past earlier rounds because only
+         actually emits — this was missed before because only
          nested shapes were tested. Existing pipeline (if any) stays
          in place on validation failure.
       3. PUT pipeline only after validation passes.
@@ -1359,7 +1359,7 @@ def ensure_winlog_pipeline(
         # Test both document shapes: nested (ctx.winlog.event_data) and
         # flat-dotted-key (ctx['winlog.event_data']). parse_evtx.py
         # emits the flat form; missing that case in validation is how
-        # G8 slipped past earlier rounds — the pipeline ran but early-
+        # this was missed before — the pipeline ran but early-
         # returned on real docs.
         pipeline_body = _load_json(_PIPELINE_FILE)
         validation_docs = [

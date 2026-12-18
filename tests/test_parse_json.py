@@ -1,7 +1,7 @@
 """Unit tests for parse_json — pretty-printed single-object JSON support
 and empty-file-list walker diagnostic.
 
-UAT 2026-04-24 A.5 regression coverage. Lives in its own file (not
+Regression coverage for JSON ingest. Lives in its own file (not
 test_all_parsers.py) because that module is gated on a local fixture
 directory (`/tmp/opensearch-test-data`) and CI would skip everything in
 it — these tests must actually run.
@@ -108,7 +108,7 @@ class TestDetectJsonFormatSingleObject:
         assert _detect_json_format(f) == "unknown"
 
     def test_empty_dir_walker_emits_diagnostic_line(self, tmp_path, capsys, monkeypatch):
-        """CR-flagged gap (UAT 2026-04-24): when `cmd_ingest_json` is
+        """Review-flagged gap: when `cmd_ingest_json` is
         pointed at a directory with zero matching files, the stderr
         diagnostic must surface the reason (non-recursive walker,
         entry + subdir counts) instead of the prior silent
@@ -169,7 +169,7 @@ class TestDetectJsonFormatSingleObject:
     def test_single_object_ingest_full_pipeline(self, tmp_path):
         """End-to-end: a pretty-printed single-object file is now
         ingestable via `ingest_json` without raising ValueError.
-        Before A.5 this path raised 'Cannot detect JSON format'."""
+        Previously this path raised 'Cannot detect JSON format'."""
         from unittest.mock import MagicMock
 
         from opensearch_mcp.parse_json import ingest_json

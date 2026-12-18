@@ -1,7 +1,7 @@
 """A5 lint test — every idx_ingest* MCP tool must pre-flight shard capacity.
 
 Prevents silent regression if a future entry point is added without
-wiring up the pre-flight check. The UAT incident that motivated Fix A
+wiring up the pre-flight check. The incident that motivated the pre-flight check
 happened precisely because no such guard existed.
 """
 
@@ -41,7 +41,7 @@ def test_all_ingest_entry_points_have_preflight():
         f"These idx_ingest* tools are missing pre-flight shard-capacity "
         f"checks: {missing}. Every ingest entry point must call "
         f"check_shard_headroom() or route through _launch_background "
-        f"(which calls it). The UAT incident that motivated Fix A was "
+        f"(which calls it). The incident that motivated the pre-flight check was "
         f"caused by exactly this kind of silent gap."
     )
 

@@ -41,7 +41,7 @@ def _read_transcript_config(volume_root: Path) -> tuple[str | None, str | None]:
 
     Returns (gp_transcript_dir, windows_timezone_name).
 
-    UAT 2026-04-23 (BUG 1+3): `regipy.RegistryHive.get_key()` requires a
+    `regipy.RegistryHive.get_key()` requires a
     leading backslash (or `ROOT\\` prefix) to resolve fully-qualified
     paths. Without it, every lookup silently raised
     `RegistryKeyNotFoundException` and the previous `except Exception:

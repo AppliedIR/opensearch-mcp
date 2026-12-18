@@ -526,7 +526,7 @@ def _write_bg_status(
     rows skipped and its `files_not_read`. `hosts_total`: the hosts a split
     by host ingested (`hosts_failed` of them failed), 1 for one host.
 
-    UAT 2026-04-23 follow-up: `status` is now passed through verbatim
+    `status` is now passed through verbatim
     instead of being coerced to "complete"/"running". Callers can pass
     "failed" and populate `error` so the terminal failure record lands
     in the status file with the real exception text — previously the
@@ -654,8 +654,8 @@ _VHIR_CONFIG = vhir_dir() / "config.yaml"
 
 def _resolve_case_id(args_case: str | None) -> str:
     if args_case:
-        # M1 path-traversal guard — hard-fail loud, not silent None
-        # (WSL2 Test round-3 UX nit). A case_id with path components is
+        # Path-traversal guard — hard-fail loud, not silent None.
+        # A case_id with path components is
         # never legitimate; reject at entry so operator sees the error
         # immediately rather than the downstream "case dir not found".
         if Path(args_case).name != args_case:
@@ -2372,7 +2372,7 @@ def cmd_ingest_json(args: argparse.Namespace, examiner: str = "unknown") -> None
                 # capacity exhaustion. `except Exception` below must
                 # NOT swallow this.
                 raise
-            except Exception as e:  # noqa: BLE001 — per-file isolation (UAT 2026-04-22)
+            except Exception as e:  # noqa: BLE001 — per-file isolation
                 # parse_json imports _doc_id from parse_csv; identical
                 # TypeError crash class as delimited. Broad Exception
                 # ensures JSONL files with pathological rows skip-and-
@@ -3015,7 +3015,7 @@ def cmd_ingest_accesslog(args: argparse.Namespace, examiner: str = "unknown") ->
             except ShardCapacityExhausted:
                 # Re-raise so the outer circuit-breaker handler fires.
                 raise
-            except Exception as e:  # noqa: BLE001 — per-file isolation (UAT 2026-04-22)
+            except Exception as e:  # noqa: BLE001 — per-file isolation
                 # General exception hygiene — OSError, UnicodeDecodeError,
                 # or unexpected parser failure. parse_accesslog uses its
                 # own hashlib.sha256 (not _doc_id) so it's not TypeError-
@@ -3559,7 +3559,7 @@ def cmd_ingest_memory(args: argparse.Namespace, examiner: str = "unknown") -> No
 
 
 def _install_terminal_status_guards() -> None:
-    """Worker terminal-status guards (UAT 2026-04-22 Fix 3.1).
+    """Worker terminal-status guards.
 
     On abnormal termination (uncaught Python exception, clean
     sys.exit), write a terminal `failed` status before the worker

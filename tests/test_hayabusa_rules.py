@@ -1,4 +1,4 @@
-"""Tests for Fix E — _resolve_hayabusa_rules_dir."""
+"""Tests for _resolve_hayabusa_rules_dir."""
 
 from __future__ import annotations
 

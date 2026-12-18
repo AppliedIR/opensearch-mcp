@@ -1,6 +1,6 @@
-"""Tests for host_dictionary — Commit A of host-identity Rev 1.5.
+"""Tests for host_dictionary (host identity).
 
-4 tests per spec (host-identity-normalization-2026-04-24.md):
+4 tests:
   Test 1  — test_host_dictionary_resolve (pure, case-insensitive,
             whitespace-trim, trailing-dot, empty no-op)
   Test 2  — test_propose_canonical (1.00 strips, 0.85 Levenshtein,

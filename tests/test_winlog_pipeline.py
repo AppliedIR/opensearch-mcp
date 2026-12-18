@@ -1,6 +1,6 @@
 """Unit tests for winlog_data_normalize_v1 pipeline + installer.
 
-Covers the G8 regression (Test Round 3): pipeline script uses
+Covers a regression: pipeline script uses
 ctx.winlog?.event_data navigation, but parse_evtx.py emits docs
 with "winlog.event_data" as a literal flat-dotted top-level key.
 The script must handle both shapes — if it early-returns on real
@@ -277,7 +277,7 @@ class TestEnsureWinlogPipeline:
 
 
 class TestEvtxTemplate:
-    """Template additions for Fix G."""
+    """Template additions for the winlog Data normalization pipeline."""
 
     def test_template_has_explicit_data_object_mapping(self):
         body = json.loads(_EVTX_TEMPLATE_FILE.read_text())
@@ -296,7 +296,7 @@ class TestEvtxTemplate:
         assert raw is not None
         assert raw["type"] == "text"
         assert raw["fields"]["keyword"]["type"] == "keyword"
-        # Rev 6: 10000 chars (multi-byte UTF-8 safe under Lucene 32766-byte cap).
+        # 10000 chars (multi-byte UTF-8 safe under Lucene 32766-byte cap).
         assert raw["fields"]["keyword"]["ignore_above"] == 10000
 
     def test_template_default_pipeline_bound(self):
@@ -358,7 +358,7 @@ class TestEvtxTemplate:
         assert data_hashtext["type"] == "keyword"
 
     def test_vol3_userassist_timestamp_field_matches_vol3_output(self):
-        """Regression guard (UAT 2026-04-23): Vol3's registry.userassist
+        """Regression guard: Vol3's registry.userassist
         plugin emits `"Last Write Time"` (with spaces) — see volatility3
         framework/plugins/windows/registry/userassist.py:380-390. The
         JSON renderer preserves column names verbatim. Prior value

@@ -440,7 +440,7 @@ class TestDetectionsToolRegistration:
             for name, obj in inspect.getmembers(srv)
             if callable(obj) and name.startswith("idx_") and not name.startswith("_")
         ]
-        # 17 original + idx_shard_status (shard-capacity) + idx_install_pipelines (Fix G)
+        # 17 original + idx_shard_status (shard-capacity) + idx_install_pipelines
         # + idx_host_inventory (the case's machines, read-only)
         assert len(tool_names) == 20
 

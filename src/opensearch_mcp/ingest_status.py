@@ -89,7 +89,7 @@ def write_status(
     """Write ingest progress atomically. `message` is what the run asks of
     the examiner (while it waits for host confirmation).
 
-    UAT 2026-04-23: terminal states (`complete`, `failed`) are
+    Terminal states (`complete`, `failed`) are
     monotonic and must not be downgraded by a later `running` or
     `starting` write. The specific race that surfaced this: a fast
     worker (empty-walk) writes its terminal `complete` before the
@@ -98,7 +98,7 @@ def write_status(
     the terminal into `running`, after which the sweep saw a dead
     PID on a `running` record and stamped `failed:
     process_died_unexpectedly`. The guard below rejects any attempt
-    to regress from a terminal state so Fix 3.1's worker-side
+    to regress from a terminal state so the worker-side
     terminal write always survives.
     """
     _STATUS_DIR.mkdir(parents=True, exist_ok=True)
@@ -336,7 +336,7 @@ ALL_PLUGINS_FAILED = "all_plugins_failed"
 def read_active_ingests() -> list[dict]:
     """Read all ingest status files. Detects dead processes.
 
-    UAT 2026-04-22 fixes applied:
+    Behavior notes:
     - Sweep inspects both "running" AND "starting" states (worker
       that crashes during the brief pre-running phase used to stay
       stuck forever and block the concurrency cap).
@@ -345,7 +345,7 @@ def read_active_ingests() -> list[dict]:
       `jq`) reading the disk state directly see the update.
     - `_is_process_alive` now detects zombie (Z-state) processes
       via `/proc/{pid}/status` — `os.kill(pid, 0)` passes for
-      zombies and missed the exact UAT failure mode.
+      zombies and missed the exact failure mode.
     - "killed" consolidated to "failed" with a prefixed error token
       (`process_died_unexpectedly:`) so portal/CLI don't juggle a
       third terminal state; diagnostic preserved via the prefix.
@@ -477,7 +477,7 @@ def _is_process_alive(pid: int, run_id: str, start: int | None = None) -> bool:
     process that later takes the pid. A record written before start times
     were kept is matched by the run id in the process's environ instead.
 
-    UAT 2026-04-22: `os.kill(pid, 0)` succeeds for zombies (reparented
+    `os.kill(pid, 0)` succeeds for zombies (reparented
     processes awaiting reap), so the prior check returned True for
     crashed-but-not-yet-reaped workers. Now parses /proc/{pid}/status
     and returns False on `State: Z` so sweep correctly flags them.

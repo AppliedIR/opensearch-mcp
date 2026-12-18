@@ -526,7 +526,7 @@ class TestDeletionGuard:
         )
         # Semantic marker for the OLD fail-loud-on-unmapped-host path:
         # the print message was "Error: hostname_unmapped — N host(s)...".
-        # Refined from a bare `sys.exit(2)` marker (M1 path-traversal
+        # Refined from a bare `sys.exit(2)` marker (path-traversal
         # rejection legitimately exits 2 with a different message).
         assert "hostname_unmapped" not in src, (
             "ingest_cli.py references hostname_unmapped — the semantic "

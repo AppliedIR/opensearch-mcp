@@ -196,7 +196,7 @@ def _run_tool(cmd: list[str], label: str) -> tuple[str, str]:
 
     Returns (stdout, stderr) captured from the subprocess so callers
     can surface diagnostics when the tool exits 0 but produces no
-    output (UAT 2026-04-23 BUG 6: previously stderr was discarded on
+    output (previously stderr was discarded on
     success, leaving operators no way to root-cause a silent-empty
     run).
     """
@@ -444,7 +444,7 @@ def run_and_ingest(
                     pass
 
         # Collect CSV output — warn with diagnostics if tool exited 0
-        # but produced nothing (UAT 2026-04-23 BUG 6). Previously this
+        # but produced nothing. Previously this
         # was a one-line warning with no context; operators had to
         # re-collect evidence blind. Now emits artifact path, size,
         # magic bytes, associated LOG files (dirty hive signal), and

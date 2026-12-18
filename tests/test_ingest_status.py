@@ -99,7 +99,7 @@ class TestWriteStatus:
         assert data["error"] == "Connection refused"
 
     # -------------------------------------------------------------------
-    # UAT 2026-04-23: monotonic transitions. Terminal states (complete,
+    # Monotonic transitions. Terminal states (complete,
     # failed) must not be overwritten by a later running/starting write.
     # Race: fast-worker writes "complete" before MCP's post-spawn
     # write_status(status="running", ...) at server.py:2336 lands; the
@@ -233,7 +233,7 @@ class TestWriteStatus:
         assert data["totals"]["indexed"] == 50
 
     # -------------------------------------------------------------------
-    # B79 follow-on (2026-04-23): intel path deserves the same
+    # Follow-on: intel path deserves the same
     # fast-exit-race regression coverage as ingest. The race surface
     # is identical — server.py:_launch_enrich_background writes a
     # post-spawn `running` after a potentially fast worker already
@@ -446,10 +446,9 @@ class TestReadActiveIngests:
 
     def test_marks_failed_when_pid_dead(self, status_dir):
         """Dead process PID gets status changed to 'failed' with
-        `process_died_unexpectedly:` error prefix (UAT 2026-04-22
-        consolidation: 'killed' merged into 'failed', diagnostic
-        preserved via prefix so portal/CLI don't juggle a third
-        terminal state)."""
+        `process_died_unexpectedly:` error prefix ('killed' merged into
+        'failed', diagnostic preserved via prefix so portal/CLI don't
+        juggle a third terminal state)."""
         write_status(
             case_id="INC001",
             pid=99999999,  # almost certainly not a real PID
@@ -559,7 +558,7 @@ class TestCleanupOld:
 
 
 # ---------------------------------------------------------------------------
-# UAT 2026-04-23 follow-on: _write_bg_status passes status through verbatim
+# _write_bg_status passes status through verbatim
 # (no "complete"/"running" coercion) and carries error text into the status
 # file. Previously, a caller passing status="failed" got silently rewritten
 # to "running", then the excepthook guard re-labelled it as

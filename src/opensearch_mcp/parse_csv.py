@@ -327,7 +327,7 @@ def ingest_csv(
                             skipped += 1
                             continue
 
-            # Per spec Rev 5 Fix C: prefer a per-row hostname from the
+            # Prefer a per-row hostname from the
             # shared priority list (Kansa "Host", Windows "ComputerName",
             # Velociraptor "Hostname", nested "ClientInfo.Hostname", etc.)
             # so multi-host CSVs stamp per-row correctly. Fall back to

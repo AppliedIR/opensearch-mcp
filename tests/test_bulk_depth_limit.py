@@ -105,7 +105,7 @@ class TestTheRule:
         assert bulk._too_deep({dotted(20): [{"x": "v"}]}, 20) is not None
 
     def test_an_object_under_a_long_key_is_not_refused(self):
-        """UAT's over-refusal check: 15 segments and an object value."""
+        """Over-refusal check: 15 segments and an object value."""
         assert bulk._too_deep({dotted(15): {"a": {"b": "v"}}}, 20) is None
 
     def test_the_path_names_the_field(self):

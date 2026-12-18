@@ -37,7 +37,7 @@ TIER_3 = TIER_2 + [
     "windows.mutantscan",
     "timeliner",
 ]
-# UAT 2026-04-23 BUG 4: removed from TIER_3:
+# Removed from TIER_3:
 # - windows.registry.hashdump — not in Vol3 2.26.2's argparse choice
 #   list (errors with "invalid choice PLUGIN" on every invocation).
 #   Credentials evidence is better surfaced via disk-side SAM/SECURITY

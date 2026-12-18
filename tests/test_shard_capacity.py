@@ -107,7 +107,7 @@ class TestCheckShardHeadroom:
         # flat_settings MUST NOT be True: the flat form stores dotted
         # keys as single strings ("cluster.max_shards_per_node"), and
         # filter_path treats dots as path separators, so the two
-        # combined return an empty payload. Rev 6 dropped flat_settings
+        # combined return an empty payload. flat_settings was dropped
         # after live-cluster validation caught the fail-open bug.
         call_kwargs = client.cluster.get_settings.call_args.kwargs
         assert call_kwargs.get("flat_settings") is not True, (
@@ -364,7 +364,7 @@ class TestLastBulkReasonCapture:
         assert get_last_bulk_reason() == ""
 
 
-# --- bulk_failed accumulation across batches (Fix C integration) ---
+# --- bulk_failed accumulation across batches ---
 
 
 class TestBulkFailedAccumulation:

@@ -32,7 +32,7 @@ _SYSTEMIC_ERROR_PATTERNS = (
 )
 _CIRCUIT_BREAKER_THRESHOLD = max(1, int(os.environ.get("VHIR_SHARD_BREAKER_THRESHOLD", "3")))
 
-# Rev 6: thread-local state. Concurrent in-process MCP tools used to
+# Thread-local state. Concurrent in-process MCP tools used to
 # share a module-global counter and could cross-halt each other.
 # Subprocess-launched ingests still get a fresh state per process.
 # Note: if a future MCP handler runs async coroutines with direct
@@ -189,14 +189,14 @@ def _is_systemic_failure(success: int, total: int, errors: list | None) -> tuple
     """Scan bulk errors for systemic patterns (shard-limit, cluster-block).
 
     Returns (is_systemic, representative_reason). Scans up to 200
-    errors (Rev 6: raised from 50). Systemic failures typically hit
+    errors (raised from 50). Systemic failures typically hit
     100% of a batch anyway, but a mixed batch could have 51+
     non-systemic errors before a systemic one — 200 is safe buffer.
     """
     if total == 0 or success > 0:
         return False, ""
     representative = ""
-    for err in (errors or [])[:200]:  # Rev 6: raised from 50
+    for err in (errors or [])[:200]:  # raised from 50
         if not isinstance(err, dict):
             continue
         for action_type in ("index", "create", "update"):
@@ -448,7 +448,7 @@ def _flush_with_retry(client: OpenSearch, actions: list[dict], attempt: int) -> 
 
         # Circuit breaker: detect systemic (cluster-wide) failures and
         # halt ingest if they persist across multiple batches. State is
-        # thread-local (Rev 6) so concurrent in-process tools don't
+        # thread-local so concurrent in-process tools don't
         # cross-halt each other.
         is_sys, sys_reason = _is_systemic_failure(success, len(actions), errors)
         if is_sys:

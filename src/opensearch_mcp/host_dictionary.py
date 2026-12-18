@@ -105,9 +105,9 @@ def _normalize(raw: str | None) -> str:
 class HostDictionary:
     """Load / lookup / propose over a case's host-dictionary.yaml.
 
-    See module docstring for the SC-pin list. Commit A ships only the
-    read side; write helpers are stubs raising NotImplementedError so
-    Commit D can fill them in without refactoring this class's shape.
+    See module docstring for the SC-pin list. Only the read side is
+    implemented; write helpers are stubs raising NotImplementedError so
+    they can be filled in without refactoring this class's shape.
     """
 
     def __init__(

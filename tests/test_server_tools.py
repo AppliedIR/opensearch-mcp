@@ -464,12 +464,12 @@ class TestIdxIngest:
 
 
 # ---------------------------------------------------------------------------
-# idx_enrich_intel — async launch (UAT 2026-04-23 B79)
+# idx_enrich_intel — async launch
 # ---------------------------------------------------------------------------
 
 
 class TestEnrichIntelAsync:
-    """B79: idx_enrich_intel with dry_run=False must return immediately
+    """idx_enrich_intel with dry_run=False must return immediately
     with {status: started, pid, run_id, ...} so the gateway's 300s
     synchronous tool timeout cannot kill a real enrichment run. The
     worker runs under systemd-run scope and writes progress to the

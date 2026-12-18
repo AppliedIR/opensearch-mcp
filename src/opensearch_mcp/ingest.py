@@ -487,7 +487,7 @@ def _run_hayabusa_batch(
         # Per-host rules-dir re-resolve. Environment state can change
         # mid-case (external media unmounted, etc.) so don't cache
         # once-per-batch. Fail loud if rules missing — previous
-        # silent-skip behavior caused the UAT-observed empty
+        # silent-skip behavior caused an empty
         # detection phase across an entire case.
         rules_dir = _resolve_hayabusa_rules_dir()
         if rules_dir is None:
