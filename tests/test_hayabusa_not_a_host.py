@@ -1,4 +1,4 @@
-"""Hayabusa's detections are a line of their own, never a host (SPEC-HC-018).
+"""Hayabusa's detections are a line of their own, never a host.
 
 A scan of one machine with the hayabusa phase on reported "across 2
 host(s)" and listed "hayabusa" in its checklist as if it were a machine.

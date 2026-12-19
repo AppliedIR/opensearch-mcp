@@ -253,7 +253,7 @@ class TestPreflightToParserIntegration:
         assert _detect_host_id_mapping_type(both) == "keyword"
 
     def test_case_host_fix_outer_envelope_catches_unexpected_exception(self):
-        """WSL2 R5 — case_host_fix entry has an outer try/except that
+        """case_host_fix entry has an outer try/except that
         catches InvalidHostnameValue + generic Exception and returns
         isError envelope. Without this guard, FastMCP wraps exceptions
         with isError:false envelopes."""

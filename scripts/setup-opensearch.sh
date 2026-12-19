@@ -368,7 +368,7 @@ for det_name in list(existing_detectors):
         except Exception:
             pass
 
-# Clean up orphaned monitors from pre-3.5 detector attempts (BUG-R4)
+# Clean up orphaned monitors from pre-3.5 detector attempts
 try:
     monitors = api('GET', '/_plugins/_alerting/monitors/_search',
                     body=json.dumps({"query": {"match_all": {}}, "size": 50}))

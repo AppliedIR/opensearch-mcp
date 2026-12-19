@@ -779,7 +779,7 @@ class TestTypeStabilityClusterRoundtrip:
         assert self._write(os_client, index, docs[1:]) == (0, 1)
         assert f"[{field}]" in get_last_bulk_reason()
 
-    # -- SPEC-902: an index created from the April component --------------------
+    # -- an index created from the April component --------------------
 
     def test_an_old_index_accepts_objects_and_dotted_keys_after_the_patch(
         self, os_client, templates

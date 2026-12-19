@@ -1,5 +1,5 @@
 """A JSON/JSONL file with no content, 0 bytes or only JSON whitespace (space,
-tab, CR, LF) after an optional UTF-8 BOM, is an empty result (SPEC-HC-028):
+tab, CR, LF) after an optional UTF-8 BOM, is an empty result:
 its format is "empty", it gives 0 rows and no error, and the single-file
 preview says "empty". A file with content that isn't JSON, "#" lines only or
 other whitespace (NBSP, U+3000, \\x1c-\\x1f) included, stays an error."""

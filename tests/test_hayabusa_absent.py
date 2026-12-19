@@ -73,7 +73,7 @@ def evtx_ingest(tmp_path, monkeypatch):
 def _hayabusa_errors(status: dict) -> list[str]:
     """The status's errors for the detection step. Other artifacts in the
     tree fail where their parsers aren't installed, as on CI. The detections'
-    line names no host (SPEC-HC-018)."""
+    line names no host."""
     assert any(i["artifact"] == "hayabusa-detection" for i in status["checklist"]), status
     return [e for e in status.get("errors", []) if e.startswith("hayabusa-detection: ")]
 
