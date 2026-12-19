@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
+import logging
 import os
 import re
+import stat
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
@@ -523,6 +525,65 @@ def check_staging(case_dir: Path, staging: Path) -> None:
         raise StagingRefused(
             f"Refusing to stage into {staging}: it resolves to {real}, not a folder inside {root}."
         )
+
+
+def share_staged(case_dir: Path, staged: Path, writable: bool = False) -> None:
+    """Make a staged copy readable (or, if ``writable``, writable) by the
+    group Windows reaches the share as. A copy keeps its source's mode and a
+    new folder follows the umask, so a 0600 file, a 0700 folder or umask 077
+    leaves a copy Windows is refused.
+
+    Only adds bits, on ``staged`` (a folder, or a file) and what it holds,
+    and on the folders between it and extractions/: files get g+r (g+rw when
+    writable), folders g+rx (g+rwx). The folders and files of the copy also
+    get owner rwx / w, so a later run can remove and replace them. Never
+    extractions/ itself, the case root or anything above; never a link, a
+    file with another hard link, or what another user owns. A failure to
+    change a mode is logged: the tool then reports what it couldn't read.
+    """
+    log = logging.getLogger(__name__)
+    root = case_dir / "extractions"
+    try:
+        staged.relative_to(root)
+    except ValueError:
+        log.warning("Not changing the modes of %s: not inside %s", staged, root)
+        return
+    uid = os.geteuid()
+
+    def add(path: Path, bits: int) -> bool:
+        """Add ``bits`` to ``path`` unless it's a link, not ours, or a shared file."""
+        try:
+            st = os.lstat(path)
+            if stat.S_ISLNK(st.st_mode) or st.st_uid != uid:
+                return False
+            if not stat.S_ISDIR(st.st_mode) and st.st_nlink > 1:
+                return False
+            mode = stat.S_IMODE(st.st_mode)
+            if mode | bits != mode:
+                os.chmod(path, mode | bits)
+        except OSError as e:
+            log.warning("Could not change the mode of %s: %s", path, e)
+            return False
+        return True
+
+    group_dir = stat.S_IRGRP | stat.S_IXGRP | (stat.S_IWGRP if writable else 0)
+    group_file = stat.S_IRGRP | (stat.S_IWGRP if writable else 0)
+    for parent in staged.parents:  # the folders made on the way, never extractions/
+        if parent == root:
+            break
+        add(parent, group_dir)
+    if os.path.islink(staged):
+        return
+    if staged.is_file():
+        add(staged, group_file | stat.S_IWUSR)
+        return
+    for folder, dirs, files in os.walk(staged):  # links to folders aren't entered
+        here = Path(folder)
+        if not add(here, group_dir | stat.S_IRWXU):
+            continue
+        dirs[:] = [d for d in dirs if not os.path.islink(here / d)]
+        for name in files:
+            add(here / name, group_file | stat.S_IWUSR)
 
 
 def sanitize_index_component(value: str) -> str:

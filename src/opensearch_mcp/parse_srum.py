@@ -119,7 +119,7 @@ def _parse_srum_wintools(
     case_dir = Path(case_dir_str)
 
     from opensearch_mcp import ops
-    from opensearch_mcp.paths import check_staging, fs_name
+    from opensearch_mcp.paths import check_staging, fs_name, share_staged
 
     # Stage SRUM to case extractions (on the SMB share) for ESE recovery
     srum_workdir = case_dir / "extractions" / "srum" / fs_name(hostname)
@@ -133,6 +133,7 @@ def _parse_srum_wintools(
     for log_file in sru_dir.glob("SRU*.log"):
         shutil.copy2(log_file, srum_workdir / log_file.name)
         copied.append((log_file, srum_workdir / log_file.name))
+    share_staged(case_dir, srum_workdir, writable=True)  # ESE recovery writes to the copy
     produced = [ops.staging_step(copied, "SrumECmd.exe")]  # then the wintools call's
 
     # Pass the staged path — run_tool_and_get_csv handles UNC conversion

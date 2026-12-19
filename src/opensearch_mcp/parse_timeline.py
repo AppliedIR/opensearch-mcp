@@ -61,7 +61,7 @@ def parse_timeline(
     case_dir_str = resolve_case_dir()
     if not case_dir_str:
         raise RuntimeError("No active case directory")
-    from opensearch_mcp.paths import check_staging
+    from opensearch_mcp.paths import check_staging, share_staged
 
     workdir = _staging(Path(case_dir_str), hostname, db_path)
     check_staging(Path(case_dir_str), workdir)  # inside extractions/, or refused
@@ -75,6 +75,7 @@ def parse_timeline(
         if f.is_file():
             shutil.copy2(f, workdir / f.name)
             copied.append((f, workdir / f.name))
+    share_staged(Path(case_dir_str), workdir, writable=True)  # SQLite writes -wal/-shm
     produced = [ops.staging_step(copied, "WxTCmd.exe")]
     csv_files = run_tool_and_get_csv(
         tool_binary="WxTCmd.exe",
