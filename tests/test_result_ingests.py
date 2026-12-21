@@ -179,7 +179,8 @@ def test_a_summary_records_the_ingests_of_the_records_it_counted(os_, tool):
         "terms": {"field": "vhir.ingest_audit_id", "size": srv._INGEST_AGG_CAP}
     }
     assert aggs["result_ingests_missing"] == {"missing": {"field": "vhir.ingest_audit_id"}}
-    assert set(aggs) == {"result_ingests", "result_ingests_missing", *own}
+    covered = {"searched"} if tool in COVERED else set()
+    assert set(aggs) == {"result_ingests", "result_ingests_missing", *own, *covered}
 
 
 @pytest.mark.parametrize("tool", sorted(SUMMARIES))
@@ -202,6 +203,104 @@ def test_a_count_is_a_search_of_no_records_counting_every_match(os_):
     body = c.search.call_args.kwargs["body"]
     assert body["size"] == 0 and body["track_total_hits"] is True
     c.count.assert_not_called()
+
+
+COVERED = {"idx_count", "idx_aggregate"}  # and idx_search: they record what they searched
+
+SHARDS = {"total": 3, "successful": 3, "skipped": 0, "failed": 0}
+
+
+def _nothing_found(own=None, indices=(("case-x-evtx-rd01", 9),), ingests=(("opensearch-ex-1", 9),),
+                   missing=0, other=0):  # fmt: skip
+    """A reply that matched nothing, with the searched coverage of the indices."""
+    return {
+        "_shards": SHARDS,
+        "timed_out": False,
+        "hits": {"total": {"value": 0, "relation": "eq"}, "hits": []},
+        "aggregations": {
+            **(own or {}),
+            "result_ingests": {"buckets": [], "sum_other_doc_count": 0},
+            "result_ingests_missing": {"doc_count": 0},
+            "searched": {
+                "doc_count": sum(n for _, n in indices),
+                "indices": {"buckets": [{"key": k, "doc_count": n} for k, n in indices],
+                            "sum_other_doc_count": 0},
+                "ingests": {"buckets": [{"key": k, "doc_count": n} for k, n in ingests],
+                            "sum_other_doc_count": other},
+                "ingests_missing": {"doc_count": missing},
+            },
+        },
+    }  # fmt: skip
+
+
+NOTHING = {
+    "idx_search": lambda: srv.idx_search(query="evil.exe", index=INDEX),
+    "idx_count": lambda: srv.idx_count(query="evil.exe", index=INDEX),
+    "idx_aggregate": lambda: srv.idx_aggregate(field="host.name", query="evil", index=INDEX),
+}
+OWN = {"idx_aggregate": {"agg": {"buckets": []}}}
+
+
+@pytest.mark.parametrize("tool", sorted(NOTHING))
+def test_a_query_that_found_nothing_records_every_index_and_ingest_it_searched(os_, tool):
+    c, logged = os_
+    c.search.return_value = _nothing_found(
+        OWN.get(tool), indices=(("case-x-evtx-rd01", 9), ("case-x-evtx-dc01", 4)),
+        ingests=(("opensearch-ex-1", 9), ("opensearch-ex-2", 3)), missing=1)  # fmt: skip
+    resp = NOTHING[tool]()
+    searched = logged[0]["params"]["searched"]
+    assert searched == {
+        "v": 1, "hits": 0, "hits_relation": "eq", "shards": SHARDS, "timed_out": False,
+        "records": 13,
+        "indices": [{"index": "case-x-evtx-rd01", "records": 9},
+                    {"index": "case-x-evtx-dc01", "records": 4}],
+        "indices_overflow": 0,
+        "ingests": [{"id": "opensearch-ex-1", "records": 9},
+                    {"id": "opensearch-ex-2", "records": 3}],
+        "ingests_overflow": 0, "ingests_missing": 1, "cap": srv._INGEST_AGG_CAP,
+    }  # fmt: skip
+    assert "searched" not in json.dumps(resp)  # the reply is unchanged
+    agg = c.search.call_args.kwargs["body"]["aggs"]["searched"]
+    assert agg["global"] == {}  # every record in the indices, not only the matches
+    assert agg["aggs"]["indices"]["terms"]["field"] == "_index"
+    assert agg["aggs"]["ingests"]["terms"]["field"] == "vhir.ingest_audit_id"
+    assert agg["aggs"]["ingests_missing"] == {"missing": {"field": "vhir.ingest_audit_id"}}
+
+
+@pytest.mark.parametrize("tool", sorted(NOTHING))
+def test_an_incomplete_answer_and_ingests_past_the_cap_are_recorded(os_, tool):
+    c, logged = os_
+    reply = _nothing_found(OWN.get(tool), other=5)
+    reply["_shards"] = {"total": 3, "successful": 2, "skipped": 0, "failed": 1}
+    reply["timed_out"] = True
+    c.search.return_value = reply
+    NOTHING[tool]()
+    searched = logged[0]["params"]["searched"]
+    assert searched["shards"]["failed"] == 1 and searched["timed_out"] is True
+    assert searched["ingests_overflow"] == 5
+
+
+def test_a_search_that_found_records_keeps_only_its_counts(os_):
+    c, logged = os_
+    c.search.return_value = {"_shards": SHARDS, "timed_out": False,
+                             "hits": {"total": {"value": 1, "relation": "eq"},
+                                      "hits": [_hit(1, "opensearch-ex-1")]}}  # fmt: skip
+    srv.idx_search(query="*", index=INDEX)
+    assert logged[0]["params"]["searched"] == {
+        "v": 1,
+        "hits": 1,
+        "hits_relation": "eq",
+        "shards": SHARDS,
+        "timed_out": False,
+    }
+
+
+def test_a_refused_query_records_no_coverage(os_):
+    c, logged = os_
+    none = {"total": 0, "successful": 0, "skipped": 0, "failed": 0}
+    c.search.return_value = {"_shards": none, "hits": {"total": {"value": 0}, "hits": []}}
+    assert "error" in srv.idx_count(query="*", index="case-x-nosuch-*")
+    assert "searched" not in logged[0]["params"]
 
 
 QUERIES = {

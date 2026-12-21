@@ -2000,6 +2000,58 @@ def _ingest_params(result: dict) -> dict:
     return out
 
 
+def _searched_aggs() -> dict:
+    """One `global` aggregation, in the query's own request, over every record
+    in the indices it searched (not only those the query matched): records per
+    index and per ingest, and those with no ingest. A search that finds nothing
+    is then traced through what it searched."""
+    field = "vhir.ingest_audit_id"
+    return {
+        "searched": {
+            "global": {},
+            "aggs": {
+                "indices": {"terms": {"field": "_index", "size": _INGEST_AGG_CAP}},
+                "ingests": {"terms": {"field": field, "size": _INGEST_AGG_CAP}},
+                "ingests_missing": {"missing": {"field": field}},
+            },
+        }
+    }
+
+
+def _searched_params(result: dict) -> dict:
+    """The audit params from `_searched_aggs` and the reply's own counts: how
+    many records matched and whether every shard answered; when none matched,
+    every index and ingest searched, with their records, those with no ingest
+    and those past the cap. A part left out reads as not searched."""
+    shards = result.get("_shards") or {}
+    total = (result.get("hits") or {}).get("total") or {}
+    out: dict = {
+        "v": 1,
+        "hits": total.get("value"),
+        "hits_relation": total.get("relation"),
+        "shards": {k: shards.get(k) for k in ("total", "successful", "skipped", "failed")},
+        "timed_out": result.get("timed_out"),
+    }
+    agg = (result.get("aggregations") or {}).get("searched")
+    if out["hits"] == 0 and isinstance(agg, dict):
+
+        def terms(name: str, key: str) -> tuple[list, int | None]:
+            got = agg.get(name) or {}
+            rows = [
+                {key: b["key"], "records": b.get("doc_count")}
+                for b in got.get("buckets", [])
+                if isinstance(b.get("key"), str) and b["key"]
+            ]
+            return rows, got.get("sum_other_doc_count")
+
+        out["records"] = agg.get("doc_count")
+        out["indices"], out["indices_overflow"] = terms("indices", "index")
+        out["ingests"], out["ingests_overflow"] = terms("ingests", "id")
+        out["ingests_missing"] = (agg.get("ingests_missing") or {}).get("doc_count")
+        out["cap"] = _INGEST_AGG_CAP
+    return {"searched": out}
+
+
 def _entry_case(res, queried: str, entry: dict) -> Path | None:
     """The case a call's entry goes to (beside VHIR_AUDIT_DIR, or the case while
     it is one), or None; the entry is then that case's, and a query naming
@@ -2616,6 +2668,7 @@ def idx_search(
         "query": query_body,
         "sort": sort_body,
         "size": limit,
+        "aggs": _searched_aggs(),
     }
     if offset > 0:
         search_body["from"] = offset
@@ -2695,7 +2748,7 @@ def idx_search(
         docs=("results",),
         offset=offset,
         hits=result["hits"]["hits"],
-        params=params,
+        params={**params, **_searched_params(result)},
         result_summary=f"{total} total, {len(docs)} returned",
     )
 
@@ -2733,7 +2786,7 @@ def idx_count(
         index=index,
         body={
             "query": clause,
-            "aggs": _ingest_aggs(),
+            "aggs": {**_ingest_aggs(), **_searched_aggs()},
             "size": 0,
             "track_total_hits": True,
         },
@@ -2751,7 +2804,7 @@ def idx_count(
         res,
         tool="idx_count",
         queried=case_id,
-        params={**params, **_ingest_params(result)},
+        params={**params, **_ingest_params(result), **_searched_params(result)},
         result_summary=f"count={count}",
     )
 
@@ -2798,7 +2851,11 @@ def idx_aggregate(
         index=index,
         body={
             "query": clause,
-            "aggs": {"agg": {"terms": {"field": field, "size": limit}}, **_ingest_aggs()},
+            "aggs": {
+                "agg": {"terms": {"field": field, "size": limit}},
+                **_ingest_aggs(),
+                **_searched_aggs(),
+            },
             "size": 0,
             "track_total_hits": True,  # total_docs is reported; otherwise it stops at 10,000
         },
@@ -2827,7 +2884,7 @@ def idx_aggregate(
         tool="idx_aggregate",
         queried=case_id,
         items="buckets",
-        params={**params, **_ingest_params(result)},
+        params={**params, **_ingest_params(result), **_searched_params(result)},
         result_summary=f"{len(buckets)} buckets",
     )
 

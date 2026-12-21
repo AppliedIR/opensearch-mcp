@@ -296,9 +296,11 @@ def test_other_metadata_fields_are_refused(client, field):
     (EVTX, "@timestamp:desc", {"@timestamp": {"order": "desc", "unmapped_type": "date"}}),
 ])  # fmt: skip
 def test_an_accepted_sort_sends_the_same_body(client, index, sort, spec):
-    """Byte-equal to the body before sorts were checked, except the unmapped_type value."""
+    """Byte-equal to the body before sorts were checked, except the unmapped_type value
+    and the aggregation recording what it searched."""
     srv.idx_search(query="*", index=index, sort=sort)
-    body = client.search.call_args.kwargs["body"]
+    body = dict(client.search.call_args.kwargs["body"])
+    assert body.pop("aggs") == srv._searched_aggs()
     for got in [*body["sort"][0].values(), *spec.values()]:
         if "unmapped_type" in got:
             got["unmapped_type"] = "<value>"
