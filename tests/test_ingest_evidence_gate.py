@@ -520,7 +520,10 @@ def test_an_output_rewritten_after_its_job_closed_mid_gate_is_refused(case, tmp_
     with pytest.raises(ops.Refused) as refused:
         ops.gate(case, out)
     assert refused.value.path == str(later)
-    assert refused.value.fix == "wait for the job to finish, then trace again"
+    assert refused.value.fix == (
+        "its hash job hasn't ended: wait for it (evidence_verify fills in a registered "
+        "file's hash) before relying on this step"
+    )
     now = later.stat()
     assert (now.st_ino, now.st_size, now.st_mtime_ns) == (st.st_ino, st.st_size, st.st_mtime_ns)
 
@@ -757,7 +760,7 @@ def test_another_refusal_in_a_folder_still_hashing_keeps_its_own_text(case, monk
     assert code != 0 and parsed == []
     reason, fix = _refusal(case)
     assert reason.startswith(f"{f.resolve()} is under a recorded mount point, but not read")
-    assert fix == "read it through the recorded mount, or record the mount it was read from"
+    assert fix.startswith("read it through a mount made with run_command and cite that read")
 
 
 @pytest.mark.parametrize("origin", ["a recorded output", "a registered file"])
@@ -874,3 +877,23 @@ def test_a_file_named_response_json_that_no_query_saved_is_gated_as_any_file(
     _register(case, source)
     code, parsed = _json(monkeypatch, source)
     assert (code, parsed) == (0, ["response.json"]), _refusals(case)
+
+
+def test_the_gate_picks_its_own_fix_by_the_break_not_by_the_fixs_words():
+    """A file with no recorded origin gets the gate's fix whatever the trace's
+    fix says; any other break keeps its own fix, and none gets the gate's."""
+    from types import SimpleNamespace
+
+    from sift_common import provenance as pv
+
+    def trace(kind, fix, reason="why"):
+        return SimpleNamespace(reason=reason, break_={"kind": kind, "detail": "d", "fix": fix})
+
+    reworded = trace("no-recorded-origin", "any other words", pv.NO_ORIGIN)
+    assert ops._refused("/x", reworded).fix == REMEDY
+    assert ops._refused("/x", trace("hash-failed", "run the step again")).fix == (
+        "run the step again"
+    )
+    folder = trace("no-recorded-origin", "give the tool the files themselves")
+    assert ops._refused("/x", folder).fix == "give the tool the files themselves"
+    assert ops._refused("/x", trace("cycle", "")).fix == REMEDY

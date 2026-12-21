@@ -611,9 +611,14 @@ GATE_FIX = (
 
 def _refused(real: str, t) -> Refused:
     """The gate's refusal of `real`: the trace's own fix, unless it has none
-    or offers log_external_action, which can't make an input pass."""
-    fix = (t.break_ or {}).get("fix", "")
-    return Refused(real, t.reason, GATE_FIX if not fix or "log_external_action" in fix else fix)
+    or is a file's with no recorded origin, which offers log_external_action:
+    that can't make an input pass. Chosen by the break, not by the fix's words."""
+    from sift_common import provenance as pv
+
+    brk = t.break_ or {}
+    fix = brk.get("fix", "")
+    no_origin = brk.get("kind") == "no-recorded-origin" and t.reason == pv.NO_ORIGIN
+    return Refused(real, t.reason, GATE_FIX if not fix or no_origin else fix)
 
 
 REGISTER_FIX = "call evidence_register on its folder again when the job is done, then ingest again"
