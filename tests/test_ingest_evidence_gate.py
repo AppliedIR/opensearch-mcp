@@ -850,3 +850,27 @@ def test_a_file_filtered_from_a_changed_reply_is_refused_naming_the_query(
     assert code != 0 and parsed == []
     (refusal,) = _refusals(case)
     assert "run the query again" in json.dumps(refusal), refusal
+
+
+def test_a_searchs_saved_reply_itself_is_refused_naming_the_query(case, tmp_path, monkeypatch):
+    """The reply is the query's answer: its records are indexed already, and
+    its own fields (total, page_note, enrichment) aren't evidence."""
+    _filtered_reply(case, tmp_path)
+    reply = case / "extractions" / "q-1" / "response.json"
+    code, parsed = _json(monkeypatch, reply)
+    assert code != 0 and parsed == []
+    (refusal,) = _refusals(case)
+    said = json.dumps(refusal)
+    assert "saved reply" in said and "filter its reply with run_command" in said, refusal
+
+
+def test_a_file_named_response_json_that_no_query_saved_is_gated_as_any_file(
+    case, tmp_path, monkeypatch
+):
+    """The reply is known by the query's record, not by its name."""
+    source = tmp_path / "srv" / "response.json"
+    source.parent.mkdir()
+    source.write_text('{"name": "evil"}\n')
+    _register(case, source)
+    code, parsed = _json(monkeypatch, source)
+    assert (code, parsed) == (0, ["response.json"]), _refusals(case)
