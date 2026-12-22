@@ -10,6 +10,7 @@ from pathlib import Path
 from dateutil.parser import parse as dateutil_parse
 from opensearchpy import OpenSearch
 
+from opensearch_mcp import outcomes
 from opensearch_mcp.bulk import OLD_RID_KEY, flush_bulk
 
 _COMBINED_RE = re.compile(
@@ -55,6 +56,7 @@ def ingest_accesslog(
             m = _COMBINED_RE.match(line)
             if not m:
                 skipped += 1
+                outcomes.unreadable()  # a line it can't read: lost, not filtered
                 continue
 
             doc: dict = {

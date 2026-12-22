@@ -2023,14 +2023,15 @@ def _traced_search(client, index: str, body: dict) -> tuple[dict, list[str]]:
     except RuntimeError:
         raise  # no reply: _os_call says why
     except Exception as e:  # every shard failed: an error naming the field
-        if field not in str(e) + str(getattr(e, "info", "")) or not set(_TRACE_AGGS) & set(
+        # _os_call's ValueError carries the client's RequestError as its cause
+        info = getattr(e, "info", None) or getattr(e.__cause__, "info", None)
+        if field not in str(e) + str(info or "") or not set(_TRACE_AGGS) & set(
             body.get("aggs") or {}
         ):
             raise
-        info = getattr(e, "info", None)
-        causes = (
-            ((info or {}).get("error") or {}).get("root_cause") if isinstance(info, dict) else 0
-        )
+        error = (info.get("error") or {}) if isinstance(info, dict) else {}
+        failed = [f for f in error.get("failed_shards") or [] if isinstance(f, dict)]
+        causes = failed or [c for c in error.get("root_cause") or [] if isinstance(c, dict)]
         names = sorted({str(c.get("index") or "?") for c in causes or [{}]})
     if not names or not set(_TRACE_AGGS) & set(body.get("aggs") or {}):
         return result, []
@@ -2051,16 +2052,18 @@ def _closed(client, index: str) -> list[str] | None:
         return None
 
 
-def _searched_aggs(windowed: bool = False) -> dict:
+def _searched_aggs() -> dict:
     """One `global` aggregation, in the query's own request, over every record
     in the indices it searched (not only those the query matched): records per
-    index (and, for a window, those with no @timestamp, which it leaves out)
-    and per ingest, and those with no ingest. A search that finds nothing is
+    index (and those with no @timestamp, which a window leaves out, in
+    time_from/time_to or in the query itself) and per ingest, and those with
+    no ingest. A search that finds nothing is
     then traced through what it searched."""
     field = "vhir.ingest_audit_id"
-    indices: dict = {"terms": {"field": "_index", "size": _INGEST_AGG_CAP}}
-    if windowed:
-        indices["aggs"] = {"untimed": {"missing": {"field": "@timestamp"}}}
+    indices: dict = {
+        "terms": {"field": "_index", "size": _INGEST_AGG_CAP},
+        "aggs": {"untimed": {"missing": {"field": "@timestamp"}}},
+    }
     return {
         "searched": {
             "global": {},
@@ -2733,7 +2736,7 @@ def idx_search(
         "query": query_body,
         "sort": sort_body,
         "size": limit,
-        "aggs": _searched_aggs(bool(time_from or time_to)),
+        "aggs": _searched_aggs(),
     }
     if offset > 0:
         search_body["from"] = offset

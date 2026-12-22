@@ -8,7 +8,7 @@ from pathlib import Path
 
 from opensearchpy import OpenSearch
 
-from opensearch_mcp import ops
+from opensearch_mcp import ops, outcomes
 from opensearch_mcp.bulk import flush_bulk
 from opensearch_mcp.parse_memory import _plausible_time
 
@@ -117,8 +117,13 @@ def parse_wer_dir(
         except OSError as e:  # unreadable: named, never an ordinary skip
             ops.not_indexed(notes, wer_file, ops.Unreadable(str(e)))
             continue
-        except Exception:
+        except Exception:  # a report it can't read: lost to its step, not filtered
             skipped += 1
+            try:
+                lost = ops.file_marker(wer_file)
+            except ops.NoEntry:
+                lost = {}
+            outcomes.unreadable(step=next(iter(lost.values()), ""), index=index_name)
             continue
         try:
             step = ops.file_marker(wer_file)  # its step, before its records

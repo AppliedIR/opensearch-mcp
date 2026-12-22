@@ -477,11 +477,14 @@ def test_a_window_counts_the_records_it_left_out_for_having_no_event_time(os_):
         {"index": "case-x-mft-rd01", "records": 9, "untimed": 9}]  # fmt: skip
 
 
-def test_a_search_with_no_window_doesnt_ask_for_records_with_no_event_time(os_):
+@pytest.mark.parametrize("tool", sorted(NOTHING))
+def test_every_search_asks_for_records_with_no_event_time(os_, tool):
+    # a window can be in the query itself: idx_count and idx_aggregate have no other
     c, _ = os_
-    c.search.return_value = _nothing_found()
-    srv.idx_search(query="evil.exe", index=INDEX)
-    assert "aggs" not in c.search.call_args.kwargs["body"]["aggs"]["searched"]["aggs"]["indices"]
+    c.search.return_value = _nothing_found(OWN.get(tool))
+    NOTHING[tool]()
+    agg = c.search.call_args.kwargs["body"]["aggs"]["searched"]["aggs"]["indices"]
+    assert agg["aggs"] == {"untimed": {"missing": {"field": "@timestamp"}}}
 
 
 @pytest.mark.parametrize(

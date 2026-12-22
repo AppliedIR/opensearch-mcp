@@ -10,6 +10,7 @@ from pathlib import Path
 from dateutil import tz as dateutil_tz
 from opensearchpy import OpenSearch
 
+from opensearch_mcp import outcomes
 from opensearch_mcp.bulk import flush_bulk
 from opensearch_mcp.parse_csv import _copies
 from opensearch_mcp.winsplit import _split
@@ -127,6 +128,7 @@ def parse_w3c_log(
             values = line.strip().split()
             if len(values) != len(fields):
                 skipped += 1
+                outcomes.unreadable()  # a line it can't read: lost, not filtered
                 continue
             row = dict(zip(fields, values))
 
@@ -146,6 +148,7 @@ def parse_w3c_log(
                 else:
                     # Timezone unknown — skip entry (unreliable timestamp)
                     skipped += 1
+                    outcomes.unreadable()
                     if skipped == 1:
                         print(
                             "  w3c: skipping entries — timezone unknown, timestamps unreliable",
