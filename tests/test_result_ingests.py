@@ -258,6 +258,7 @@ def test_a_query_that_found_nothing_records_every_index_and_ingest_it_searched(o
         "ingests": [{"id": "opensearch-ex-1", "records": 9},
                     {"id": "opensearch-ex-2", "records": 3}],
         "ingests_overflow": 0, "ingests_missing": 1, "cap": srv._INGEST_AGG_CAP,
+        "closed": [],
     }  # fmt: skip
     assert "searched" not in json.dumps(resp)  # the reply is unchanged
     agg = c.search.call_args.kwargs["body"]["aggs"]["searched"]
@@ -376,3 +377,125 @@ def test_a_query_s_entry_stays_in_the_case_its_id_was_minted_for(os_, tmp_path, 
     assert entry["audit_id"] == resp["audit_id"] and entry["case_id"] == "case-a"
     assert (a / "extractions" / resp["audit_id"] / "response.json").exists()
     assert not (b / "audit" / "opensearch-mcp.jsonl").exists()
+
+
+@pytest.mark.parametrize("tool", sorted(NOTHING))
+def test_a_closed_index_a_search_left_out_is_recorded(os_, tool):
+    c, logged = os_
+    c.search.return_value = _nothing_found(OWN.get(tool))
+    c.cat.indices.side_effect = lambda **kw: (
+        [{"index": "case-x-mft-rd01", "status": "close"}]
+        if kw.get("expand_wildcards") == "closed"
+        else []
+    )
+    NOTHING[tool]()
+    assert logged[0]["params"]["searched"]["closed"] == ["case-x-mft-rd01"]
+
+
+@pytest.mark.parametrize("tool", sorted(NOTHING))
+def test_closed_indices_that_couldnt_be_read_are_recorded_as_unknown(os_, tool):
+    c, logged = os_
+    c.search.return_value = _nothing_found(OWN.get(tool))
+
+    def cat(**kw):
+        if kw.get("expand_wildcards") == "closed":
+            raise RuntimeError("no")
+        return []
+
+    c.cat.indices.side_effect = cat
+    NOTHING[tool]()
+    assert logged[0]["params"]["searched"]["closed"] is None
+
+
+TEXT_FAILURE = {"index": "case-x-old-rd01", "reason": {
+    "type": "illegal_argument_exception",
+    "reason": "Text fields are not optimised for operations that require per-document field "
+              "data like aggregations and sorting, so these operations are disabled by default. "
+              "Please use a keyword field instead. Alternatively, set fielddata=true on "
+              "[vhir.ingest_audit_id]"}}  # fmt: skip
+
+
+@pytest.mark.parametrize("tool", sorted(NOTHING))
+def test_an_index_that_keeps_the_ingest_id_as_text_is_searched_again_without_tracing(os_, tool):
+    # the aggregation on a text field fails that index's shards: the search
+    # would lose its hits there, so it runs again without the aggregations
+    c, logged = os_
+    failed = _nothing_found(OWN.get(tool))
+    failed["_shards"] = {"total": 3, "successful": 2, "skipped": 0, "failed": 1,
+                         "failures": [TEXT_FAILURE]}  # fmt: skip
+    again = {"_shards": SHARDS, "timed_out": False, "aggregations": OWN.get(tool) or {},
+             "hits": {"total": {"value": 0, "relation": "eq"}, "hits": []}}  # fmt: skip
+    c.search.side_effect = [failed, again]
+    resp = NOTHING[tool]()
+    assert not resp.get("partial"), resp  # the second answer, from every shard
+    first, second = (call.kwargs["body"] for call in c.search.call_args_list)
+    assert "searched" in first["aggs"]
+    assert not {"searched", "result_ingests", "result_ingests_missing"} & set(
+        second.get("aggs", {})
+    )
+    assert first["query"] == second["query"]
+    searched = logged[0]["params"]["searched"]
+    assert searched["untraceable"] == ["case-x-old-rd01"] and "indices" not in searched
+
+
+def test_a_request_that_failed_on_the_text_ingest_id_is_searched_again(os_):
+    c, logged = os_
+
+    class Failed(Exception):
+        info = {"error": {"root_cause": [TEXT_FAILURE]}}
+
+    again = {"_shards": SHARDS, "timed_out": False,
+             "hits": {"total": {"value": 2, "relation": "eq"},
+                      "hits": [_hit(1, "opensearch-ex-1"),
+                               _hit(2, "opensearch-ex-1")]}}  # fmt: skip
+    c.search.side_effect = [Failed("search_phase_execution_exception"), again]
+    resp = srv.idx_search(query="event.code:4624", index=INDEX)
+    assert resp["total"] == 2
+    assert logged[0]["params"]["searched"]["untraceable"] == ["case-x-old-rd01"]
+
+
+def test_an_unrelated_failure_isnt_searched_again(os_):
+    c, _ = os_
+    c.search.side_effect = [ValueError("boom")]
+    with pytest.raises(ValueError):
+        srv.idx_search(query="*", index=INDEX)
+    assert c.search.call_count == 1
+
+
+def test_a_window_counts_the_records_it_left_out_for_having_no_event_time(os_):
+    c, logged = os_
+    reply = _nothing_found()
+    reply["aggregations"]["searched"]["indices"]["buckets"] = [
+        {"key": "case-x-mft-rd01", "doc_count": 9, "untimed": {"doc_count": 9}}]  # fmt: skip
+    c.search.return_value = reply
+    srv.idx_search(
+        query="FileName:*.evtx", index=INDEX, time_from="2015-03-20", time_to="2015-03-25"
+    )
+    agg = c.search.call_args.kwargs["body"]["aggs"]["searched"]["aggs"]["indices"]
+    assert agg["aggs"] == {"untimed": {"missing": {"field": "@timestamp"}}}
+    assert logged[0]["params"]["searched"]["indices"] == [
+        {"index": "case-x-mft-rd01", "records": 9, "untimed": 9}]  # fmt: skip
+
+
+def test_a_search_with_no_window_doesnt_ask_for_records_with_no_event_time(os_):
+    c, _ = os_
+    c.search.return_value = _nothing_found()
+    srv.idx_search(query="evil.exe", index=INDEX)
+    assert "aggs" not in c.search.call_args.kwargs["body"]["aggs"]["searched"]["aggs"]["indices"]
+
+
+@pytest.mark.parametrize(
+    "reason, said",
+    [
+        ({"type": "illegal_argument_exception", "reason": None,
+          "caused_by": {"reason": "Text fields are not optimised"}},
+         "Text fields are not optimised"),
+        ({"type": "illegal_argument_exception"}, "illegal_argument_exception"),
+        (None, "no reason given"),
+    ],
+)  # fmt: skip
+def test_a_shard_failure_names_its_reason_never_none(reason, said):
+    failure = {"index": "case-x-old-rd01", "reason": reason}
+    result = {"_shards": {"total": 2, "successful": 1, "failed": 1, "failures": [failure]}}
+    warning = srv._shard_gap(result)["partial_warning"]
+    assert said in warning and "None" not in warning
