@@ -164,6 +164,7 @@ def slow_reader(tmp_path):
             data += got
         head, _, body = data.partition(b"\r\n\r\n")
         size = int(re.search(rb"(?i)content-length: *(\d+)", head).group(1))
+        body = bytearray(body)  # bytes would be copied whole at each of ~4,000 reads
         time.sleep(stall)  # nothing more is read: the sender blocks
         while len(body) < size and (got := conn.recv(1 << 20)):
             body += got

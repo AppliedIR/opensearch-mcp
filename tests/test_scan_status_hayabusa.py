@@ -15,6 +15,8 @@ import json
 import os
 import shutil
 import sys
+import time
+from pathlib import Path
 from unittest.mock import MagicMock
 
 import pytest
@@ -275,6 +277,10 @@ def test_a_launcher_record_for_a_pid_that_isnt_the_worker_is_failed(
     monkeypatch.delenv("VHIR_INGEST_RUN_ID", raising=False)
     other = subprocess.Popen(["sleep", "30"], env={"PATH": "/usr/bin:/bin"})
     try:
+        # until its exec ends its environ is empty, which reads as alive
+        environ, deadline = Path(f"/proc/{other.pid}/environ"), time.monotonic() + 10
+        while not environ.read_bytes() and time.monotonic() < deadline:
+            time.sleep(0.01)
         ingest_status.write_status(
             "c1", other.pid, "run-z", "running", [], {}, "2026-10-02T00:00:00Z"
         )
