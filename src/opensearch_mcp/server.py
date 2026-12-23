@@ -1973,6 +1973,10 @@ def _query_note(resp: dict, client, index: str, clause: dict) -> None:
 
 
 _INGEST_AGG_CAP = 1000
+# The ingests a search that found nothing lists: one host's triage is some 400 steps, so
+# a case of many hosts needs more than the ids kept on an entry; saved beside its reply.
+# With the aggregations beside it, still far below OpenSearch's 65,535 buckets a request
+_SEARCHED_INGEST_CAP = 10_000
 
 
 def _ingest_aggs() -> dict:
@@ -2069,7 +2073,7 @@ def _searched_aggs() -> dict:
             "global": {},
             "aggs": {
                 "indices": indices,
-                "ingests": {"terms": {"field": field, "size": _INGEST_AGG_CAP}},
+                "ingests": {"terms": {"field": field, "size": _SEARCHED_INGEST_CAP}},
                 "ingests_missing": {"missing": {"field": field}},
             },
         }
@@ -2112,12 +2116,37 @@ def _searched_params(result: dict, client=None, index: str = "", untraceable=())
         out["indices"], out["indices_overflow"] = terms("indices", "index")
         out["ingests"], out["ingests_overflow"] = terms("ingests", "id")
         out["ingests_missing"] = (agg.get("ingests_missing") or {}).get("doc_count")
-        out["cap"] = _INGEST_AGG_CAP
+        out["cap"] = _SEARCHED_INGEST_CAP
     if untraceable:
         out["untraceable"] = list(untraceable)
     if out["hits"] == 0:
         out["closed"] = _closed(client, index) if client is not None else None
     return {"searched": out}
+
+
+def _save_searched(folder: Path, entry: dict) -> Path | None:
+    """The ingests a search that found nothing searched, moved off its entry
+    into `searched.json` beside its reply: the entry keeps the file's path,
+    SHA-256 and count (`ingests_file`), so it stays small however many they
+    are. The file, or None when the entry lists none."""
+    import hashlib
+
+    params = entry.get("params") or {}
+    searched = params.get("searched") or {}
+    if not isinstance(searched.get("ingests"), list):
+        return None
+    rows = searched["ingests"]
+    data = json.dumps(rows, ensure_ascii=False).encode("utf-8")
+    path = folder / "searched.json"
+    path.write_bytes(data)
+    kept = {k: v for k, v in searched.items() if k != "ingests"}
+    kept["ingests_file"] = {
+        "path": str(path),
+        "sha256": hashlib.sha256(data).hexdigest(),
+        "count": len(rows),
+    }
+    entry["params"] = {**params, "searched": kept}
+    return path
 
 
 def _entry_case(res, queried: str, entry: dict) -> Path | None:
@@ -2383,10 +2412,11 @@ def _logged_query(
     """Write a query's audit entry, and save its response, as returned to the
     AI, beside it: `extractions/<audit id>/response.json`, its SHA-256 on the
     entry, so a quote of the response can be checked against what the AI was
-    given. Both go to the call's case (`res`, taken as it started:
-    `_call_case`). A query naming another case (`queried`, the tool's case_id)
-    says which case it read. Returns the response with its audit id; without
-    an entry, the response saying why, and nothing saved. Cut by `items` or
+    given; with the ingests searched, when it found nothing (_save_searched).
+    All go to the call's case (`res`, taken as it started: `_call_case`). A
+    query naming another case (`queried`, the tool's case_id) says which case it read.
+    Returns the response with its audit id; without an entry, the response saying why, and
+    nothing saved. Cut by `items` or
     `pages` (_fit_pages), whose notes give `narrow` as the way to ask for less; the ids in the
     entries of a list `entry_ids` names (_cut_to's ids), and each hit's _id and _index, whole."""
     import contextlib
@@ -2442,7 +2472,7 @@ def _logged_query(
         entry["params"] = {**entry.get("params", {}), **_hit_params(hits[:kept])}
     if records:  # the same, for entries other than hits
         entry["params"] = {**entry.get("params", {}), **records(kept)}
-    saved = None
+    saved = searched = None
     # Beside VHIR_AUDIT_DIR (not a case: made as needed), or in the case
     if root := _entry_case(res, queried, entry):
         try:
@@ -2454,6 +2484,7 @@ def _logged_query(
             shown = visible_surrogates(out)  # as the reply shows it (\udcxx)
             data = json.dumps(shown, ensure_ascii=False, default=str).encode("utf-8")
             (folder / "response.json").write_bytes(data)
+            searched = _save_searched(folder, entry)
             saved = {"path": str(folder / "response.json"),
                      "sha256": hashlib.sha256(data).hexdigest()}  # fmt: skip
         except OSError as e:
@@ -2466,6 +2497,8 @@ def _logged_query(
     if outcome.audit_id is None:
         if saved:  # an entry that wasn't written leaves no file of its own
             Path(saved["path"]).unlink(missing_ok=True)
+            if searched:
+                searched.unlink(missing_ok=True)
             with contextlib.suppress(OSError):  # gone with its case
                 Path(saved["path"]).parent.rmdir()
         return fit(outcome.note)[0]

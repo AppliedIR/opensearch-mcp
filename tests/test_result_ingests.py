@@ -257,14 +257,15 @@ def test_a_query_that_found_nothing_records_every_index_and_ingest_it_searched(o
         "indices_overflow": 0,
         "ingests": [{"id": "opensearch-ex-1", "records": 9},
                     {"id": "opensearch-ex-2", "records": 3}],
-        "ingests_overflow": 0, "ingests_missing": 1, "cap": srv._INGEST_AGG_CAP,
+        "ingests_overflow": 0, "ingests_missing": 1, "cap": srv._SEARCHED_INGEST_CAP,
         "closed": [],
     }  # fmt: skip
     assert "searched" not in json.dumps(resp)  # the reply is unchanged
     agg = c.search.call_args.kwargs["body"]["aggs"]["searched"]
     assert agg["global"] == {}  # every record in the indices, not only the matches
     assert agg["aggs"]["indices"]["terms"]["field"] == "_index"
-    assert agg["aggs"]["ingests"]["terms"]["field"] == "vhir.ingest_audit_id"
+    assert agg["aggs"]["ingests"]["terms"] == {"field": "vhir.ingest_audit_id", "size": 10_000}
+    assert agg["aggs"]["indices"]["terms"]["size"] == 1000
     assert agg["aggs"]["ingests_missing"] == {"missing": {"field": "vhir.ingest_audit_id"}}
 
 
@@ -341,6 +342,64 @@ def test_a_query_saves_its_response_as_returned_and_its_entry_holds_the_hash(
         "path": str(saved),
         "sha256": hashlib.sha256(saved.read_bytes()).hexdigest(),
     }
+
+
+def _real_case(tmp_path, monkeypatch):
+    from sift_common.audit import AuditWriter
+
+    case = tmp_path / "case"
+    (case / "audit").mkdir(parents=True)
+    monkeypatch.setattr(srv, "audit", AuditWriter("opensearch-mcp", audit_dir=str(case / "audit")))
+    return case
+
+
+@pytest.mark.parametrize("tool", sorted(NOTHING))
+def test_the_ingests_searched_are_saved_beside_the_reply_and_the_entry_stays_small(
+    os_, tool, tmp_path, monkeypatch
+):
+    import hashlib
+
+    c, _ = os_
+    case = _real_case(tmp_path, monkeypatch)
+    many = tuple((f"opensearch-ex-{i}", 1) for i in range(10_000))
+    c.search.return_value = _nothing_found(
+        OWN.get(tool), indices=(("case-x-evtx-rd01", 10_000),), ingests=many, missing=0
+    )
+    resp = NOTHING[tool]()
+    (line,) = (case / "audit" / "opensearch-mcp.jsonl").read_text().splitlines()
+    entry = json.loads(line)
+    searched = entry["params"]["searched"]
+    saved = case / "extractions" / resp["audit_id"] / "searched.json"
+    assert "ingests" not in searched and len(line) < 5000
+    assert searched["ingests_file"] == {
+        "path": str(saved),
+        "sha256": hashlib.sha256(saved.read_bytes()).hexdigest(),
+        "count": 10_000,
+    }
+    assert json.loads(saved.read_text()) == [{"id": k, "records": n} for k, n in many]
+    assert searched["ingests_overflow"] == 0 and searched["cap"] == 10_000
+
+
+def test_a_search_that_found_records_saves_no_list_of_ingests(os_, tmp_path, monkeypatch):
+    c, _ = os_
+    case = _real_case(tmp_path, monkeypatch)
+    c.search.return_value = {"_shards": SHARDS, "timed_out": False,
+                             "hits": {"total": {"value": 1, "relation": "eq"},
+                                      "hits": [_hit(1, "opensearch-ex-1")]}}  # fmt: skip
+    resp = srv.idx_search(query="*", index=INDEX)
+    folder = case / "extractions" / resp["audit_id"]
+    assert [p.name for p in folder.iterdir()] == ["response.json"]
+
+
+def test_an_entry_that_wasnt_written_leaves_no_list_of_ingests(os_, tmp_path, monkeypatch):
+    from sift_common.audit import AuditOutcome
+
+    c, _ = os_
+    case = _real_case(tmp_path, monkeypatch)
+    c.search.return_value = _nothing_found()
+    monkeypatch.setattr(srv.audit, "record", lambda **k: AuditOutcome("write_failed", detail="x"))
+    NOTHING["idx_search"]()
+    assert not list((case / "extractions").iterdir())
 
 
 def test_a_query_s_entry_stays_in_the_case_its_id_was_minted_for(os_, tmp_path, monkeypatch):
