@@ -667,7 +667,15 @@ def _registering(pv, case, real: str, t) -> Refused | None:
     return None
 
 
+# a query's saved reply: its records are indexed already, and its own fields aren't evidence
+REPLY_FIX = ("search the records the query returned, or filter its reply with run_command and "
+             "ingest the file that run wrote")  # fmt: skip
+
+
 def _gate_file(pv, case, case_dir, real: str, completed=None, held=None) -> list[dict]:
+    if query := pv.saved_reply_of(case, real):
+        raise Refused(real, f"it is {query}'s saved reply: ingesting it would index the "
+                      "reply's own fields as records", REPLY_FIX)  # fmt: skip
     p = place(real)
     at = {"realpath": real, "st_dev": p.get("st_dev"), "mnt_id": p.get("mnt_id")}
     t = pv.trace_file(case, real, None, **at)  # registered, or read through a mount

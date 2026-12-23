@@ -800,3 +800,77 @@ def test_the_status_reply_keeps_the_action_after_its_cut(case, tmp_path, monkeyp
     assert status["message"].startswith("Ingest failed: not ingested: " + HASHING.format(
         job="hash-0123456789abcdef", n=99999))  # fmt: skip
     assert status["message"].endswith(ops.REGISTER_FIX)
+
+
+def _filtered_reply(case: Path, tmp_path: Path, change=False) -> Path:
+    """A registered CSV, its ingest, a search returning a record of it with the
+    reply saved and recorded, then a jq run over that reply (changed first,
+    when `change`) writing a JSON file. The file jq wrote."""
+    source = tmp_path / "srv" / "autoruns.csv"
+    source.parent.mkdir()
+    source.write_text("name,path\nevil,C:\\evil.exe\n")
+    _register(case, source)
+    os_log = AuditWriter("opensearch-mcp", audit_dir=str(case / "audit"))
+    ing = os_log.log(tool="idx_ingest", params={"path": str(source)}, result_summary="ok",
+                     extra={"inputs": [ops.place(source)], "input_registered": [
+                         {"path": str(source.resolve()), "sha256": _sha(source)}]})  # fmt: skip
+    reply = case / "extractions" / "q-1" / "response.json"
+    reply.parent.mkdir()
+    reply.write_text(json.dumps({"total": 1, "results": [{"name": "evil"}]}))
+    doc = {"_index": "case-x-csv-0", "_id": "d1", "ingest_audit_id": ing,
+           "content_hash": "h1", "original_sha256": _sha(source)}  # fmt: skip
+    os_log.log(tool="idx_search", params={"query": "evil", "result_docs": [doc],
+               "result_ingests": [ing]}, result_summary="1 total",
+               extra={"response": {"path": str(reply), "sha256": _sha(reply)}})  # fmt: skip
+    if change:
+        reply.write_text(json.dumps({"total": 1, "results": [{"name": "other"}]}))
+    out = case / "extractions" / "rc-2" / "out.json"
+    out.parent.mkdir()
+    out.write_text('{"name": "evil"}\n')
+    AuditWriter("sift-mcp", audit_dir=str(case / "audit")).log(
+        tool="run_command", params={"command": f"jq .results[] {reply}"},
+        result_summary={"exit_code": 0, "output_files": [str(out)]},
+        extra={"inputs": [{**ops.place(reply), "sha256": _sha(reply)}],
+               "outputs": [_output(out, _sha(out))]},
+    )  # fmt: skip
+    return out
+
+
+def test_a_file_filtered_from_a_searchs_saved_reply_is_ingested(case, tmp_path, monkeypatch):
+    out = _filtered_reply(case, tmp_path)
+    code, parsed = _json(monkeypatch, out)
+    assert (code, parsed) == (0, ["out.json"]), _refusals(case)
+
+
+def test_a_file_filtered_from_a_changed_reply_is_refused_naming_the_query(
+    case, tmp_path, monkeypatch
+):
+    out = _filtered_reply(case, tmp_path, change=True)
+    code, parsed = _json(monkeypatch, out)
+    assert code != 0 and parsed == []
+    (refusal,) = _refusals(case)
+    assert "run the query again" in json.dumps(refusal), refusal
+
+
+def test_a_searchs_saved_reply_itself_is_refused_naming_the_query(case, tmp_path, monkeypatch):
+    """The reply is the query's answer: its records are indexed already, and
+    its own fields (total, page_note, enrichment) aren't evidence."""
+    _filtered_reply(case, tmp_path)
+    reply = case / "extractions" / "q-1" / "response.json"
+    code, parsed = _json(monkeypatch, reply)
+    assert code != 0 and parsed == []
+    (refusal,) = _refusals(case)
+    said = json.dumps(refusal)
+    assert "saved reply" in said and "filter its reply with run_command" in said, refusal
+
+
+def test_a_file_named_response_json_that_no_query_saved_is_gated_as_any_file(
+    case, tmp_path, monkeypatch
+):
+    """The reply is known by the query's record, not by its name."""
+    source = tmp_path / "srv" / "response.json"
+    source.parent.mkdir()
+    source.write_text('{"name": "evil"}\n')
+    _register(case, source)
+    code, parsed = _json(monkeypatch, source)
+    assert (code, parsed) == (0, ["response.json"]), _refusals(case)
