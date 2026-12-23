@@ -93,7 +93,8 @@ def test_the_dates_rule_comes_before_the_strings_rule_and_both_copy():
     named = {k: v for e in rules for k, v in e.items()}
     dates, strings = named[DATES], named[STRINGS]
     assert dates["match_mapping_type"] == "date"
-    assert dates["mapping"] == {"type": "date", "copy_to": [ALL, DATES_ALL]}
+    # keyword: as a date, a field refuses each later record whose value is none
+    assert dates["mapping"] == {**kw(8191), "copy_to": [ALL, DATES_ALL]}
     assert strings["mapping"] == {**kw(8191), "copy_to": ALL}
 
 
@@ -306,9 +307,10 @@ SID_PUT = {"properties": {"winlog": {"properties": {
     "user": {"properties": {"identifier": {"type": "keyword"}}}}}}}  # fmt: skip
 
 
-def _after_upgrade(limit: int) -> dict:
-    """An evtx index made by this template: the dates rule at [0], the strings
-    rule (at `limit`) at [1], both copying to the catch-all."""
+def _after_upgrade(limit: int, dates_as: dict | None = None) -> dict:
+    """An evtx index made by this template: the dates rule at [0] (0.6.6.3's,
+    with `dates_as` {"type": "date"}), the strings rule (at `limit`) at [1],
+    both copying to the catch-all."""
     index = _index_064()
     for f in ("Payload", "Details", "ContextInfo"):
         index["mappings"]["properties"]["winlog"]["properties"]["event_data"]["properties"][f] = {
@@ -320,8 +322,9 @@ def _after_upgrade(limit: int) -> dict:
     index["mappings"]["properties"]["winlog"]["properties"]["event_data_dates_all"] = DATES_MAP
     strings = rule(limit)
     strings[STRINGS]["mapping"]["copy_to"] = ALL
+    mapped = {**(dates_as or kw(8191)), "copy_to": [ALL, DATES_ALL]}
     dates = {DATES: {"path_match": "winlog.event_data.*", "match_mapping_type": "date",
-                     "mapping": {"type": "date", "copy_to": [ALL, DATES_ALL]}}}  # fmt: skip
+                     "mapping": mapped}}  # fmt: skip
     index["mappings"]["dynamic_templates"] = [dates, strings]
     return index
 
@@ -370,6 +373,32 @@ def test_the_patch_raises_an_indexs_own_rule_then_maps_the_header_sid_and_table_
         assert "event_data_dates_all" not in json.dumps(put)
     client.indices.put_settings.assert_not_called()
     assert result["patched"][IDX][-len(tail) - 1 :] == [STRINGS, *tail]
+
+
+def test_the_patch_lets_an_index_that_mapped_a_date_by_guess_take_the_records_it_refused():
+    """0.6.6.3's dates rule mapped an event-data field date from its first
+    value, and every later record whose value there was text was refused."""
+    index = _after_upgrade(8191, {"type": "date"})
+    ed = index["mappings"]["properties"]["winlog"]["properties"]["event_data"]["properties"]
+    was = {"type": "date", "copy_to": [ALL, DATES_ALL]}
+    ed["param1"] = was
+    ed["Data"]["properties"]["When"] = was
+    ed["param2"] = {**was, "ignore_malformed": True}  # already patched
+    cluster = _Cluster({IDX: index})
+    result = mappings.patch_evtx_indices(cluster.client())
+    rules = next(p["dynamic_templates"] for p in cluster.to(IDX) if "dynamic_templates" in p)
+    assert rules == [*NARROW, *_after_upgrade(8191)["mappings"]["dynamic_templates"], UD]
+    fixed = {**was, "ignore_malformed": True}
+    puts = [p["properties"]["winlog"]["properties"].get("event_data", {}).get("properties", {})
+            for p in cluster.to(IDX) if "winlog" in p.get("properties", {})]  # fmt: skip
+    assert [p for p in puts if "param1" in p] == [
+        {"param1": fixed, "Data": {"properties": {"When": fixed}}}
+    ]
+    assert result["failed"] == []
+    assert {DATES, "winlog.event_data.param1", "winlog.event_data.Data.When"} <= set(
+        result["patched"][IDX]
+    )
+    assert "winlog.event_data.param2" not in result["patched"][IDX]
 
 
 # --- (e) What parse_evtx writes ------------------------------------------------
