@@ -703,6 +703,7 @@ def patch_flattened_indices(
 
 _EVENT_DATA = "winlog.event_data"
 _EVTX_RULE = "winlog_event_data_strings"
+_DATES_RULE = "winlog_event_data_dates"
 _UD_RULE = "winlog_user_data_strings"
 # the SACL companions' own rules and the raw tokens' rule (D1: no copy_to),
 # first so a companion or a raw token never falls to the event-data catch-all
@@ -1020,6 +1021,36 @@ def _raised_rule(entry: dict, rule: int) -> dict:
     return {_EVTX_RULE: {**body, "mapping": {**body["mapping"], "ignore_above": rule}}}
 
 
+def _strict_dates(props: dict, prefix: str) -> dict[str, dict]:
+    """The event-data fields under `prefix` an index mapped as dates, from a
+    value that read as one, each with ignore_malformed set: a later value that
+    is no date otherwise refuses its whole record. {dotted path: mapping}."""
+    out: dict[str, dict] = {}
+    for name, m in props.items():
+        if not isinstance(m, dict):
+            continue
+        path = f"{prefix}.{name}"
+        if m.get("type") == "date" and m.get("ignore_malformed") is not True:
+            out[path] = {**m, "ignore_malformed": True}
+        if isinstance(m.get("properties"), dict):
+            out.update(_strict_dates(m["properties"], path))
+    return out
+
+
+def _keyword_dates(entry: dict, rule: int) -> dict:
+    """An index's own dates rule, mapping a new field keyword as the template's
+    does; its copy_to stays the index's."""
+    body = entry[_DATES_RULE]
+    mapping = {**body["mapping"], "type": "keyword", "ignore_above": rule}
+    return {_DATES_RULE: {**body, "mapping": mapping}}
+
+
+def _maps_dates(entry) -> bool:
+    """Whether a dynamic rule is the dates rule, still mapping a field date."""
+    body = entry.get(_DATES_RULE) if isinstance(entry, dict) else None
+    return isinstance(body, dict) and (body.get("mapping") or {}).get("type") == "date"
+
+
 def patch_evtx_indices(client, audit=None, limit=dict, mark_cut=False) -> dict[str, Any]:
     """Raise every open evtx index's limits, rules and fields to the template's.
 
@@ -1037,7 +1068,9 @@ def patch_evtx_indices(client, audit=None, limit=dict, mark_cut=False) -> dict[s
     value too long to index otherwise refuses its whole record), and sets
     ignore_malformed on every ip field the index maps without it where the
     template sets it (a value that is no address otherwise refuses its whole
-    record), each logged "updated" once the put succeeds. The first put also adds the template's
+    record), and on every event-data field the index mapped as a date, each
+    logged "updated" once the put succeeds. The first put also makes the
+    index's own dates rule map a new field keyword, and adds the template's
     user-data rule to an index whose rules lack it, last, and the SACL
     companions' and raw tokens' rules it lacks, first: a field an index already
     maps keeps its mapping. A refused SID put is named with its field, a refused field or
@@ -1077,6 +1110,9 @@ def patch_evtx_indices(client, audit=None, limit=dict, mark_cut=False) -> dict[s
         rule_low = _low_rule(rules, rule) is not None
         if rule_low:  # the index's own rule, only its limit raised
             raised = [_raised_rule(e, rule) if _EVTX_RULE in e else e for e in rules]
+        dates_rule = any(_maps_dates(e) for e in rules)
+        if dates_rule:
+            raised = [_keyword_dates(e, rule) if _maps_dates(e) else e for e in raised]
         ud_missing = not any(isinstance(e, dict) and _UD_RULE in e for e in rules)
         if ud_missing:
             raised = [*raised, ud]
@@ -1098,6 +1134,9 @@ def patch_evtx_indices(client, audit=None, limit=dict, mark_cut=False) -> dict[s
             if made:
                 capped[field] = upd
                 changes += made
+        for field, upd in _strict_dates(_event_data(mapping), _EVENT_DATA).items():
+            capped[field] = upd
+            changes.append(f"{field} ignore_malformed false→true")
         if not props and raised == rules and not sid_missing and not missing and not capped:
             results["unchanged"].append(index)
             continue
@@ -1112,10 +1151,11 @@ def patch_evtx_indices(client, audit=None, limit=dict, mark_cut=False) -> dict[s
             try:
                 client.indices.put_mapping(index=index, body=put, **limited())
                 patched += sorted(low) + ([_EVTX_RULE] if rule_low else [])
+                patched += [_DATES_RULE] if dates_rule else []
                 patched += [next(iter(e)) for e in sacl_missing]
                 patched += [_UD_RULE] if ud_missing else []
                 given |= {"event-data limits"} if props or rule_low else set()
-                given |= {"rules"} if sacl_missing or ud_missing else set()
+                given |= {"rules"} if sacl_missing or ud_missing or dates_rule else set()
             except Exception as e:  # one index's refusal doesn't stop the others
                 logger.warning("patch_evtx_indices: %s failed: %s", index, e)
                 results["failed"].append(limited.failed(index, e, mark_cut))
@@ -1148,7 +1188,7 @@ def patch_evtx_indices(client, audit=None, limit=dict, mark_cut=False) -> dict[s
                 )
                 patched += list(capped)
                 given |= {
-                    "keyword limits" if fields[f].get("type") == "keyword" else "ignore_malformed"
+                    "keyword limits" if capped[f].get("type") == "keyword" else "ignore_malformed"
                     for f in capped
                 }
                 for change in changes:
