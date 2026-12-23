@@ -11,7 +11,7 @@ from evtx import PyEvtxParser
 from opensearchpy import OpenSearch
 from sift_common import visible_surrogates as _visible_surrogates
 
-from opensearch_mcp import __version__
+from opensearch_mcp import __version__, outcomes
 from opensearch_mcp.bulk import flush_bulk
 from opensearch_mcp.normalize import normalize_event
 from opensearch_mcp.write_context import HEADER_SID_KEY
@@ -119,6 +119,7 @@ def parse_and_index(
             _normalise_data(doc)
         except (json.JSONDecodeError, KeyError, RuntimeError):
             skipped += 1
+            outcomes.unreadable()  # a record it can't read: lost, not filtered
             continue
 
         # host.id stamping (v1 host-identity).

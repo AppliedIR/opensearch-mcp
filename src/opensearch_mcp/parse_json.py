@@ -9,6 +9,7 @@ from pathlib import Path
 
 from opensearchpy import OpenSearch
 
+from opensearch_mcp import outcomes
 from opensearch_mcp.bulk import OLD_RID_KEY, flush_bulk
 from opensearch_mcp.parse_csv import _doc_id
 from opensearch_mcp.paths import (
@@ -120,6 +121,7 @@ def _iter_json_records(path: Path, fmt: str):
                 try:
                     yield json.loads(line)
                 except json.JSONDecodeError:
+                    outcomes.unreadable()  # a line it can't read: lost
                     print(
                         f"WARNING: Malformed JSON at {path.name}:{lineno}",
                         file=sys.stderr,

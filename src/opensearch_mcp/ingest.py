@@ -12,7 +12,7 @@ from pathlib import Path
 from opensearchpy import OpenSearch
 from sift_common.audit import AuditWriter
 
-from opensearch_mcp import __version__, ops
+from opensearch_mcp import __version__, ops, outcomes
 from opensearch_mcp import write_context as wc
 from opensearch_mcp.discover import DiscoveredHost, scan_triage_directory
 from opensearch_mcp.ingest_counts import stored_counts
@@ -781,6 +781,7 @@ def _ingest_hosts(
                         rel_path = relative_evidence_path(evtx_file, host.volume_root)
                         cut = "; ".join(evtx_truncation(evtx_file))
                         if cut:  # its readable records are still indexed below
+                            outcomes.incomplete(f"truncated: {cut}", step=aid, index=index_name)
                             truncated = host_result.evtx_dropped.setdefault("truncated", [])
                             truncated.append(f"{evtx_file.name}: {cut}")
                             if evtx_status:
@@ -1059,6 +1060,8 @@ def _ingest_hosts(
                         )
                 ar.indexed = cnt
                 ar.not_read = unread
+                if unread:  # files of the artifact its tool never read: their records lost
+                    outcomes.incomplete(f"{len(unread)} not read", step=aid, index=index_name)
                 ar.skipped = sk
                 ar.bulk_failed = bf
                 _write_ingest_manifest(
@@ -1243,6 +1246,8 @@ def _ingest_plaso_volume(
                 pinfo, host.volume_root, host.os, zone, host.timezone_source, zone_note
             )
             ar.not_read += unread
+            if unread:  # parts of the source plaso never read: their records lost
+                outcomes.incomplete(f"{len(unread)} not read", step=aid, index=index_name)
             notes.append(note)
             ops.later(
                 audit,

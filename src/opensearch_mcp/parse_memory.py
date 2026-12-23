@@ -545,8 +545,8 @@ def ingest_memory(
         stamped = aid or ingest_audit_id
         counts = stored_counts(client, index_name, stamped) if stamped else {}
         results[plugin].update(counts)
-        if aid and bf:  # rejected records: a later fact about the plugin's step
-            ops.later(audit, aid, tool, f"{count} indexed, {bf} bulk failed",
+        if aid:  # what became of its records: a later fact about the plugin's step
+            ops.later(audit, aid, tool, f"{count} indexed" + (f", {bf} bulk failed" if bf else ""),
                       {**params, "bulk_failed": bf})  # fmt: skip
 
         if on_progress:

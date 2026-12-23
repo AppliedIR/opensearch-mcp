@@ -14,6 +14,7 @@ from pathlib import Path
 
 from opensearchpy import OpenSearch
 
+from opensearch_mcp import outcomes
 from opensearch_mcp.bulk import flush_bulk
 from opensearch_mcp.parse_csv import _doc_id
 
@@ -148,6 +149,7 @@ def _ingest_jsonl(
             try:
                 record = json.loads(line)
             except json.JSONDecodeError:
+                outcomes.unreadable()  # a line it can't read: lost
                 continue
 
             if prefix:  # message too: filestat's starts with OS:<the file's full path>

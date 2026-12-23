@@ -9,7 +9,7 @@ from pathlib import Path
 import defusedxml.ElementTree as ET
 from opensearchpy import OpenSearch
 
-from opensearch_mcp import ops
+from opensearch_mcp import ops, outcomes
 from opensearch_mcp.bulk import flush_bulk
 from opensearch_mcp.winsplit import _argv, _split
 
@@ -164,13 +164,14 @@ def parse_tasks_dir(
         if not task_file.is_file():
             continue
         doc = parse_task_xml(task_file)
-        if doc is None:
-            skipped += 1
-            continue
         try:
             step = ops.file_marker(task_file)  # its step, before its records
         except ops.NoEntry as e:
             ops.not_indexed(notes, task_file, e)
+            continue
+        if doc is None:  # a task it can't read: lost to its step, not filtered
+            skipped += 1
+            outcomes.unreadable(step=next(iter(step.values()), ""), index=index_name)
             continue
 
         # Convert local timestamp to UTC

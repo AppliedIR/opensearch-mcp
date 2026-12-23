@@ -1751,7 +1751,13 @@ def _gap_parts(result: dict, case: str = "") -> tuple[list[str], dict]:
         index = str(f.get("index") or "?")  # a node's failure has none
         if index in names:
             continue
-        reason = str((f.get("reason") or {}).get("reason", ""))
+        cause = f.get("reason") if isinstance(f.get("reason"), dict) else {}
+        reason = str(
+            cause.get("reason")
+            or (cause.get("caused_by") or {}).get("reason")
+            or cause.get("type")
+            or "no reason given"
+        )
         names.append(index)
         why.append(f"{index}: {reason.split('. ')[0][:200]}{_repair(reason, case, index)}")
     parts = []
@@ -1967,6 +1973,10 @@ def _query_note(resp: dict, client, index: str, clause: dict) -> None:
 
 
 _INGEST_AGG_CAP = 1000
+# The ingests a search that found nothing lists: one host's triage is some 400 steps, so
+# a case of many hosts needs more than the ids kept on an entry; saved beside its reply.
+# With the aggregations beside it, still far below OpenSearch's 65,535 buckets a request
+_SEARCHED_INGEST_CAP = 10_000
 
 
 def _ingest_aggs() -> dict:
@@ -1998,6 +2008,145 @@ def _ingest_params(result: dict) -> dict:
         out["result_ingests_overflow"] = overflow
         out["result_ingests_cap"] = _INGEST_AGG_CAP
     return out
+
+
+# The aggregations on vhir.ingest_audit_id that record which ingests a query read
+_TRACE_AGGS = ("searched", "result_ingests", "result_ingests_missing")
+
+
+def _traced_search(client, index: str, body: dict) -> tuple[dict, list[str]]:
+    """The search, and the indices it couldn't trace. An index that keeps
+    vhir.ingest_audit_id as text (hand-made or reindexed) fails the aggregations
+    on it, on its shards or in the whole request: then the same search again
+    without them, so its answer never depends on them. One request otherwise."""
+    field = "vhir.ingest_audit_id"
+    try:
+        result = _os_call(client.search, index=index, body=body)
+        failures = (result.get("_shards") or {}).get("failures") or []
+        names = sorted({str(f.get("index") or "?") for f in failures if field in str(f)})
+    except RuntimeError:
+        raise  # no reply: _os_call says why
+    except Exception as e:  # every shard failed: an error naming the field
+        # _os_call's ValueError carries the client's RequestError as its cause
+        info = getattr(e, "info", None) or getattr(e.__cause__, "info", None)
+        if field not in str(e) + str(info or "") or not set(_TRACE_AGGS) & set(
+            body.get("aggs") or {}
+        ):
+            raise
+        error = (info.get("error") or {}) if isinstance(info, dict) else {}
+        failed = [f for f in error.get("failed_shards") or [] if isinstance(f, dict)]
+        causes = failed or [c for c in error.get("root_cause") or [] if isinstance(c, dict)]
+        names = sorted({str(c.get("index") or "?") for c in causes or [{}]})
+    if not names or not set(_TRACE_AGGS) & set(body.get("aggs") or {}):
+        return result, []
+    aggs = {k: v for k, v in body["aggs"].items() if k not in _TRACE_AGGS}
+    again = {k: v for k, v in body.items() if k != "aggs"} | ({"aggs": aggs} if aggs else {})
+    return _os_call(client.search, index=index, body=again), names
+
+
+def _closed(client, index: str) -> list[str] | None:
+    """The closed indices `index` names, which a search leaves out without a
+    word; None when that couldn't be read."""
+    try:
+        rows = client.cat.indices(
+            index=index, format="json", h="index,status", expand_wildcards="closed"
+        )
+        return sorted(r["index"] for r in rows or [] if r.get("status") == "close")
+    except Exception:
+        return None
+
+
+def _searched_aggs() -> dict:
+    """One `global` aggregation, in the query's own request, over every record
+    in the indices it searched (not only those the query matched): records per
+    index (and those with no @timestamp, which a window leaves out, in
+    time_from/time_to or in the query itself) and per ingest, and those with
+    no ingest. A search that finds nothing is
+    then traced through what it searched."""
+    field = "vhir.ingest_audit_id"
+    indices: dict = {
+        "terms": {"field": "_index", "size": _INGEST_AGG_CAP},
+        "aggs": {"untimed": {"missing": {"field": "@timestamp"}}},
+    }
+    return {
+        "searched": {
+            "global": {},
+            "aggs": {
+                "indices": indices,
+                "ingests": {"terms": {"field": field, "size": _SEARCHED_INGEST_CAP}},
+                "ingests_missing": {"missing": {"field": field}},
+            },
+        }
+    }
+
+
+def _searched_params(result: dict, client=None, index: str = "", untraceable=()) -> dict:
+    """The audit params from `_searched_aggs` and the reply's own counts: how
+    many records matched and whether every shard answered; when none matched,
+    every index and ingest searched, with their records (and those with no
+    @timestamp, for a window), those with no ingest and those past the cap, the
+    closed indices it left out, and the indices it couldn't trace. A part left
+    out reads as not searched."""
+    shards = result.get("_shards") or {}
+    total = (result.get("hits") or {}).get("total") or {}
+    out: dict = {
+        "v": 1,
+        "hits": total.get("value"),
+        "hits_relation": total.get("relation"),
+        "shards": {k: shards.get(k) for k in ("total", "successful", "skipped", "failed")},
+        "timed_out": result.get("timed_out"),
+    }
+    agg = (result.get("aggregations") or {}).get("searched")
+    if out["hits"] == 0 and isinstance(agg, dict):
+
+        def terms(name: str, key: str) -> tuple[list, int | None]:
+            got = agg.get(name) or {}
+            rows = [
+                {
+                    key: b["key"],
+                    "records": b.get("doc_count"),
+                    **({"untimed": b["untimed"].get("doc_count")} if "untimed" in b else {}),
+                }
+                for b in got.get("buckets", [])
+                if isinstance(b.get("key"), str) and b["key"]
+            ]
+            return rows, got.get("sum_other_doc_count")
+
+        out["records"] = agg.get("doc_count")
+        out["indices"], out["indices_overflow"] = terms("indices", "index")
+        out["ingests"], out["ingests_overflow"] = terms("ingests", "id")
+        out["ingests_missing"] = (agg.get("ingests_missing") or {}).get("doc_count")
+        out["cap"] = _SEARCHED_INGEST_CAP
+    if untraceable:
+        out["untraceable"] = list(untraceable)
+    if out["hits"] == 0:
+        out["closed"] = _closed(client, index) if client is not None else None
+    return {"searched": out}
+
+
+def _save_searched(folder: Path, entry: dict) -> Path | None:
+    """The ingests a search that found nothing searched, moved off its entry
+    into `searched.json` beside its reply: the entry keeps the file's path,
+    SHA-256 and count (`ingests_file`), so it stays small however many they
+    are. The file, or None when the entry lists none."""
+    import hashlib
+
+    params = entry.get("params") or {}
+    searched = params.get("searched") or {}
+    if not isinstance(searched.get("ingests"), list):
+        return None
+    rows = searched["ingests"]
+    data = json.dumps(rows, ensure_ascii=False).encode("utf-8")
+    path = folder / "searched.json"
+    path.write_bytes(data)
+    kept = {k: v for k, v in searched.items() if k != "ingests"}
+    kept["ingests_file"] = {
+        "path": str(path),
+        "sha256": hashlib.sha256(data).hexdigest(),
+        "count": len(rows),
+    }
+    entry["params"] = {**params, "searched": kept}
+    return path
 
 
 def _entry_case(res, queried: str, entry: dict) -> Path | None:
@@ -2263,10 +2412,11 @@ def _logged_query(
     """Write a query's audit entry, and save its response, as returned to the
     AI, beside it: `extractions/<audit id>/response.json`, its SHA-256 on the
     entry, so a quote of the response can be checked against what the AI was
-    given. Both go to the call's case (`res`, taken as it started:
-    `_call_case`). A query naming another case (`queried`, the tool's case_id)
-    says which case it read. Returns the response with its audit id; without
-    an entry, the response saying why, and nothing saved. Cut by `items` or
+    given; with the ingests searched, when it found nothing (_save_searched).
+    All go to the call's case (`res`, taken as it started: `_call_case`). A
+    query naming another case (`queried`, the tool's case_id) says which case it read.
+    Returns the response with its audit id; without an entry, the response saying why, and
+    nothing saved. Cut by `items` or
     `pages` (_fit_pages), whose notes give `narrow` as the way to ask for less; the ids in the
     entries of a list `entry_ids` names (_cut_to's ids), and each hit's _id and _index, whole."""
     import contextlib
@@ -2322,7 +2472,7 @@ def _logged_query(
         entry["params"] = {**entry.get("params", {}), **_hit_params(hits[:kept])}
     if records:  # the same, for entries other than hits
         entry["params"] = {**entry.get("params", {}), **records(kept)}
-    saved = None
+    saved = searched = None
     # Beside VHIR_AUDIT_DIR (not a case: made as needed), or in the case
     if root := _entry_case(res, queried, entry):
         try:
@@ -2334,6 +2484,7 @@ def _logged_query(
             shown = visible_surrogates(out)  # as the reply shows it (\udcxx)
             data = json.dumps(shown, ensure_ascii=False, default=str).encode("utf-8")
             (folder / "response.json").write_bytes(data)
+            searched = _save_searched(folder, entry)
             saved = {"path": str(folder / "response.json"),
                      "sha256": hashlib.sha256(data).hexdigest()}  # fmt: skip
         except OSError as e:
@@ -2346,6 +2497,8 @@ def _logged_query(
     if outcome.audit_id is None:
         if saved:  # an entry that wasn't written leaves no file of its own
             Path(saved["path"]).unlink(missing_ok=True)
+            if searched:
+                searched.unlink(missing_ok=True)
             with contextlib.suppress(OSError):  # gone with its case
                 Path(saved["path"]).parent.rmdir()
         return fit(outcome.note)[0]
@@ -2616,15 +2769,12 @@ def idx_search(
         "query": query_body,
         "sort": sort_body,
         "size": limit,
+        "aggs": _searched_aggs(),
     }
     if offset > 0:
         search_body["from"] = offset
 
-    result = _os_call(
-        client.search,
-        index=index,
-        body=search_body,
-    )
+    result, untraceable = _traced_search(client, index, search_body)
     if err := _no_index_matched(result, index, "idx_search", params, res, case_id):
         return err
 
@@ -2695,7 +2845,7 @@ def idx_search(
         docs=("results",),
         offset=offset,
         hits=result["hits"]["hits"],
-        params=params,
+        params={**params, **_searched_params(result, client, index, untraceable)},
         result_summary=f"{total} total, {len(docs)} returned",
     )
 
@@ -2728,12 +2878,12 @@ def idx_count(
         return {"error": err}
     # a search of no records, so the same request records the ingests counted
     clause = _query_clause(query)
-    result = _os_call(
-        client.search,
-        index=index,
-        body={
+    result, untraceable = _traced_search(
+        client,
+        index,
+        {
             "query": clause,
-            "aggs": _ingest_aggs(),
+            "aggs": {**_ingest_aggs(), **_searched_aggs()},
             "size": 0,
             "track_total_hits": True,
         },
@@ -2751,7 +2901,11 @@ def idx_count(
         res,
         tool="idx_count",
         queried=case_id,
-        params={**params, **_ingest_params(result)},
+        params={
+            **params,
+            **_ingest_params(result),
+            **_searched_params(result, client, index, untraceable),
+        },
         result_summary=f"count={count}",
     )
 
@@ -2793,12 +2947,16 @@ def idx_aggregate(
         return _refused(refusal["error"], "idx_aggregate", params, res, case_id)
 
     clause = _query_clause(query)
-    result = _os_call(
-        client.search,
-        index=index,
-        body={
+    result, untraceable = _traced_search(
+        client,
+        index,
+        {
             "query": clause,
-            "aggs": {"agg": {"terms": {"field": field, "size": limit}}, **_ingest_aggs()},
+            "aggs": {
+                "agg": {"terms": {"field": field, "size": limit}},
+                **_ingest_aggs(),
+                **_searched_aggs(),
+            },
             "size": 0,
             "track_total_hits": True,  # total_docs is reported; otherwise it stops at 10,000
         },
@@ -2827,7 +2985,11 @@ def idx_aggregate(
         tool="idx_aggregate",
         queried=case_id,
         items="buckets",
-        params={**params, **_ingest_params(result)},
+        params={
+            **params,
+            **_ingest_params(result),
+            **_searched_params(result, client, index, untraceable),
+        },
         result_summary=f"{len(buckets)} buckets",
     )
 

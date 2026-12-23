@@ -9,6 +9,7 @@ from pathlib import Path
 
 from opensearchpy import OpenSearch
 
+from opensearch_mcp import outcomes
 from opensearch_mcp.bulk import flush_bulk
 
 _SSH_LINE = re.compile(r"^(\d{4}-\d{2}-\d{2}\s+[\d:.]+)\s+sshd[:\[]\s*(.+)")
@@ -212,6 +213,7 @@ def parse_ssh_log(
 
         if unread:
             skipped += unread
+            outcomes.unreadable(unread, step=next(iter(step.values()), ""), index=index_name)
             if notes is not None:
                 notes.append(
                     f"{rel}: {unread} of {lines} line(s) not in a known sshd log format, "

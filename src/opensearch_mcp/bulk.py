@@ -257,6 +257,9 @@ def flush_bulk(
     if depth_limit and actions:
         actions, refused = _refuse_too_deep(client, actions)
     success, failed = _flush_with_retry(client, actions, attempt=0)
+    from opensearch_mcp import outcomes
+
+    outcomes.written(client, sent, failed + refused)  # each step's, for its outcome
     return success, failed + refused
 
 

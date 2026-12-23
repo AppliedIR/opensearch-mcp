@@ -243,6 +243,9 @@ def read_step(
     )
     if not aid:
         raise NoEntry(NO_ENTRY)
+    from opensearch_mcp import outcomes
+
+    outcomes.into(aid, str(params.get("index_name") or params.get("index") or ""))
     return aid, sha
 
 
@@ -256,9 +259,18 @@ def later(
     inputs: list[dict] | None = None,
 ) -> str:
     """A later fact about step ``about``, as an entry of its own (with the
-    inputs the step turned out to read, when only its tool knew them)."""
+    inputs the step turned out to read, when only its tool knew them). For a
+    step whose records were written on this run, or that failed, it is its
+    outcome too: ``params.outcome`` says what became of its records."""
+    from opensearch_mcp import outcomes
+
+    params = dict(params or {})
+    failed = str(summary) if str(summary).startswith("FAILED") else ""
+    if outcomes.tallied(about) or failed:
+        index = str(params.get("index") or params.get("index_name") or "")
+        params["outcome"] = outcomes.outcome(about, failed, index)
     return write(
-        audit, tool, params=params or {}, summary=summary, about=about, extra=extra, inputs=inputs
+        audit, tool, params=params, summary=summary, about=about, extra=extra, inputs=inputs
     )
 
 
@@ -271,12 +283,20 @@ _tls = threading.local()
 @contextlib.contextmanager
 def recording(audit, case_dir, tool: str, params: dict):
     """Steps written inside the block go to ``audit`` as ``tool``."""
-    prev = getattr(_tls, "rec", None)
-    _tls.rec = (audit, case_dir, tool, params)
+    prev, marked = getattr(_tls, "rec", None), getattr(_tls, "marked", None)
+    _tls.rec, _tls.marked = (audit, case_dir, tool, params), []
+    failed = ""
     try:
         yield
+    except BaseException as e:
+        failed = f"FAILED: {e}"[:300]
+        raise
     finally:
-        _tls.rec = prev
+        steps = _tls.marked
+        _tls.rec, _tls.marked = prev, marked
+        for n, sid in enumerate(steps, 1):  # each file_marker step's outcome
+            # the run stopped in its last file: the ones before it ended
+            _outcome(audit, sid, tool, params, failed if n == len(steps) else "")
 
 
 def step_entry(
@@ -302,8 +322,23 @@ def step(read, **kw):
     from opensearch_mcp import write_context as wc
 
     aid = step_entry(read, **kw)
-    with wc.op(aid):
-        yield aid
+    audit, _case_dir, tool, params = _tls.rec
+    try:
+        with wc.op(aid):
+            yield aid
+    except BaseException as e:
+        _outcome(audit, aid, tool, params, f"FAILED: {e}"[:300])
+        raise
+    _outcome(audit, aid, tool, params)
+
+
+def _outcome(audit, aid: str, tool: str, params: dict, failed: str = "") -> str:
+    """The outcome of step ``aid``: an entry about it, after its records."""
+    from opensearch_mcp import outcomes
+
+    o = outcomes.outcome(aid, failed)
+    return write(audit, tool, params={**params, "outcome": o}, summary=outcomes.summary(o),
+                 about=aid)  # fmt: skip
 
 
 def current_recording():
@@ -351,7 +386,10 @@ def file_marker(path, **kw) -> dict:
 
     if getattr(_tls, "rec", None) is None:
         return {}
-    return {STEP_KEY: step_entry(path, **kw)}
+    sid = step_entry(path, **kw)
+    if isinstance(getattr(_tls, "marked", None), list):
+        _tls.marked.append(sid)  # its outcome is written when the recording ends
+    return {STEP_KEY: sid}
 
 
 def _extracted() -> dict:

@@ -17,6 +17,7 @@ from pathlib import Path
 
 from opensearchpy import OpenSearch
 
+from opensearch_mcp import outcomes
 from opensearch_mcp.bulk import flush_bulk
 
 _TS_PATTERN = re.compile(r"^(\d{4}-\d{2}-\d{2}T[\d:.]+Z?)\s+(.+)")
@@ -217,6 +218,7 @@ def parse_mplog(
                     else:
                         # No timezone, no Z — skip this line (unreliable timestamp)
                         skipped += 1
+                        outcomes.unreadable(step=next(iter(step.values()), ""), index=index_name)
                         continue
 
                 # Time range filter

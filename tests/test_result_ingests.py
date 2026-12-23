@@ -179,7 +179,8 @@ def test_a_summary_records_the_ingests_of_the_records_it_counted(os_, tool):
         "terms": {"field": "vhir.ingest_audit_id", "size": srv._INGEST_AGG_CAP}
     }
     assert aggs["result_ingests_missing"] == {"missing": {"field": "vhir.ingest_audit_id"}}
-    assert set(aggs) == {"result_ingests", "result_ingests_missing", *own}
+    covered = {"searched"} if tool in COVERED else set()
+    assert set(aggs) == {"result_ingests", "result_ingests_missing", *own, *covered}
 
 
 @pytest.mark.parametrize("tool", sorted(SUMMARIES))
@@ -202,6 +203,106 @@ def test_a_count_is_a_search_of_no_records_counting_every_match(os_):
     body = c.search.call_args.kwargs["body"]
     assert body["size"] == 0 and body["track_total_hits"] is True
     c.count.assert_not_called()
+
+
+COVERED = {"idx_count", "idx_aggregate"}  # and idx_search: they record what they searched
+
+SHARDS = {"total": 3, "successful": 3, "skipped": 0, "failed": 0}
+
+
+def _nothing_found(own=None, indices=(("case-x-evtx-rd01", 9),), ingests=(("opensearch-ex-1", 9),),
+                   missing=0, other=0):  # fmt: skip
+    """A reply that matched nothing, with the searched coverage of the indices."""
+    return {
+        "_shards": SHARDS,
+        "timed_out": False,
+        "hits": {"total": {"value": 0, "relation": "eq"}, "hits": []},
+        "aggregations": {
+            **(own or {}),
+            "result_ingests": {"buckets": [], "sum_other_doc_count": 0},
+            "result_ingests_missing": {"doc_count": 0},
+            "searched": {
+                "doc_count": sum(n for _, n in indices),
+                "indices": {"buckets": [{"key": k, "doc_count": n} for k, n in indices],
+                            "sum_other_doc_count": 0},
+                "ingests": {"buckets": [{"key": k, "doc_count": n} for k, n in ingests],
+                            "sum_other_doc_count": other},
+                "ingests_missing": {"doc_count": missing},
+            },
+        },
+    }  # fmt: skip
+
+
+NOTHING = {
+    "idx_search": lambda: srv.idx_search(query="evil.exe", index=INDEX),
+    "idx_count": lambda: srv.idx_count(query="evil.exe", index=INDEX),
+    "idx_aggregate": lambda: srv.idx_aggregate(field="host.name", query="evil", index=INDEX),
+}
+OWN = {"idx_aggregate": {"agg": {"buckets": []}}}
+
+
+@pytest.mark.parametrize("tool", sorted(NOTHING))
+def test_a_query_that_found_nothing_records_every_index_and_ingest_it_searched(os_, tool):
+    c, logged = os_
+    c.search.return_value = _nothing_found(
+        OWN.get(tool), indices=(("case-x-evtx-rd01", 9), ("case-x-evtx-dc01", 4)),
+        ingests=(("opensearch-ex-1", 9), ("opensearch-ex-2", 3)), missing=1)  # fmt: skip
+    resp = NOTHING[tool]()
+    searched = logged[0]["params"]["searched"]
+    assert searched == {
+        "v": 1, "hits": 0, "hits_relation": "eq", "shards": SHARDS, "timed_out": False,
+        "records": 13,
+        "indices": [{"index": "case-x-evtx-rd01", "records": 9},
+                    {"index": "case-x-evtx-dc01", "records": 4}],
+        "indices_overflow": 0,
+        "ingests": [{"id": "opensearch-ex-1", "records": 9},
+                    {"id": "opensearch-ex-2", "records": 3}],
+        "ingests_overflow": 0, "ingests_missing": 1, "cap": srv._SEARCHED_INGEST_CAP,
+        "closed": [],
+    }  # fmt: skip
+    assert "searched" not in json.dumps(resp)  # the reply is unchanged
+    agg = c.search.call_args.kwargs["body"]["aggs"]["searched"]
+    assert agg["global"] == {}  # every record in the indices, not only the matches
+    assert agg["aggs"]["indices"]["terms"]["field"] == "_index"
+    assert agg["aggs"]["ingests"]["terms"] == {"field": "vhir.ingest_audit_id", "size": 10_000}
+    assert agg["aggs"]["indices"]["terms"]["size"] == 1000
+    assert agg["aggs"]["ingests_missing"] == {"missing": {"field": "vhir.ingest_audit_id"}}
+
+
+@pytest.mark.parametrize("tool", sorted(NOTHING))
+def test_an_incomplete_answer_and_ingests_past_the_cap_are_recorded(os_, tool):
+    c, logged = os_
+    reply = _nothing_found(OWN.get(tool), other=5)
+    reply["_shards"] = {"total": 3, "successful": 2, "skipped": 0, "failed": 1}
+    reply["timed_out"] = True
+    c.search.return_value = reply
+    NOTHING[tool]()
+    searched = logged[0]["params"]["searched"]
+    assert searched["shards"]["failed"] == 1 and searched["timed_out"] is True
+    assert searched["ingests_overflow"] == 5
+
+
+def test_a_search_that_found_records_keeps_only_its_counts(os_):
+    c, logged = os_
+    c.search.return_value = {"_shards": SHARDS, "timed_out": False,
+                             "hits": {"total": {"value": 1, "relation": "eq"},
+                                      "hits": [_hit(1, "opensearch-ex-1")]}}  # fmt: skip
+    srv.idx_search(query="*", index=INDEX)
+    assert logged[0]["params"]["searched"] == {
+        "v": 1,
+        "hits": 1,
+        "hits_relation": "eq",
+        "shards": SHARDS,
+        "timed_out": False,
+    }
+
+
+def test_a_refused_query_records_no_coverage(os_):
+    c, logged = os_
+    none = {"total": 0, "successful": 0, "skipped": 0, "failed": 0}
+    c.search.return_value = {"_shards": none, "hits": {"total": {"value": 0}, "hits": []}}
+    assert "error" in srv.idx_count(query="*", index="case-x-nosuch-*")
+    assert "searched" not in logged[0]["params"]
 
 
 QUERIES = {
@@ -243,6 +344,64 @@ def test_a_query_saves_its_response_as_returned_and_its_entry_holds_the_hash(
     }
 
 
+def _real_case(tmp_path, monkeypatch):
+    from sift_common.audit import AuditWriter
+
+    case = tmp_path / "case"
+    (case / "audit").mkdir(parents=True)
+    monkeypatch.setattr(srv, "audit", AuditWriter("opensearch-mcp", audit_dir=str(case / "audit")))
+    return case
+
+
+@pytest.mark.parametrize("tool", sorted(NOTHING))
+def test_the_ingests_searched_are_saved_beside_the_reply_and_the_entry_stays_small(
+    os_, tool, tmp_path, monkeypatch
+):
+    import hashlib
+
+    c, _ = os_
+    case = _real_case(tmp_path, monkeypatch)
+    many = tuple((f"opensearch-ex-{i}", 1) for i in range(10_000))
+    c.search.return_value = _nothing_found(
+        OWN.get(tool), indices=(("case-x-evtx-rd01", 10_000),), ingests=many, missing=0
+    )
+    resp = NOTHING[tool]()
+    (line,) = (case / "audit" / "opensearch-mcp.jsonl").read_text().splitlines()
+    entry = json.loads(line)
+    searched = entry["params"]["searched"]
+    saved = case / "extractions" / resp["audit_id"] / "searched.json"
+    assert "ingests" not in searched and len(line) < 5000
+    assert searched["ingests_file"] == {
+        "path": str(saved),
+        "sha256": hashlib.sha256(saved.read_bytes()).hexdigest(),
+        "count": 10_000,
+    }
+    assert json.loads(saved.read_text()) == [{"id": k, "records": n} for k, n in many]
+    assert searched["ingests_overflow"] == 0 and searched["cap"] == 10_000
+
+
+def test_a_search_that_found_records_saves_no_list_of_ingests(os_, tmp_path, monkeypatch):
+    c, _ = os_
+    case = _real_case(tmp_path, monkeypatch)
+    c.search.return_value = {"_shards": SHARDS, "timed_out": False,
+                             "hits": {"total": {"value": 1, "relation": "eq"},
+                                      "hits": [_hit(1, "opensearch-ex-1")]}}  # fmt: skip
+    resp = srv.idx_search(query="*", index=INDEX)
+    folder = case / "extractions" / resp["audit_id"]
+    assert [p.name for p in folder.iterdir()] == ["response.json"]
+
+
+def test_an_entry_that_wasnt_written_leaves_no_list_of_ingests(os_, tmp_path, monkeypatch):
+    from sift_common.audit import AuditOutcome
+
+    c, _ = os_
+    case = _real_case(tmp_path, monkeypatch)
+    c.search.return_value = _nothing_found()
+    monkeypatch.setattr(srv.audit, "record", lambda **k: AuditOutcome("write_failed", detail="x"))
+    NOTHING["idx_search"]()
+    assert not list((case / "extractions").iterdir())
+
+
 def test_a_query_s_entry_stays_in_the_case_its_id_was_minted_for(os_, tmp_path, monkeypatch):
     from sift_common.audit import AuditWriter
 
@@ -277,3 +436,128 @@ def test_a_query_s_entry_stays_in_the_case_its_id_was_minted_for(os_, tmp_path, 
     assert entry["audit_id"] == resp["audit_id"] and entry["case_id"] == "case-a"
     assert (a / "extractions" / resp["audit_id"] / "response.json").exists()
     assert not (b / "audit" / "opensearch-mcp.jsonl").exists()
+
+
+@pytest.mark.parametrize("tool", sorted(NOTHING))
+def test_a_closed_index_a_search_left_out_is_recorded(os_, tool):
+    c, logged = os_
+    c.search.return_value = _nothing_found(OWN.get(tool))
+    c.cat.indices.side_effect = lambda **kw: (
+        [{"index": "case-x-mft-rd01", "status": "close"}]
+        if kw.get("expand_wildcards") == "closed"
+        else []
+    )
+    NOTHING[tool]()
+    assert logged[0]["params"]["searched"]["closed"] == ["case-x-mft-rd01"]
+
+
+@pytest.mark.parametrize("tool", sorted(NOTHING))
+def test_closed_indices_that_couldnt_be_read_are_recorded_as_unknown(os_, tool):
+    c, logged = os_
+    c.search.return_value = _nothing_found(OWN.get(tool))
+
+    def cat(**kw):
+        if kw.get("expand_wildcards") == "closed":
+            raise RuntimeError("no")
+        return []
+
+    c.cat.indices.side_effect = cat
+    NOTHING[tool]()
+    assert logged[0]["params"]["searched"]["closed"] is None
+
+
+TEXT_FAILURE = {"index": "case-x-old-rd01", "reason": {
+    "type": "illegal_argument_exception",
+    "reason": "Text fields are not optimised for operations that require per-document field "
+              "data like aggregations and sorting, so these operations are disabled by default. "
+              "Please use a keyword field instead. Alternatively, set fielddata=true on "
+              "[vhir.ingest_audit_id]"}}  # fmt: skip
+
+
+@pytest.mark.parametrize("tool", sorted(NOTHING))
+def test_an_index_that_keeps_the_ingest_id_as_text_is_searched_again_without_tracing(os_, tool):
+    # the aggregation on a text field fails that index's shards: the search
+    # would lose its hits there, so it runs again without the aggregations
+    c, logged = os_
+    failed = _nothing_found(OWN.get(tool))
+    failed["_shards"] = {"total": 3, "successful": 2, "skipped": 0, "failed": 1,
+                         "failures": [TEXT_FAILURE]}  # fmt: skip
+    again = {"_shards": SHARDS, "timed_out": False, "aggregations": OWN.get(tool) or {},
+             "hits": {"total": {"value": 0, "relation": "eq"}, "hits": []}}  # fmt: skip
+    c.search.side_effect = [failed, again]
+    resp = NOTHING[tool]()
+    assert not resp.get("partial"), resp  # the second answer, from every shard
+    first, second = (call.kwargs["body"] for call in c.search.call_args_list)
+    assert "searched" in first["aggs"]
+    assert not {"searched", "result_ingests", "result_ingests_missing"} & set(
+        second.get("aggs", {})
+    )
+    assert first["query"] == second["query"]
+    searched = logged[0]["params"]["searched"]
+    assert searched["untraceable"] == ["case-x-old-rd01"] and "indices" not in searched
+
+
+def test_a_request_that_failed_on_the_text_ingest_id_is_searched_again(os_):
+    c, logged = os_
+
+    class Failed(Exception):
+        info = {"error": {"root_cause": [TEXT_FAILURE]}}
+
+    again = {"_shards": SHARDS, "timed_out": False,
+             "hits": {"total": {"value": 2, "relation": "eq"},
+                      "hits": [_hit(1, "opensearch-ex-1"),
+                               _hit(2, "opensearch-ex-1")]}}  # fmt: skip
+    c.search.side_effect = [Failed("search_phase_execution_exception"), again]
+    resp = srv.idx_search(query="event.code:4624", index=INDEX)
+    assert resp["total"] == 2
+    assert logged[0]["params"]["searched"]["untraceable"] == ["case-x-old-rd01"]
+
+
+def test_an_unrelated_failure_isnt_searched_again(os_):
+    c, _ = os_
+    c.search.side_effect = [ValueError("boom")]
+    with pytest.raises(ValueError):
+        srv.idx_search(query="*", index=INDEX)
+    assert c.search.call_count == 1
+
+
+def test_a_window_counts_the_records_it_left_out_for_having_no_event_time(os_):
+    c, logged = os_
+    reply = _nothing_found()
+    reply["aggregations"]["searched"]["indices"]["buckets"] = [
+        {"key": "case-x-mft-rd01", "doc_count": 9, "untimed": {"doc_count": 9}}]  # fmt: skip
+    c.search.return_value = reply
+    srv.idx_search(
+        query="FileName:*.evtx", index=INDEX, time_from="2015-03-20", time_to="2015-03-25"
+    )
+    agg = c.search.call_args.kwargs["body"]["aggs"]["searched"]["aggs"]["indices"]
+    assert agg["aggs"] == {"untimed": {"missing": {"field": "@timestamp"}}}
+    assert logged[0]["params"]["searched"]["indices"] == [
+        {"index": "case-x-mft-rd01", "records": 9, "untimed": 9}]  # fmt: skip
+
+
+@pytest.mark.parametrize("tool", sorted(NOTHING))
+def test_every_search_asks_for_records_with_no_event_time(os_, tool):
+    # a window can be in the query itself: idx_count and idx_aggregate have no other
+    c, _ = os_
+    c.search.return_value = _nothing_found(OWN.get(tool))
+    NOTHING[tool]()
+    agg = c.search.call_args.kwargs["body"]["aggs"]["searched"]["aggs"]["indices"]
+    assert agg["aggs"] == {"untimed": {"missing": {"field": "@timestamp"}}}
+
+
+@pytest.mark.parametrize(
+    "reason, said",
+    [
+        ({"type": "illegal_argument_exception", "reason": None,
+          "caused_by": {"reason": "Text fields are not optimised"}},
+         "Text fields are not optimised"),
+        ({"type": "illegal_argument_exception"}, "illegal_argument_exception"),
+        (None, "no reason given"),
+    ],
+)  # fmt: skip
+def test_a_shard_failure_names_its_reason_never_none(reason, said):
+    failure = {"index": "case-x-old-rd01", "reason": reason}
+    result = {"_shards": {"total": 2, "successful": 1, "failed": 1, "failures": [failure]}}
+    warning = srv._shard_gap(result)["partial_warning"]
+    assert said in warning and "None" not in warning
